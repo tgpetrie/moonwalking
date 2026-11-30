@@ -1,0 +1,60 @@
+/* FreshnessStamp: board freshness indicator (docs/UI_DESIGN_SYSTEM.md §12).
+   An indicator, not a control: never clickable, dot may be round. */
+.ui-freshness {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 1em;
+  font-family: var(--font-sans);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-tight, 1.2);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.ui-freshness__state {
+  font-weight: var(--weight-semibold, 600);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ui-freshness__age {
+  font-family: var(--font-mono-numeric);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.ui-freshness__dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  border: 1px solid currentColor;
+  box-sizing: border-box;
+}
+
+.ui-freshness--delayed .ui-freshness__dot {
+  background: transparent;
+}
+
+.ui-freshness--stale,
+.ui-freshness--offline {
+  color: var(--danger);
+}
+
+.ui-freshness--connecting .ui-freshness__dot,
+.ui-freshness--warming .ui-freshness__dot {
+  animation: ui-freshness-pulse 1.4s var(--ease-standard, ease-in-out) infinite;
+}
+
+@keyframes ui-freshness-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-freshness--connecting .ui-freshness__dot,
+  .ui-freshness--warming .ui-freshness__dot {
+    animation: none;
+  }
+}

@@ -338,6 +338,8 @@ export function DataProvider({ children }) {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(() => !cachedNormalized);
   const [lastFetchTs, setLastFetchTs] = useState(null);
+  // When the 3M boards last published (not when /data last answered); drives 3M freshness.
+  const [threeMinPublishedTs, setThreeMinPublishedTs] = useState(null);
   const [heartbeatPulse, setHeartbeatPulse] = useState(false);
   const [warming, setWarming] = useState(() => !cachedNormalized);
   const [warming3m, setWarming3m] = useState(false);
@@ -614,9 +616,11 @@ export function DataProvider({ children }) {
       if (cached3mEmpty && next3mHasAny) {
         last3mPublishRef.current = now;
         setThreeMin({ gainers: mergedNorm.gainers_3m, losers: mergedNorm.losers_3m });
+        setThreeMinPublishedTs(now);
       } else if (now - last3mPublishRef.current >= PUBLISH_3M_MS) {
         last3mPublishRef.current = now;
         setThreeMin({ gainers: mergedNorm.gainers_3m, losers: mergedNorm.losers_3m });
+        setThreeMinPublishedTs(now);
       }
 
       // Banners publish independently so one empty rail does not wipe or starve the other.
@@ -1089,6 +1093,7 @@ export function DataProvider({ children }) {
     refetch: fetchData,
     heartbeatPulse,
     lastFetchTs,
+    threeMinPublishedTs,
     warming,
     warming3m,
     staleSeconds,
@@ -1112,7 +1117,7 @@ export function DataProvider({ children }) {
     signalEvents,
     notifyEvents,
     alertsMeta,
-  }), [combinedData, oneMinRows, threeMin, banners, latestBySymbol, alerts, alertsBySymbol, alertsRecentBySymbol, getActiveAlert, getRecentAlerts, error, loading, fetchData, heartbeatPulse, lastFetchTs, warming, warming3m, staleSeconds, partial, lastGoodTs, volume1h, liveRankings, rankingMeta, boardOutcomes, connectionStatus, backendBase, sentiment, sentimentMeta, marketPressure, activeAlerts, alertsRecent, pulseAlerts, signalEvents, notifyEvents, alertsMeta]);
+  }), [combinedData, oneMinRows, threeMin, banners, latestBySymbol, alerts, alertsBySymbol, alertsRecentBySymbol, getActiveAlert, getRecentAlerts, error, loading, fetchData, heartbeatPulse, lastFetchTs, threeMinPublishedTs, warming, warming3m, staleSeconds, partial, lastGoodTs, volume1h, liveRankings, rankingMeta, boardOutcomes, connectionStatus, backendBase, sentiment, sentimentMeta, marketPressure, activeAlerts, alertsRecent, pulseAlerts, signalEvents, notifyEvents, alertsMeta]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }

@@ -7,6 +7,9 @@ import { TokenRowUnified } from "./TokenRowUnified";
 import { baselineOrNull } from "../utils/num.js";
 import "./ui/skeleton.css";
 
+// Rank-change lane: keep the ▲/▼ delta visible ~2 publish cycles after the last move.
+const RANK_DELTA_HOLD_MS = 8000;
+
 // Reordering mode presets for 1-minute gainers table
 // smooth: Default, balanced feel — fast enough to catch rockets, stable enough to avoid twitchy noise
 // predator: Optional aggressive mode — tighter timing for traders who want immediate response
@@ -413,7 +416,7 @@ export default function GainersTable1Min({ tokens: tokensProp, loading: loadingP
             delete next[id];
             return next;
           });
-        }, 2600);
+        }, RANK_DELTA_HOLD_MS);
         rankMoveTimersRef.current.set(id, timer);
       }
     });

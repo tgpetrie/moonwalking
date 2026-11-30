@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+const mockDashboard = vi.hoisted(() => ({ overrides: {} }));
+
 vi.mock("../hooks/useDashboardData", () => ({
   useDashboardData: () => ({
     gainers1m: [],
@@ -22,6 +24,9 @@ vi.mock("../hooks/useDashboardData", () => ({
     alertsMeta: { market_pressure: { index: 72 } },
     liveRankings: [],
     boardOutcomes: { boards: {} },
+    lastFetchTs: Date.now(),
+    threeMinPublishedTs: Date.now(),
+    ...mockDashboard.overrides,
   }),
 }));
 
@@ -157,5 +162,21 @@ describe("DashboardShell industry pulse", () => {
     const stream = screen.getByTestId("anomaly-stream-mount");
     expect(stream).toHaveAttribute("data-held", "ATOM,LTC");
     expect(stream).toHaveAttribute("data-watch", "RENDER,FET");
+  });
+
+  it("shows a freshness stamp on each board and keeps the pill LIVE when data is fresh", () => {
+    mockDashboard.overrides = {};
+    const { container } = render(<DashboardShell />);
+    expect(container.querySelectorAll(".board-section-freshness")).toHaveLength(3);
+    expect(container.querySelector(".bh-status-pill")).toHaveTextContent("LIVE");
+  });
+
+  it("never reads LIVE once the last successful fetch is past the offline limit", () => {
+    const old = Date.now() - 50_000;
+    mockDashboard.overrides = { lastFetchTs: old, threeMinPublishedTs: old };
+    const { container } = render(<DashboardShell />);
+    expect(container.querySelector(".bh-status-pill")).toHaveTextContent("OFFLINE");
+    expect(container.querySelectorAll('.bh-panel[data-freshness="offline"]')).toHaveLength(3);
+    mockDashboard.overrides = {};
   });
 });

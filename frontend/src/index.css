@@ -5479,3 +5479,131 @@ html, body {
 .board-core .bh-row.bh-row-grid:hover::before {
   opacity: 0.35 !important;
 }
+
+/* ===== Signal lanes + freshness (docs/UI_DESIGN_SYSTEM.md §12) =====
+   Each signal keeps its own lane, so 8s updates stay readable:
+   price direction = .bh-cell-change, rank change = .bh-rank-delta,
+   move quality = .bh-live-rank--*, freshness = .ui-freshness. */
+
+/* Rank-change lane: muted on every board, fixed slot so it never shifts the row. */
+.bh-rank-stack .bh-rank-delta {
+  display: block;
+  min-width: 2.2em;
+  height: 1em;
+  font-family: var(--font-mono-numeric);
+  font-size: var(--text-2xs);
+  font-variant-numeric: lining-nums tabular-nums;
+  line-height: 1;
+  text-align: center;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.bh-rank-stack .bh-rank-delta--up,
+.bh-rank-stack .bh-rank-delta--down {
+  color: var(--text-muted);
+}
+
+/* Numbers change in place: fixed-width digits and no per-update bounce. */
+.bh-price-current,
+.bh-price-previous,
+.bh-change {
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.mw-board .mw-row .mw-cell--price,
+.mw-board .mw-row .mw-cell--pct {
+  animation: none;
+}
+
+/* Freshness stamp sits under the board title. */
+.board-section-header .board-section-freshness {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-1);
+}
+
+/* Stale / offline boards: rows stay visible but stop pretending to be live. */
+.bh-panel[data-freshness="stale"] .bh-price-current,
+.bh-panel[data-freshness="stale"] .bh-price-previous,
+.bh-panel[data-freshness="stale"] .bh-change,
+.bh-panel[data-freshness="offline"] .bh-price-current,
+.bh-panel[data-freshness="offline"] .bh-price-previous,
+.bh-panel[data-freshness="offline"] .bh-change {
+  color: var(--text-muted) !important;
+}
+
+.bh-panel[data-freshness="stale"] .mw-cell,
+.bh-panel[data-freshness="offline"] .mw-cell {
+  animation: none !important;
+}
+
+.bh-panel[data-freshness="stale"] .bh-row-breathe,
+.bh-panel[data-freshness="offline"] .bh-row-breathe,
+.bh-panel[data-freshness="stale"] .bh-rank-delta,
+.bh-panel[data-freshness="offline"] .bh-rank-delta {
+  visibility: hidden;
+}
+
+/* Skeleton rows share the live grid; the glow layer must not take a column. */
+.bh-row.bh-row-grid.skeleton .bh-row-hover-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Status pill: late states are never shown as LIVE. LIVE itself is neutral. */
+.bh-status-pill--live {
+  color: var(--text-primary);
+}
+
+.bh-status-pill--delayed {
+  color: var(--text-primary);
+  background: transparent;
+  border-color: var(--border-default, rgba(255, 255, 255, 0.18));
+}
+
+.bh-status-pill--stale,
+.bh-status-pill--offline {
+  color: var(--danger);
+  background: transparent;
+  border-color: currentColor;
+}
+
+/* Move-quality lane: same labels, neutral ink, shape carries the state
+   (filled = confirmed, half = extended, hollow = unconfirmed, dotted = thin).
+   Amber/violet stay reserved for the price-direction lane. */
+.bh-live-rank.bh-live-rank--confirmed,
+.bh-live-rank.bh-live-rank--extended,
+.bh-live-rank.bh-live-rank--strong {
+  color: var(--text-primary);
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.bh-live-rank.bh-live-rank--unconfirmed,
+.bh-live-rank.bh-live-rank--thin,
+.bh-live-rank.bh-live-rank--weak {
+  color: var(--text-muted);
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.bh-live-rank--confirmed::before,
+.bh-live-rank--extended::before,
+.bh-live-rank--unconfirmed::before,
+.bh-live-rank--thin::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 0.5em;
+  height: 0.5em;
+  margin-right: 0.3em;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  box-sizing: border-box;
+}
+
+.bh-live-rank--confirmed::before { background: currentColor; }
+.bh-live-rank--extended::before { background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
+.bh-live-rank--unconfirmed::before { background: transparent; }
+.bh-live-rank--thin::before { background: transparent; border-style: dotted; }

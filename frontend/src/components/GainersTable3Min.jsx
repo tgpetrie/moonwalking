@@ -7,6 +7,9 @@ import { TableSkeletonRows } from "./TableSkeletonRows";
 import { baselineOrNull } from "../utils/num.js";
 import { postureFor, useStructurePosture } from "../hooks/useStructurePosture.js";
 
+// Rank-change lane: keep the ▲/▼ delta visible ~2 publish cycles after the last move.
+const RANK_DELTA_HOLD_MS = 24000;
+
 const MAX_BASE = 8;
 const MAX_EXPANDED = 16;
 const REORDER_COMMIT_MS_3M = 700;
@@ -185,7 +188,7 @@ const GainersTable3Min = ({ tokens: tokensProp, loading: loadingProp, warming3m 
             delete next[id];
             return next;
           });
-        }, 2600);
+        }, RANK_DELTA_HOLD_MS);
         rankMoveTimersRef.current.set(id, timer);
       }
     });
@@ -223,7 +226,7 @@ const GainersTable3Min = ({ tokens: tokensProp, loading: loadingProp, warming3m 
       <div className="gainers-table">
         <div className="bh-panel bh-panel-full">
           <div className="bh-table">
-            <TableSkeletonRows columns={5} rows={6} />
+            <TableSkeletonRows columns={5} rows={8} />
           </div>
         </div>
       </div>

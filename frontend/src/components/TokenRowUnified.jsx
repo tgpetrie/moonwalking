@@ -156,27 +156,14 @@ export function TokenRowUnified({
       : pctInfo.state === "positive"
         ? "gain"
         : "flat";
-  const rankMoveTone = !rowCue?.rankShiftLabel
-    ? "flat"
-    : dataSide === "loser"
-      ? "neutral"
-      : rowCue.rankShiftTone;
-  const rankMoveMagnitude = Math.abs(Number(rankDelta) || 0);
-  const rankMoveLabel = !rowCue?.rankShiftLabel
-    ? ""
-    : dataSide === "loser"
-      ? `${rankMoveMagnitude}${rankDelta > 0 ? "↑" : "↓"}`
-      : rowCue.rankShiftLabel;
-  const rankMoveTitle = !rowCue?.rankShiftLabel
-    ? ""
-    : dataSide === "loser"
-      ? `Moved ${rankDelta > 0 ? "up" : "down"} ${rankMoveMagnitude} position${rankMoveMagnitude === 1 ? "" : "s"} on losers board`
-      : "Board position shift";
-  const rankMoveAria = !rowCue?.rankShiftLabel
-    ? ""
-    : dataSide === "loser"
-      ? `Moved ${rankDelta > 0 ? "up" : "down"} ${rankMoveMagnitude} position${rankMoveMagnitude === 1 ? "" : "s"} on losers board`
-      : `Board position shift ${rankMoveLabel}`;
+  // Rank-change lane: same muted glyph format on every board (▲2 / ▼1).
+  const rankDeltaNum = Number(rankDelta) || 0;
+  const rankMoveMagnitude = Math.abs(rankDeltaNum);
+  const rankMoveDir = rankDeltaNum > 0 ? "up" : rankDeltaNum < 0 ? "down" : null;
+  const rankMoveLabel = rankMoveDir ? `${rankMoveDir === "up" ? "▲" : "▼"}${rankMoveMagnitude}` : "";
+  const rankMoveAria = rankMoveDir
+    ? `Moved ${rankMoveDir} ${rankMoveMagnitude} on this board`
+    : "";
   const liveRank = Number(token?.live_rank);
   const liveScore = Number(token?.live_score);
   const liveUniverse = Number(token?.universe_size);
@@ -201,6 +188,15 @@ export function TokenRowUnified({
       <CellTag className="bh-cell bh-cell-rank mw-cell mw-cell--rank" style={{ "--mw-j": 0 }}>
         <div className="bh-rank-stack">
           <div className="bh-rank">{rank}</div>
+          {/* Fixed-size slot: showing or hiding the delta never shifts the row. */}
+          <span
+            className={`bh-rank-delta${rankMoveDir ? ` bh-rank-delta--${rankMoveDir}` : ""}`}
+            title={rankMoveAria || undefined}
+            aria-label={rankMoveAria || undefined}
+            aria-hidden={rankMoveDir ? undefined : "true"}
+          >
+            {rankMoveLabel}
+          </span>
         </div>
       </CellTag>
 
@@ -245,15 +241,6 @@ export function TokenRowUnified({
                       {persistenceCue.compactCount}
                     </span>
                   ) : null}
-                </span>
-              ) : null}
-              {rankMoveLabel ? (
-                <span
-                  className={`bh-symbol-move bh-symbol-move--${rankMoveTone}`}
-                  title={rankMoveTitle}
-                  aria-label={rankMoveAria}
-                >
-                  {rankMoveLabel}
                 </span>
               ) : null}
             </div>
