@@ -397,6 +397,9 @@ def test_two_connections_racing_for_the_last_risk_budget():
             "product_id": "AAA-USD",
             "side": "buy",
             "status": "approved_paper",
+            "entry_price": 10.0,
+            "stop_limit_price": 9.0,
+            "base_size": 10.0,
             "actual_risk_usd": 10.0,
         },
     )
@@ -412,12 +415,16 @@ def test_two_connections_racing_for_the_last_risk_budget():
 
 
 def _reserve(product, risk_usd=8.0, **extra):
+    # Entry 10, stop 9: a base size equal to the risk gives exactly risk_usd.
     return store.stage_ticket(
         OWNER,
         {
             "product_id": product,
             "side": "buy",
             "status": "approved_paper",
+            "entry_price": 10.0,
+            "stop_limit_price": 9.0,
+            "base_size": risk_usd,
             "actual_risk_usd": risk_usd,
             **extra,
         },
@@ -954,3 +961,341 @@ def test_runner_reports_idle_and_errors_without_raising(monkeypatch):
     )
     assert failed["paper_decision_loop"]["status"] == "error"
     assert failed["status"] == "ok"
+
+
+# ── delta review 1: validate the series the evaluator prices ────────────────
+
+
+def _nested(env, candles=None, outer_chart=True):
+    """Move/copy the wave under ``wave_analysis["1h"]``, as some reads do."""
+    outer = env["payload"]["wave_analysis"]
+    inner = {k: v for k, v in outer.items()}
+    inner["chart"] = {
+        "candles": [list(c) for c in (candles or outer["chart"]["candles"])],
+        "granularity_seconds": 3600,
+    }
+    env["payload"]["wave_analysis"] = dict(outer, **{"1h": inner})
+    if not outer_chart:
+        env["payload"]["wave_analysis"].pop("chart")
+    return env
+
+
+def test_nested_timeframe_chart_with_a_forming_candle_is_rejected():
+    # The outer chart is clean, but the evaluator would price the nested
+    # 1h chart, whose newest candle opens at the cutoff and has not closed.
+    forming = _candles(T0) + [[T0, 99, 130, 101, 125, 1]]
+    env = _nested(_envelope(), candles=forming)
+    errors = set(validate_envelope(env)[1])
+    assert {"forming_candle_at_cutoff", "chart_series_conflict"} <= errors
+    decision = _only(_pass([env]))
+    assert decision["verdict"] == "rejected"
+    assert store.list_tickets(OWNER) == []
+
+
+def test_nested_chart_alone_is_the_series_validated():
+    forming = _candles(T0) + [[T0, 99, 130, 101, 125, 1]]
+    env = _nested(_envelope(), candles=forming, outer_chart=False)
+    assert "forming_candle_at_cutoff" in validate_envelope(env)[1]
+
+
+def test_nested_chart_that_differs_only_in_prices_is_a_conflict():
+    repriced = [list(c) for c in _candles(T0)]
+    repriced[-1][4] = 109  # a different close the evaluator would enter at
+    env = _nested(_envelope(), candles=repriced)
+    assert validate_envelope(env)[1] == ["chart_series_conflict"]
+
+
+def test_matching_nested_chart_is_valid_and_the_evaluator_gets_one_flat_wave():
+    env = _nested(_envelope())
+    parsed, errors = validate_envelope(env)
+    assert errors == []
+    from trade_input_contract import canonical_setup_wave
+
+    flat = canonical_setup_wave(parsed.payload)
+    assert "1h" not in flat and flat["chart"]["candles"] == _candles(T0)
+    decision = _only(_pass([env]))
+    assert decision["verdict"] == "staged_for_approval"
+    assert _ticket(decision["ticket_id"])["entry_price"] == 102
+
+
+# ── delta review 2: clock sampled after BEGIN IMMEDIATE ──────────────────────
+
+
+class _Clock:
+    def __init__(self, t):
+        self.t = t
+
+    def time(self):
+        return self.t
+
+
+def _contend(clock, advance_to, action):
+    """Hold the write lock on a second connection, advance the clock, release.
+
+    ``action`` starts while the lock is held, so it must wait for it; the
+    clock moves on just before the holder commits.
+    """
+    import os
+
+    locked = threading.Event()
+
+    def hold():
+        conn = sqlite3.connect(
+            os.environ["MW_PAPER_EXECUTION_DB"], isolation_level=None, timeout=10
+        )
+        conn.execute("BEGIN IMMEDIATE")
+        locked.set()
+        time.sleep(0.4)
+        clock.t = advance_to
+        conn.execute("COMMIT")
+        conn.close()
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert locked.wait(5)
+    try:
+        return action()
+    finally:
+        holder.join(10)
+
+
+def test_approval_that_waited_on_the_lock_past_expiry_is_refused(monkeypatch):
+    staged = _only(_pass([_envelope()]))
+    expiry = T0 + 3600
+    clock = _Clock(expiry - 1)
+    monkeypatch.setattr(store, "time", clock)
+    with pytest.raises(ValueError, match="expired"):
+        _contend(
+            clock, expiry, lambda: store.approve_ticket(OWNER, staged["ticket_id"])
+        )
+    assert _ticket(staged["ticket_id"])["status"] == "staged_for_approval"
+
+
+def test_fill_that_waited_on_the_lock_past_expiry_is_refused(monkeypatch):
+    staged = _only(_pass([_envelope()]))
+    expiry = T0 + 3600
+    clock = _Clock(expiry - 100)
+    monkeypatch.setattr(store, "time", clock)
+    store.approve_ticket(OWNER, staged["ticket_id"])
+    clock.t = expiry - 1
+    with pytest.raises(ValueError, match="expired"):
+        _contend(
+            clock, expiry, lambda: store.fill_ticket(OWNER, staged["ticket_id"], 101.0)
+        )
+
+
+def test_close_that_waited_on_the_lock_across_midnight_lands_in_the_new_day(
+    monkeypatch,
+):
+    midnight = int(time.time() // 86400) * 86400
+    clock = _Clock(midnight - 120)
+    monkeypatch.setattr(store, "time", clock)
+    ticket = store.stage_ticket(
+        OWNER,
+        {
+            "product_id": "AAA-USD",
+            "side": "buy",
+            "status": "approved_paper",
+            "entry_price": 10.0,
+            "stop_limit_price": 9.0,
+            "base_size": 8.0,
+        },
+    )
+    store.fill_ticket(OWNER, ticket["id"], 10.0)
+    clock.t = midnight - 1  # the call starts on the old day...
+    closed = _contend(
+        clock, midnight, lambda: store.close_position(OWNER, ticket["id"], 9.0)
+    )
+    assert closed["closed_ts"] == midnight  # ...and closes on the new one
+    assert _metrics(midnight)["daily_realized_usd"] == pytest.approx(-8.0)
+    assert _metrics(midnight - 1)["daily_realized_usd"] == 0
+
+
+def test_loop_pass_that_waited_on_the_lock_past_expiry_rejects(monkeypatch):
+    store.set_mode(OWNER, "guardian")
+    clock = _Clock(T0 + 3599)
+    monkeypatch.setattr(store, "time", clock)
+    summary = _contend(
+        clock,
+        T0 + 3600,
+        lambda: run_paper_decision_pass(
+            [_envelope()], config=_config(), sentiment_postures=POSTURES
+        ),
+    )
+    assert _only(summary)["reasons"] == ["evidence_expired"]
+    assert store.list_tickets(OWNER) == []
+
+
+# ── delta review 3: stop exposure from levels ───────────────────────────────
+
+
+def test_reserved_risk_comes_from_levels_not_a_caller_figure():
+    # One unit, entry 30, stop 6: $24 of real stop exposure claimed as 1 cent.
+    _reserve(
+        "AAA-USD",
+        risk_usd=0.01,
+        entry_price=30.0,
+        stop_limit_price=6.0,
+        base_size=1.0,
+    )
+    assert _metrics()["open_risk_usd"] == pytest.approx(24.0)
+    decision = _only(_pass([_envelope()]))
+    assert decision["reasons"] == ["daily_loss_cap_r_exceeded"]
+
+
+def test_notional_sizes_a_reservation_without_a_base_size():
+    store.stage_ticket(
+        OWNER,
+        {
+            "product_id": "AAA-USD",
+            "side": "buy",
+            "status": "approved_paper",
+            "entry_price": 30.0,
+            "stop_limit_price": 6.0,
+            "notional_usd": 60.0,  # 2 units
+            "actual_risk_usd": 0.01,
+        },
+    )
+    assert _metrics()["open_risk_usd"] == pytest.approx(48.0)
+
+
+def test_reservation_without_levels_counts_as_a_full_r():
+    store.stage_ticket(
+        OWNER,
+        {
+            "product_id": "AAA-USD",
+            "side": "buy",
+            "status": "approved_paper",
+            "actual_risk_usd": 0.01,
+        },
+    )
+    assert _metrics()["open_risk_usd"] == pytest.approx(R_USD)
+
+
+def test_open_position_risk_is_recomputed_from_its_ticket_stop():
+    ticket = _reserve("AAA-USD", risk_usd=8.0)
+    store.fill_ticket(OWNER, ticket["id"], 10.0, now=NOW - 60)
+    with store._connect() as conn:
+        conn.execute("UPDATE paper_execution_positions SET risk_usd=0.01")
+    assert _metrics()["open_risk_usd"] == pytest.approx(8.0)
+
+
+def test_execution_agent_overwrites_a_caller_supplied_actual_risk():
+    base = {
+        "product_id": "BTC-USD",
+        "side": "buy",
+        "entry_price": 30.0,
+        "base_size": 1.0,
+        "target_price": 80.0,
+        "actual_risk_usd": 0.01,
+    }
+
+    def run(ticket):
+        return (
+            CoinbaseExecutionAgent()
+            .run({"mode": "guardian", "trade_intents": [ticket]})[0]
+            .evidence["ticket"]
+        )
+
+    assert run(dict(base, stop_limit_price=6.0))["actual_risk_usd"] == 24.0
+    assert "actual_risk_usd" not in run(base)  # unverifiable without a stop
+
+
+# ── delta review 4: overflowing and absurd timestamps ───────────────────────
+
+
+def test_safe_timestamp_never_raises():
+    from trade_input_contract import safe_timestamp
+
+    for value in (10**400, -(10**400), 1e300, -1, float("inf"), "nan", {}, [], True):
+        assert safe_timestamp(value) is None
+    assert safe_timestamp(T0) == T0
+    assert safe_timestamp(str(T0)) == T0
+
+
+def test_a_401_digit_timestamp_is_logged_and_the_batch_continues():
+    huge = _envelope("ETH-USD")
+    huge["evidence_cutoff_ts"] = 10**400
+    huge_candle = _envelope("SOL-USD")
+    huge_candle["payload"]["wave_analysis"]["chart"]["candles"][0][0] = 10**400
+    summary = _pass([huge, huge_candle, _envelope("BTC-USD")])
+    first, second, good = summary["decisions"]
+    assert "invalid_envelope:evidence_cutoff_ts_invalid" in first["reasons"]
+    assert first["envelope"]["evidence_cutoff_ts"] is None
+    assert "invalid_envelope:candle_timestamp_invalid" in second["reasons"]
+    assert good["verdict"] == "staged_for_approval"
+
+
+def test_error_fallback_survives_an_unconvertible_timestamp():
+    decision = paper_decision_loop._record_evaluation_error(
+        {"evidence_cutoff_ts": 10**400, "product_id": "BTC-USD"},
+        RuntimeError("boom"),
+        config=_config(),
+        now=NOW,
+        store=store,
+    )
+    assert decision["reasons"] == ["evaluation_error:RuntimeError"]
+    assert decision["envelope"]["evidence_cutoff_ts"] is None
+    assert store.list_decisions(OWNER)[0]["id"] == decision["id"]
+
+
+def test_an_exception_while_reading_an_envelope_is_contained(monkeypatch):
+    class Hostile(dict):
+        def get(self, *args, **kwargs):
+            raise RuntimeError("hostile mapping")
+
+    summary = _pass([Hostile(), _envelope("BTC-USD")])
+    bad, good = summary["decisions"]
+    assert bad["verdict"] == "rejected"
+    assert good["verdict"] == "staged_for_approval"
+
+
+# ── delta review 5: decimal reward:risk ─────────────────────────────────────
+
+
+def _rr_ticket(entry, stop, target):
+    return {
+        "product_id": "BTC-USD",
+        "side": "buy",
+        "entry_price": entry,
+        "stop_limit_price": stop,
+        "target_price": target,
+        "base_size": 100.0,
+    }
+
+
+def test_exact_1_5_setup_passes_despite_binary_float_error():
+    assert (0.13 - 0.10) / (0.10 - 0.08) < 1.5  # 1.4999999999999996 in floats
+    from coinbase_execution_agent import exact_reward_risk, meets_min_rr
+
+    ticket = _rr_ticket(0.10, 0.08, 0.13)
+    assert str(exact_reward_risk(ticket)) == "1.5"
+    assert meets_min_rr(exact_reward_risk(ticket), 1.5)
+    result = (
+        CoinbaseExecutionAgent()
+        .run(
+            {
+                "mode": "autonomous",
+                "trade_intents": [ticket],
+                "open_positions": 0,
+                "daily_realized_r": 0,
+                "sentiment_posture": "neutral",
+            }
+        )[0]
+        .evidence["ticket"]
+    )
+    assert result["status"] == "auto_approved_autonomous"
+    reasons, risk = paper_decision_loop._risk_reasons(
+        dict(ticket, notional_usd=10.0),
+        {"open_positions": 0, "daily_realized_usd": 0.0, "open_risk_usd": 0.0},
+        _config(),
+    )
+    assert reasons == [] and risk["rr_exact"] == 1.5
+
+
+def test_decimal_reward_risk_still_rejects_1_496():
+    from coinbase_execution_agent import exact_reward_risk, meets_min_rr
+
+    rr = exact_reward_risk(_rr_ticket(102.0, 98.6535, 107.0064))
+    assert not meets_min_rr(rr, 1.5)
+    assert float(rr) == pytest.approx(1.49601, abs=1e-5)

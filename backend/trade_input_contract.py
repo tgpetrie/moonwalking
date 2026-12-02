@@ -54,14 +54,32 @@ _WARMING_REASONS = {"insufficient_history"}
 STRUCTURE_POSTURE_TTL_SECONDS = 900
 
 
+# Epoch seconds outside [0, 9999-12-31] are not timestamps, however they parse.
+MAX_EPOCH_SECONDS = 253_402_300_799
+
+
 def _number(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     try:
         result = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: a 400-digit JSON integer does not fit in a float.
         return None
     return result if math.isfinite(result) else None
+
+
+def safe_timestamp(value: Any) -> float | None:
+    """An epoch-seconds number, or ``None``. Never raises, whatever the input."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        result = _number(value)
+    except Exception:
+        return None
+    if result is None or not 0 <= result <= MAX_EPOCH_SECONDS:
+        return None
+    return result
 
 
 def _product_id(value: Any) -> str:
@@ -121,7 +139,7 @@ def validate_envelope(data: Any) -> tuple[TradeEvidenceEnvelope | None, list[str
     stamps = {}
     for name in ("evidence_cutoff_ts", "available_at_ts", "expires_at_ts"):
         raw = data.get(name)
-        stamps[name] = _number(raw)
+        stamps[name] = safe_timestamp(raw)
         if raw is not None and stamps[name] is None:
             errors.append(f"{name}_invalid")
     if readiness == "ready":
@@ -183,28 +201,44 @@ def _window_errors(cutoff: float, expires: float, step: float) -> list[str]:
     return errors
 
 
-def _candle_errors(
-    payload: Mapping[str, Any], cutoff: float, available: float, expires: float
-) -> list[str]:
-    """Reconcile a ready Chart Read's timestamps with the candles it carries.
-
-    The cutoff must be the close of the newest candle at the canonical
-    timeframe duration, every candle must sit on that timeframe's grid, the
-    newest candle must have closed by ``available_at_ts``, and the setup may
-    live for at most one more candle.
-    """
-    timeframe = payload.get("timeframe")
-    step = TIMEFRAME_SECONDS.get(timeframe) if isinstance(timeframe, str) else None
-    if step is None:
-        return ["timeframe_not_canonical"]
-    errors = []
-    setup = payload.get("setup_kind")
-    if not isinstance(setup, str) or setup.split("_", 1)[0] != timeframe:
-        errors.append("setup_timeframe_mismatch")
-    wave = payload.get("wave_analysis")
-    chart = wave.get("chart") if isinstance(wave, Mapping) else None
+def _chart_series(chart: Any) -> list[list[Any]] | None:
+    """Candles as plain lists, or ``None`` when the chart has none."""
     if not isinstance(chart, Mapping):
-        return errors + ["payload_candles_missing"]
+        return None
+    candles = chart.get("candles")
+    if not isinstance(candles, (list, tuple)):
+        return None
+    return [list(c) if isinstance(c, (list, tuple)) else c for c in candles]
+
+
+def setup_wave(payload: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The wave the setup evaluator reads for this payload's timeframe.
+
+    ``coinbase_execution_agent`` prefers ``wave_analysis[timeframe]`` when it
+    is a mapping, and otherwise reads ``wave_analysis`` itself. Validation and
+    the decision loop both use this, so the candles that get validated are the
+    candles that get priced.
+    """
+    wave = payload.get("wave_analysis")
+    if not isinstance(wave, Mapping):
+        return None
+    timeframe = payload.get("timeframe")
+    nested = wave.get(timeframe) if isinstance(timeframe, str) else None
+    return nested if isinstance(nested, Mapping) else wave
+
+
+def canonical_setup_wave(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """The validated wave, flattened so no nested timeframe read can shadow it."""
+    wave = setup_wave(payload) or {}
+    return {k: v for k, v in wave.items() if k not in TIMEFRAME_SECONDS}
+
+
+def _chart_errors(
+    chart: Any, step: float, cutoff: float, available: float
+) -> list[str]:
+    if not isinstance(chart, Mapping):
+        return ["payload_candles_missing"]
+    errors = []
     granularity = chart.get("granularity_seconds")
     if granularity is not None and _number(granularity) != step:
         errors.append("granularity_mismatch")
@@ -213,7 +247,7 @@ def _candle_errors(
     if isinstance(candles, (list, tuple)):
         for candle in candles:
             ts = (
-                _number(candle[0])
+                safe_timestamp(candle[0])
                 if isinstance(candle, (list, tuple)) and candle
                 else None
             )
@@ -229,6 +263,41 @@ def _candle_errors(
         errors.append("cutoff_mismatch_with_candles")
     if closed_at > available:
         errors.append("forming_candle_at_cutoff")
+    return errors
+
+
+def _candle_errors(
+    payload: Mapping[str, Any], cutoff: float, available: float, expires: float
+) -> list[str]:
+    """Reconcile a ready Chart Read's timestamps with the candles it carries.
+
+    The series checked is the one the evaluator will price (``setup_wave``).
+    When the payload also carries an outer chart beside a nested timeframe
+    read, that chart is checked too and must hold the same candles. In each
+    series the cutoff must be the newest candle's close at the canonical
+    timeframe duration, every candle must sit on that timeframe's grid, the
+    newest candle must have closed by ``available_at_ts``, and the setup may
+    live for at most one more candle.
+    """
+    timeframe = payload.get("timeframe")
+    step = TIMEFRAME_SECONDS.get(timeframe) if isinstance(timeframe, str) else None
+    if step is None:
+        return ["timeframe_not_canonical"]
+    errors = []
+    setup = payload.get("setup_kind")
+    if not isinstance(setup, str) or setup.split("_", 1)[0] != timeframe:
+        errors.append("setup_timeframe_mismatch")
+    outer = payload.get("wave_analysis")
+    wave = setup_wave(payload)
+    if wave is None:
+        return errors + ["payload_candles_missing"]
+    errors.extend(_chart_errors(wave.get("chart"), step, cutoff, available))
+    if wave is not outer and isinstance(outer, Mapping) and "chart" in outer:
+        for error in _chart_errors(outer.get("chart"), step, cutoff, available):
+            if error not in errors:
+                errors.append(error)
+        if _chart_series(outer.get("chart")) != _chart_series(wave.get("chart")):
+            errors.append("chart_series_conflict")
     errors.extend(_window_errors(cutoff, expires, step))
     return errors
 
@@ -278,7 +347,9 @@ def chart_read_envelope(
     read = read if isinstance(read, Mapping) else {}
     wave = read.get("wave_analysis") if "wave_analysis" in read else read
     wave = wave if isinstance(wave, Mapping) else {}
-    chart = wave.get("chart") if isinstance(wave.get("chart"), Mapping) else {}
+    # The cutoff comes from the series the evaluator will price.
+    priced = setup_wave({"wave_analysis": wave, "timeframe": timeframe}) or {}
+    chart = priced.get("chart") if isinstance(priced.get("chart"), Mapping) else {}
     candles = chart.get("candles") or []
     last_open = _last_closed_candle_ts(candles)
     granularity = _number(chart.get("granularity_seconds")) or step
@@ -287,8 +358,8 @@ def chart_read_envelope(
     cutoff = None
     if not wave:
         readiness, failure = "incomplete", "wave_analysis_missing"
-    elif not wave.get("available"):
-        reason = str(wave.get("reason") or "wave_unavailable")
+    elif not priced.get("available"):
+        reason = str(priced.get("reason") or "wave_unavailable")
         readiness = "warming" if reason in _WARMING_REASONS else "incomplete"
         failure = reason
     elif last_open is None or not granularity:
@@ -324,7 +395,7 @@ def chart_read_envelope(
             "candle_count": len(candles) if isinstance(candles, list) else 0,
             # Chart Read setups have not been outcome-validated, and a
             # structure posture never upgrades them.
-            "outcome_validated": bool(wave.get("outcome_validated") is True),
+            "outcome_validated": bool(priced.get("outcome_validated") is True),
             "structure_posture": structure_posture,
             "structure_outcome_validated": structure_validated,
         },
@@ -396,8 +467,11 @@ __all__ = [
     "READINESS_STATES",
     "SETUP_1H_WAVE_C_RECLAIM",
     "TradeEvidenceEnvelope",
+    "canonical_setup_wave",
     "chart_read_envelope",
     "freshness_rejection",
+    "safe_timestamp",
+    "setup_wave",
     "structure_posture_envelope",
     "validate_envelope",
 ]

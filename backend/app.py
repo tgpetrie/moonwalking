@@ -12949,6 +12949,8 @@ def execution_agent_tickets():
             # A caller cannot lower the circuit-breaker notional independently
             # of the actual order size and price.
             intent.pop("notional_usd", None)
+            # Nor understate stop exposure: risk is recomputed from levels.
+            intent.pop("actual_risk_usd", None)
             # A browser-provided flag is not evidence of an actual holding.
             intent.pop("held_position", None)
             intent["position_held"] = False

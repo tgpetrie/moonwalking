@@ -237,20 +237,28 @@ def build_coinbase_v3_order_preview(
     }
 
 
-def exact_reward_risk(ticket: Mapping[str, Any]) -> float | None:
-    """Unrounded planned reward:risk, computed from the ticket's own prices.
+def _decimal(value: Any) -> Decimal | None:
+    number = _number(value)
+    return Decimal(str(number)) if number is not None else None
+
+
+def exact_reward_risk(ticket: Mapping[str, Any]) -> Decimal | None:
+    """Unrounded planned reward:risk, in decimal, from the ticket's own prices.
 
     ``rr_planned`` is rounded to two places for display, so a 1.496 setup
-    would read as 1.50. Limits compare against this value instead, and it is
-    derived from prices rather than read from a caller-supplied field. Falls
-    back to ``rr_planned`` only when the prices are not all present.
+    would read as 1.50; limits compare against this value instead. It is
+    derived from prices rather than read from a caller-supplied field, and it
+    is computed in ``Decimal`` from each price's shortest repr, so a setup
+    that is exactly 1.5 (entry 0.10, stop 0.08, target 0.13) is not turned
+    into 1.4999999999999996 by binary floats. Falls back to ``rr_planned``
+    only when the prices are not all present.
     """
     side = str(ticket.get("side") or "").lower()
-    reference = _number(
+    reference = _decimal(
         ticket.get("entry_price") if side == "buy" else ticket.get("current_price")
     )
-    stop = _number(ticket.get("stop_limit_price"))
-    target = _number(ticket.get("target_price"))
+    stop = _decimal(ticket.get("stop_limit_price"))
+    target = _decimal(ticket.get("target_price"))
     if (
         reference is not None
         and stop is not None
@@ -258,7 +266,13 @@ def exact_reward_risk(ticket: Mapping[str, Any]) -> float | None:
         and 0 < stop < reference
     ):
         return (target - reference) / (reference - stop)
-    return _number(ticket.get("rr_planned"))
+    return _decimal(ticket.get("rr_planned"))
+
+
+def meets_min_rr(rr: Decimal | None, min_rr: Any) -> bool:
+    """``rr >= min_rr`` compared exactly in decimal."""
+    floor = _decimal(min_rr)
+    return rr is not None and floor is not None and rr >= floor
 
 
 def _circuit_breaker_reasons(
@@ -300,7 +314,7 @@ def _circuit_breaker_reasons(
     rr_planned = exact_reward_risk(ticket)
     if rr_planned is None:
         reasons.append("planned_reward_risk_unavailable")
-    elif rr_planned < min_rr:
+    elif not meets_min_rr(rr_planned, min_rr):
         reasons.append("minimum_reward_risk_not_met")
 
     posture = context.get("sentiment_posture")
@@ -880,11 +894,14 @@ class CoinbaseExecutionAgent:
                     ticket.setdefault("size", round(existing_size, 12))
                     if existing_notional is None:
                         ticket["notional_usd"] = round(existing_size * entry, 8)
+                    # Stop exposure comes from the levels, never from a
+                    # caller-supplied actual_risk_usd, which could understate it.
                     if stop_limit is not None and stop_limit < entry:
-                        ticket.setdefault(
-                            "actual_risk_usd",
-                            round(existing_size * (entry - stop_limit), 8),
+                        ticket["actual_risk_usd"] = round(
+                            existing_size * (entry - stop_limit), 8
                         )
+                    else:
+                        ticket.pop("actual_risk_usd", None)
             elif ticket["side"] == "sell" and not _number(ticket.get("notional_usd")):
                 size = _number(ticket.get("base_size") or ticket.get("size"))
                 reference = _number(
@@ -914,6 +931,7 @@ __all__ = [
     "compute_position_size",
     "evaluate_1h_reclaim_ticket",
     "exact_reward_risk",
+    "meets_min_rr",
     "evaluate_a1_momentum_ticket",
     "evaluate_position_defense_ticket",
 ]

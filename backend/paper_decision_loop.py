@@ -29,9 +29,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 import hashlib
-import math
 import os
-import time
 from typing import Any
 import uuid
 
@@ -46,12 +44,15 @@ from coinbase_execution_agent import (
     CoinbaseExecutionAgent,
     evaluate_1h_reclaim_ticket,
     exact_reward_risk,
+    meets_min_rr,
 )
 from trade_input_contract import (
     PRODUCER_CHART_READER,
     SETUP_1H_WAVE_C_RECLAIM,
     TradeEvidenceEnvelope,
+    canonical_setup_wave,
     freshness_rejection,
+    safe_timestamp,
     validate_envelope,
 )
 
@@ -176,10 +177,8 @@ def _raw_idempotency_key(owner_id: int, raw: Any, tag: str = "invalid") -> str:
 
 
 def _safe_ts(value: Any) -> float | None:
-    """A finite number, or ``None`` for anything else (dicts, strings, NaN)."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value) if math.isfinite(value) else None
+    """A plausible epoch number, or ``None`` (dicts, NaN, 400-digit integers)."""
+    return safe_timestamp(value)
 
 
 def _safe_text(value: Any) -> str | None:
@@ -277,7 +276,9 @@ def _build_ticket(
         {
             "product_id": envelope.product_id,
             "symbol": envelope.product_id.split("-")[0],
-            "wave_analysis": envelope.payload.get("wave_analysis") or {},
+            # Exactly the series validation checked, flattened so a nested
+            # timeframe read cannot substitute unvalidated candles.
+            "wave_analysis": canonical_setup_wave(envelope.payload),
             "account_equity_usd": config.account_equity_usd,
             "risk_per_trade_pct": config.risk_per_trade_pct,
             "max_order_usd": config.max_order_usd,
@@ -292,12 +293,22 @@ def _build_ticket(
     return ticket
 
 
+def _ticket_stop_risk_usd(ticket: Mapping[str, Any]) -> float:
+    """The larger of the stated risk and size x |entry - stop|."""
+    stated = _safe_ts(ticket.get("actual_risk_usd")) or 0.0
+    entry = _safe_ts(ticket.get("entry_price"))
+    stop = _safe_ts(ticket.get("stop_limit_price"))
+    size = _safe_ts(ticket.get("base_size")) or _safe_ts(ticket.get("size"))
+    computed = size * abs(entry - stop) if None not in (entry, stop, size) else 0.0
+    return max(stated, computed)
+
+
 def _risk_reasons(
     ticket: Mapping[str, Any], metrics: Mapping[str, Any], config: LoopConfig
 ) -> tuple[list[str], dict[str, Any]]:
     """Account-level limits. Every R here is one ``config.risk_unit_usd``."""
     reasons: list[str] = []
-    candidate_usd = float(ticket.get("actual_risk_usd") or 0.0)
+    candidate_usd = _ticket_stop_risk_usd(ticket)
     candidate_r = candidate_usd / config.risk_unit_usd
     worst_case_usd = (
         metrics["daily_realized_usd"] - metrics["open_risk_usd"] - candidate_usd
@@ -312,10 +323,11 @@ def _risk_reasons(
         reasons.append("order_notional_unavailable")
     elif notional > config.max_order_usd + 1e-9:
         reasons.append("max_order_usd_exceeded")
-    rr = exact_reward_risk(ticket)  # unrounded: 1.496 must not pass as 1.50
+    # Unrounded and decimal: 1.496 fails, an exact 1.5 passes.
+    rr = exact_reward_risk(ticket)
     if rr is None:
         reasons.append("planned_reward_risk_unavailable")
-    elif rr < config.min_rr:
+    elif not meets_min_rr(rr, config.min_rr):
         reasons.append("minimum_reward_risk_not_met")
     detail = {
         **metrics,
@@ -323,7 +335,7 @@ def _risk_reasons(
         "candidate_risk_r": round(candidate_r, 4),
         "worst_case_daily_usd": round(worst_case_usd, 8),
         "worst_case_daily_r": round(worst_case_r, 4),
-        "rr_exact": rr,
+        "rr_exact": float(rr) if rr is not None else None,
     }
     return reasons, detail
 
@@ -332,7 +344,7 @@ def evaluate_envelope(
     raw_envelope: Any,
     *,
     config: LoopConfig,
-    now: float,
+    now: float | None,
     store: Any,
     context: Iterable[TradeEvidenceEnvelope] = (),
     sentiment_posture: Any = None,
@@ -347,12 +359,16 @@ def evaluate_envelope(
         else _raw_idempotency_key(owner_id, raw_envelope)
     )
     summary = _envelope_summary(envelope, raw_envelope)
-    context_rows = _context_summaries(context, now)
+    context = list(context)
 
     def evaluator(state: Mapping[str, Any]) -> dict[str, Any]:
         # Runs inside the store's write transaction: the mode and kill switch
         # are as stored right now, not as they were when the pass started.
         mode = effective_mode(state.get("stored_mode"), config.mode)
+        # The store reads the clock after taking the write lock (unless the
+        # caller fixed ``now``), so expiry and cooldown are judged as of now.
+        now = state["now"]
+        context_rows = _context_summaries(context, now)
 
         def reject(*reasons: str, **extra: Any) -> dict[str, Any]:
             return _decision(
@@ -484,12 +500,13 @@ def evaluate_envelope(
 
 
 def _record_evaluation_error(
-    raw: Any, exc: Exception, *, config: LoopConfig, now: float, store: Any
+    raw: Any, exc: Exception, *, config: LoopConfig, now: float | None, store: Any
 ) -> dict[str, Any]:
     """Log an evaluation that raised, so the rest of the batch still runs."""
     reason = f"evaluation_error:{type(exc).__name__}"
-    summary = _envelope_summary(None, raw)
+    summary: dict[str, Any] = {}
     try:
+        summary = _envelope_summary(None, raw)
         return store.evaluate_and_record_decision(
             config.owner_id,
             _raw_idempotency_key(config.owner_id, raw, tag="error"),
@@ -530,7 +547,9 @@ def run_paper_decision_pass(
     if store is None:
         import paper_execution_store as store
     config = config or LoopConfig.from_env()
-    now = time.time() if now is None else float(now)
+    # ``now`` fixes the clock (tests, replays). Left as None, each evaluation
+    # reads the wall clock once it holds the ledger's write lock.
+    now = None if now is None else float(now)
 
     parsed: list[tuple[Any, TradeEvidenceEnvelope | None]] = []
     context_by_product: dict[str, list[TradeEvidenceEnvelope]] = {}
@@ -547,9 +566,9 @@ def run_paper_decision_pass(
     postures = sentiment_postures if isinstance(sentiment_postures, Mapping) else {}
     decisions = []
     for raw, envelope in parsed:
-        product = envelope.product_id if envelope else None
-        symbol = product.split("-")[0] if product else None
         try:
+            product = envelope.product_id if envelope else None
+            symbol = product.split("-")[0] if product else None
             decision = evaluate_envelope(
                 raw,
                 config=config,
