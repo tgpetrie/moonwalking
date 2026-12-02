@@ -56,7 +56,9 @@ export function deriveFreshness({
 
   if (fetchAge !== null && fetchAge >= OFFLINE_AFTER_S) {
     const boardAge = Number.isFinite(boardMs) ? Math.max(0, (nowMs - boardMs) / 1000) : fetchAge;
-    return { status: "offline", ageSeconds: Math.round(Math.max(boardAge, fetchAge)) };
+    // Keep the snapshot age so the shown age never jumps backwards at the cutoff.
+    const sourceAge = fetchAge + Math.max(0, Number(sourceAgeSeconds) || 0);
+    return { status: "offline", ageSeconds: Math.round(Math.max(boardAge, sourceAge)) };
   }
   if (warming) return { status: "warming", ageSeconds: null };
   if (!hasData && loading) return { status: "connecting", ageSeconds: null };

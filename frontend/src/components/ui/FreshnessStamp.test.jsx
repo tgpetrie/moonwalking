@@ -155,4 +155,11 @@ describe("deriveFreshness review fixes", () => {
     expect(toEpochMs(new Date(NOW).toISOString())).toBe(NOW);
     expect(toEpochMs(null)).toBeNull();
   });
+
+  it("keeps the snapshot age when crossing into offline, so the age never jumps back", () => {
+    const before = deriveFreshness({ cadence: "3m", hasData: true, lastSuccessMs: at(59), lastFetchMs: at(59), sourceAgeSeconds: 120, nowMs: NOW });
+    const after = deriveFreshness({ cadence: "3m", hasData: true, lastSuccessMs: at(60), lastFetchMs: at(60), sourceAgeSeconds: 120, nowMs: NOW });
+    expect(before).toEqual({ status: "stale", ageSeconds: 179 });
+    expect(after).toEqual({ status: "offline", ageSeconds: 180 });
+  });
 });

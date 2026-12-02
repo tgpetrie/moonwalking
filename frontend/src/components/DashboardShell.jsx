@@ -284,7 +284,7 @@ export default function DashboardShell({ onInfo }) {
   const [workspaceView, setWorkspaceView] = useState("live");
   const BANNER_SPEED = 36;
   // Use centralized data hook with loading states
-  const { gainers1m, gainers3m, losers3m, bannerVolume1h, bannerPrice1h, alerts, loading, error, lastUpdated, fatal, coverage, warming, warming3m, staleSeconds, partial, lastGoodTs, alertsMeta, liveRankings, boardOutcomes, lastFetchTs, threeMinPublishedTs } = useDashboardData();
+  const { gainers1m, gainers3m, losers3m, bannerVolume1h, bannerPrice1h, alerts, loading, error, lastUpdated, fatal, coverage, warming, warming3m, staleSeconds, partial, lastGoodTs, alertsMeta, liveRankings, boardOutcomes, lastFetchTs, threeMinPublishedAt } = useDashboardData();
   // Only the state word per board is stored here; each FreshnessStamp owns its 1s tick,
   // so rows never re-render from the clock.
   const [boardFreshness, setBoardFreshness] = useState({ ignition: null, gainers3m: null, losers3m: null });
@@ -293,8 +293,8 @@ export default function DashboardShell({ onInfo }) {
   const fetchMs = Number.isFinite(lastFetchTs) ? lastFetchTs : toEpochMs(lastGoodTs);
   const boardInputs = {
     ignition: { cadence: "1m", hasData: (gainers1m?.length || 0) > 0, loading, warming, sourceAgeSeconds: staleSeconds ?? 0, lastSuccessMs: fetchMs, lastFetchMs: fetchMs },
-    gainers3m: { cadence: "3m", hasData: (gainers3m?.length || 0) > 0, loading, warming: warming || warming3m, sourceAgeSeconds: staleSeconds ?? 0, lastSuccessMs: threeMinPublishedTs, lastFetchMs: fetchMs },
-    losers3m: { cadence: "3m", hasData: (losers3m?.length || 0) > 0, loading, warming: warming || warming3m, sourceAgeSeconds: staleSeconds ?? 0, lastSuccessMs: threeMinPublishedTs, lastFetchMs: fetchMs },
+    gainers3m: { cadence: "3m", hasData: (gainers3m?.length || 0) > 0, loading, warming: warming || warming3m, sourceAgeSeconds: staleSeconds ?? 0, lastSuccessMs: threeMinPublishedAt?.gainers ?? null, lastFetchMs: fetchMs },
+    losers3m: { cadence: "3m", hasData: (losers3m?.length || 0) > 0, loading, warming: warming || warming3m, sourceAgeSeconds: staleSeconds ?? 0, lastSuccessMs: threeMinPublishedAt?.losers ?? null, lastFetchMs: fetchMs },
   };
   // Until a stamp reports (its effect runs after the first paint), derive the state
   // here so the first render never reads LIVE or drops data-freshness.
