@@ -290,6 +290,18 @@ const cacheCoinHistoryRows = (rows) => {
   }
 };
 
+/**
+ * Advance each 3M board's publish time only when this response carries rows for
+ * that board. Returns the same object when nothing changes.
+ */
+export function nextThreeMinPublishedAt(prev, norm, ts) {
+  const base = prev || { gainers: null, losers: null };
+  const g = Array.isArray(norm?.gainers_3m) && norm.gainers_3m.length > 0;
+  const l = Array.isArray(norm?.losers_3m) && norm.losers_3m.length > 0;
+  if (!g && !l) return base;
+  return { gainers: g ? ts : base.gainers, losers: l ? ts : base.losers };
+}
+
 export function DataProvider({ children }) {
   // Use relative paths - Vite proxy handles routing to backend
   // Config centralized in config/api.js
@@ -614,10 +626,7 @@ export function DataProvider({ children }) {
       commit1m(mergedNorm.gainers_1m);
 
       const markThreeMinPublished = (ts) => {
-        const g = Array.isArray(norm.gainers_3m) && norm.gainers_3m.length > 0;
-        const l = Array.isArray(norm.losers_3m) && norm.losers_3m.length > 0;
-        if (!g && !l) return;
-        setThreeMinPublishedAt((prev) => ({ gainers: g ? ts : prev.gainers, losers: l ? ts : prev.losers }));
+        setThreeMinPublishedAt((prev) => nextThreeMinPublishedAt(prev, norm, ts));
       };
 
       // 3m: publish every PUBLISH_3M_MS (default 12s)

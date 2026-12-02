@@ -28,7 +28,7 @@ With `/data` failing for 70 seconds the pill stayed `LIVE`. `docs/FRONTEND_UI_RU
 | New | `components/ui/FreshnessStamp.test.jsx` | Threshold, copy and status-change tests |
 | Edit | `styles/ui-system.css` | .ui-freshness rules |
 | Edit | `components/ui/DesignSystemPage.jsx` | Add all six stamp states to /design-system |
-| Edit | `context/DataContext.jsx` | threeMinPublishedTs state, set beside both setThreeMin publishes, exported in value and deps |
+| Edit | `context/DataContext.jsx` | threeMinPublishedTs state, set beside both setThreeMin publishes, exported in value and deps (shipped as `threeMinPublishedAt: { gainers, losers }`, one time per board) |
 | Edit | `hooks/useDashboardData.js` | Pass through threeMinPublishedTs |
 | Edit | `components/DashboardShell.jsx` | Stamps in three headers, data-freshness on panels, status memo |
 | Edit | `components/TokenRowUnified.jsx` | Rank delta moves into .bh-rank-stack, removed from .bh-symbol-markers |
@@ -40,6 +40,8 @@ With `/data` failing for 70 seconds the pill stayed `LIVE`. `docs/FRONTEND_UI_RU
 
 ## FreshnessStamp
 
+> **Shipped as `threeMinPublishedAt: { gainers, losers }` (2026-12-02).** Each 3M board has its own publish time, which advances only when a response carries rows for that board. Where this brief says `threeMinPublishedTs`, read the matching board's field.
+>
 > **Superseded limits (2026-12-01).** The thresholds below were written for ~33s snapshots. The shipped limits are set to the measured collector cadence: Delayed after 30s, Stale after 45s, Offline after 60s without a successful fetch, on both 1M and 3M. `docs/UI_DESIGN_SYSTEM.md` §11 is the source of truth.
 
 Props: `cadence` ("1m" or "3m"), `hasData`, `loading`, `warming`, `sourceAgeSeconds`, `lastSuccessMs`, `onStatusChange`, `className`. The stamp owns its 1-second tick. `DashboardShell` stores only the status from `onStatusChange`, so board rows do not re-render every second.
