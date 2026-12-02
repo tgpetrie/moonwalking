@@ -937,6 +937,9 @@ def test_runner_runs_the_paper_loop_when_enabled(monkeypatch):
     monkeypatch.setenv("COINBASE_PAPER_LOOP_OWNER_ID", str(OWNER))
     monkeypatch.setenv("COINBASE_PAPER_LOOP_MODE", "guardian")
     store.set_mode(OWNER, "guardian")
+    # The runner reads the store's clock inside the lock, so pin that clock:
+    # wall time can sit before AS_OF (the first minute of a UTC hour).
+    monkeypatch.setattr(store, "time", _Clock(NOW))
     context = {"trade_evidence": [_envelope()], "now_ts": NOW}
     first = runner.run_once(context, store=_Store(), agents=[])["paper_decision_loop"]
     second = runner.run_once(context, store=_Store(), agents=[])["paper_decision_loop"]
