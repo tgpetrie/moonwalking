@@ -39,12 +39,16 @@ PRODUCER_ROLES = {
     PRODUCER_INSTANT_RADAR: "shadow",
 }
 
-CHART_READER_VERSION = "chart-read-wave-1h-v1"
+CHART_READER_VERSION = "chart-read-wave-v1"
 CHART_STRUCTURE_VERSION = "radar-structure-v1"
 
+# Setup kinds are "<timeframe>_<setup>"; the timeframe prefix must match the
+# payload's timeframe and the candles' canonical duration.
+SETUP_WAVE_C_RECLAIM = "wave_c_reclaim"
 SETUP_1H_WAVE_C_RECLAIM = "1h_wave_c_reclaim"
 
-_GRANULARITY_SECONDS = {"15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
+TIMEFRAME_SECONDS = {"15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
+_GRANULARITY_SECONDS = TIMEFRAME_SECONDS
 _WARMING_REASONS = {"insufficient_history"}
 # A structure posture reads closed 15m bars, so it is good for one more bar.
 STRUCTURE_POSTURE_TTL_SECONDS = 900
@@ -144,6 +148,13 @@ def validate_envelope(data: Any) -> tuple[TradeEvidenceEnvelope | None, list[str
     if not isinstance(payload, Mapping):
         errors.append("payload_missing")
         payload = {}
+    if not errors and readiness == "ready":
+        if producer == PRODUCER_CHART_READER:
+            errors.extend(_candle_errors(payload, cutoff, available, expires))
+        elif producer == PRODUCER_CHART_STRUCTURE:
+            errors.extend(
+                _window_errors(cutoff, expires, STRUCTURE_POSTURE_TTL_SECONDS)
+            )
     if errors:
         return None, errors
     return (
@@ -161,6 +172,65 @@ def validate_envelope(data: Any) -> tuple[TradeEvidenceEnvelope | None, list[str
         ),
         [],
     )
+
+
+def _window_errors(cutoff: float, expires: float, step: float) -> list[str]:
+    errors = []
+    if cutoff % step:
+        errors.append("cutoff_not_on_candle_boundary")
+    if expires - cutoff > step:
+        errors.append("ttl_exceeds_one_candle")
+    return errors
+
+
+def _candle_errors(
+    payload: Mapping[str, Any], cutoff: float, available: float, expires: float
+) -> list[str]:
+    """Reconcile a ready Chart Read's timestamps with the candles it carries.
+
+    The cutoff must be the close of the newest candle at the canonical
+    timeframe duration, every candle must sit on that timeframe's grid, the
+    newest candle must have closed by ``available_at_ts``, and the setup may
+    live for at most one more candle.
+    """
+    timeframe = payload.get("timeframe")
+    step = TIMEFRAME_SECONDS.get(timeframe) if isinstance(timeframe, str) else None
+    if step is None:
+        return ["timeframe_not_canonical"]
+    errors = []
+    setup = payload.get("setup_kind")
+    if not isinstance(setup, str) or setup.split("_", 1)[0] != timeframe:
+        errors.append("setup_timeframe_mismatch")
+    wave = payload.get("wave_analysis")
+    chart = wave.get("chart") if isinstance(wave, Mapping) else None
+    if not isinstance(chart, Mapping):
+        return errors + ["payload_candles_missing"]
+    granularity = chart.get("granularity_seconds")
+    if granularity is not None and _number(granularity) != step:
+        errors.append("granularity_mismatch")
+    candles = chart.get("candles")
+    stamps = []
+    if isinstance(candles, (list, tuple)):
+        for candle in candles:
+            ts = (
+                _number(candle[0])
+                if isinstance(candle, (list, tuple)) and candle
+                else None
+            )
+            if ts is None:
+                return errors + ["candle_timestamp_invalid"]
+            stamps.append(ts)
+    if not stamps:
+        return errors + ["payload_candles_missing"]
+    if any(ts % step for ts in stamps):
+        errors.append("candle_not_aligned")
+    closed_at = max(stamps) + step
+    if cutoff != closed_at:
+        errors.append("cutoff_mismatch_with_candles")
+    if closed_at > available:
+        errors.append("forming_candle_at_cutoff")
+    errors.extend(_window_errors(cutoff, expires, step))
+    return errors
 
 
 def freshness_rejection(envelope: TradeEvidenceEnvelope, now: float) -> str | None:
@@ -259,7 +329,7 @@ def chart_read_envelope(
             "structure_outcome_validated": structure_validated,
         },
         payload={
-            "setup_kind": SETUP_1H_WAVE_C_RECLAIM,
+            "setup_kind": f"{timeframe}_{SETUP_WAVE_C_RECLAIM}",
             "timeframe": timeframe,
             "wave_analysis": dict(wave),
         },

@@ -15,19 +15,21 @@ Guardrails, in order (the first failure is the verdict's leading reason):
 6. idempotency (one acted decision per owner, producer, product and cutoff)
 7. per-symbol cooldown
 8. setup conditions (``evaluate_1h_reclaim_ticket``)
-9. max open positions, daily realized + open risk cap in R
-10. max notional and minimum reward:risk
+9. max open positions, daily realized + open risk cap in account R
+10. max notional and minimum reward:risk (unrounded)
 11. in autonomous mode, the execution agent's own circuit breakers
 
 Modes: ``advisory`` records a preview only, ``guardian`` stages a ticket
-pending approval, ``autonomous`` stages an auto-approved paper ticket.
+pending approval, ``autonomous`` stages an auto-approved paper ticket. The
+mode and kill switch are read inside each evaluation's write transaction.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import hashlib
+import math
 import os
 import time
 from typing import Any
@@ -43,6 +45,7 @@ from coinbase_execution_agent import (
     VALID_MODES,
     CoinbaseExecutionAgent,
     evaluate_1h_reclaim_ticket,
+    exact_reward_risk,
 )
 from trade_input_contract import (
     PRODUCER_CHART_READER,
@@ -81,7 +84,8 @@ def loop_enabled(env: Mapping[str, str] | None = None) -> bool:
 
 @dataclass(frozen=True)
 class LoopConfig:
-    mode: str | None = None  # None: read the owner's mode from the paper store
+    # Ceiling on the owner's stored mode (None: the stored mode as is).
+    mode: str | None = None
     kill_switch: bool = False
     allowlist: tuple[str, ...] = DEFAULT_ALLOWLIST
     cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
@@ -158,38 +162,68 @@ def idempotency_key(owner_id: int, envelope: TradeEvidenceEnvelope) -> str:
     return hashlib.sha256("|".join(parts).encode()).hexdigest()
 
 
-def _raw_idempotency_key(owner_id: int, raw: Any) -> str:
+def _raw_idempotency_key(owner_id: int, raw: Any, tag: str = "invalid") -> str:
     """Key for an envelope that failed validation, so its rejection is logged."""
     data = raw if isinstance(raw, Mapping) else {}
     parts = (
         str(owner_id),
-        "invalid",
-        str(data.get("producer") or ""),
-        str(data.get("product_id") or ""),
-        repr(data.get("evidence_cutoff_ts")),
+        tag,
+        _safe_text(data.get("producer")) or "",
+        _safe_text(data.get("product_id")) or "",
+        repr(_safe_ts(data.get("evidence_cutoff_ts"))),
     )
     return hashlib.sha256("|".join(parts).encode()).hexdigest()
+
+
+def _safe_ts(value: Any) -> float | None:
+    """A finite number, or ``None`` for anything else (dicts, strings, NaN)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _safe_text(value: Any) -> str | None:
+    return value[:200] if isinstance(value, str) else None
+
+
+_MODE_RANK = {mode: rank for rank, mode in enumerate(VALID_MODES)}
+
+
+def effective_mode(stored_mode: Any, ceiling: str | None) -> str:
+    """The owner's stored mode, never more permissive than the configured one.
+
+    The stored mode is read inside the write transaction, so switching the
+    owner to ``advisory`` stops staging on the very next evaluation.
+    """
+    stored = stored_mode if stored_mode in _MODE_RANK else "advisory"
+    if ceiling is None:
+        return stored
+    if ceiling not in _MODE_RANK:
+        return "invalid"
+    return min(stored, ceiling, key=_MODE_RANK.__getitem__)
 
 
 def _envelope_summary(
     envelope: TradeEvidenceEnvelope | None, raw: Any = None
 ) -> dict[str, Any]:
     if envelope is None:
+        # Invalid input: keep only primitive values so the rejection row can
+        # always be written, whatever shape the caller sent.
         data = raw if isinstance(raw, Mapping) else {}
-        return {
-            key: data.get(key)
+        summary: dict[str, Any] = {
+            key: _safe_text(data.get(key))
             for key in (
                 "contract_version",
                 "product_id",
                 "producer",
                 "producer_version",
-                "evidence_cutoff_ts",
-                "available_at_ts",
-                "expires_at_ts",
                 "readiness",
                 "failure_reason",
             )
         }
+        for key in ("evidence_cutoff_ts", "available_at_ts", "expires_at_ts"):
+            summary[key] = _safe_ts(data.get(key))
+        return summary
     summary = envelope.to_dict()
     summary.pop("payload", None)
     summary["setup_kind"] = envelope.payload.get("setup_kind")
@@ -261,9 +295,14 @@ def _build_ticket(
 def _risk_reasons(
     ticket: Mapping[str, Any], metrics: Mapping[str, Any], config: LoopConfig
 ) -> tuple[list[str], dict[str, Any]]:
+    """Account-level limits. Every R here is one ``config.risk_unit_usd``."""
     reasons: list[str] = []
-    candidate_r = float(ticket.get("actual_risk_usd") or 0.0) / config.risk_unit_usd
-    worst_case_r = metrics["daily_realized_r"] - metrics["open_risk_r"] - candidate_r
+    candidate_usd = float(ticket.get("actual_risk_usd") or 0.0)
+    candidate_r = candidate_usd / config.risk_unit_usd
+    worst_case_usd = (
+        metrics["daily_realized_usd"] - metrics["open_risk_usd"] - candidate_usd
+    )
+    worst_case_r = worst_case_usd / config.risk_unit_usd
     if metrics["open_positions"] >= config.max_open_positions:
         reasons.append("max_open_positions_reached")
     if worst_case_r < -config.max_daily_loss_r - 1e-9:
@@ -273,15 +312,18 @@ def _risk_reasons(
         reasons.append("order_notional_unavailable")
     elif notional > config.max_order_usd + 1e-9:
         reasons.append("max_order_usd_exceeded")
-    rr = ticket.get("rr_planned")
-    if not isinstance(rr, (int, float)):
+    rr = exact_reward_risk(ticket)  # unrounded: 1.496 must not pass as 1.50
+    if rr is None:
         reasons.append("planned_reward_risk_unavailable")
     elif rr < config.min_rr:
         reasons.append("minimum_reward_risk_not_met")
     detail = {
         **metrics,
+        "candidate_risk_usd": round(candidate_usd, 8),
         "candidate_risk_r": round(candidate_r, 4),
+        "worst_case_daily_usd": round(worst_case_usd, 8),
         "worst_case_daily_r": round(worst_case_r, 4),
+        "rr_exact": rr,
     }
     return reasons, detail
 
@@ -290,7 +332,6 @@ def evaluate_envelope(
     raw_envelope: Any,
     *,
     config: LoopConfig,
-    mode: str,
     now: float,
     store: Any,
     context: Iterable[TradeEvidenceEnvelope] = (),
@@ -309,15 +350,25 @@ def evaluate_envelope(
     context_rows = _context_summaries(context, now)
 
     def evaluator(state: Mapping[str, Any]) -> dict[str, Any]:
+        # Runs inside the store's write transaction: the mode and kill switch
+        # are as stored right now, not as they were when the pass started.
+        mode = effective_mode(state.get("stored_mode"), config.mode)
+
         def reject(*reasons: str, **extra: Any) -> dict[str, Any]:
             return _decision(
                 mode, "rejected", list(reasons), summary, context=context_rows, **extra
             )
 
-        if config.kill_switch:
+        if (
+            config.kill_switch
+            or state.get("kill_switch")
+            or _env_flag(os.environ, "COINBASE_PAPER_LOOP_KILL_SWITCH")
+        ):
             return reject("kill_switch_engaged")
         if mode not in VALID_MODES:
             return reject("invalid_mode")
+        if not config.risk_unit_usd > 0:
+            return reject("invalid_risk_unit")
         if envelope is None:
             return reject(*(f"invalid_envelope:{e}" for e in errors))
         if envelope.role == "shadow":
@@ -368,6 +419,7 @@ def evaluate_envelope(
             "mode": mode,
             "trade_intents": [ticket],
             "open_positions": state["metrics"]["open_positions"],
+            # Account R, the same unit as the loop's own daily loss cap.
             "daily_realized_r": state["metrics"]["daily_realized_r"],
             "sentiment_posture": sentiment_posture,
             "max_open_positions": config.max_open_positions,
@@ -431,6 +483,36 @@ def evaluate_envelope(
     )
 
 
+def _record_evaluation_error(
+    raw: Any, exc: Exception, *, config: LoopConfig, now: float, store: Any
+) -> dict[str, Any]:
+    """Log an evaluation that raised, so the rest of the batch still runs."""
+    reason = f"evaluation_error:{type(exc).__name__}"
+    summary = _envelope_summary(None, raw)
+    try:
+        return store.evaluate_and_record_decision(
+            config.owner_id,
+            _raw_idempotency_key(config.owner_id, raw, tag="error"),
+            None,
+            lambda state: _decision(
+                effective_mode(state.get("stored_mode"), config.mode),
+                "rejected",
+                [reason],
+                summary,
+            ),
+            now=now,
+            risk_unit_usd=config.risk_unit_usd,
+        )
+    except Exception:
+        return _decision(
+            config.mode or "unknown",
+            "rejected",
+            [reason, "ledger_write_failed"],
+            summary,
+            recorded=False,
+        )
+
+
 def run_paper_decision_pass(
     envelopes: Iterable[Any],
     *,
@@ -439,47 +521,56 @@ def run_paper_decision_pass(
     store: Any = None,
     sentiment_postures: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate a batch of envelopes once. Safe to call on every scheduled tick."""
+    """Evaluate a batch of envelopes once. Safe to call on every scheduled tick.
+
+    ``config.mode`` is a ceiling: each evaluation uses the owner's stored mode
+    as read inside its write transaction, never anything more permissive.
+    One malformed or failing envelope is logged and does not stop the batch.
+    """
     if store is None:
         import paper_execution_store as store
     config = config or LoopConfig.from_env()
     now = time.time() if now is None else float(now)
-    mode = config.mode or store.get_mode(config.owner_id)
-    if config.mode is None:
-        config = replace(config, mode=mode)
 
     parsed: list[tuple[Any, TradeEvidenceEnvelope | None]] = []
     context_by_product: dict[str, list[TradeEvidenceEnvelope]] = {}
     for raw in envelopes or []:
-        envelope, _ = validate_envelope(raw)
+        try:
+            envelope, _ = validate_envelope(raw)
+        except Exception:
+            envelope = None
         if envelope is not None and envelope.role == "context":
             context_by_product.setdefault(envelope.product_id, []).append(envelope)
         else:
             parsed.append((raw, envelope))
 
-    postures = sentiment_postures or {}
+    postures = sentiment_postures if isinstance(sentiment_postures, Mapping) else {}
     decisions = []
     for raw, envelope in parsed:
         product = envelope.product_id if envelope else None
         symbol = product.split("-")[0] if product else None
-        decisions.append(
-            evaluate_envelope(
+        try:
+            decision = evaluate_envelope(
                 raw,
                 config=config,
-                mode=mode,
                 now=now,
                 store=store,
                 context=context_by_product.get(product, ()) if product else (),
                 sentiment_posture=postures.get(product) or postures.get(symbol),
             )
-        )
+        except Exception as exc:
+            decision = _record_evaluation_error(
+                raw, exc, config=config, now=now, store=store
+            )
+        decisions.append(decision)
     counts: dict[str, int] = {}
     for decision in decisions:
         counts[decision["verdict"]] = counts.get(decision["verdict"], 0) + 1
     return {
         "status": "ok",
         "loop_version": LOOP_VERSION,
-        "mode": mode,
+        "mode": decisions[-1]["mode"] if decisions else None,
+        "mode_ceiling": config.mode,
         "owner_id": config.owner_id,
         "evaluated": len(decisions),
         "verdicts": counts,

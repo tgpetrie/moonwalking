@@ -63,7 +63,9 @@ def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
-def _input(context: Mapping[str, Any] | None, values: Mapping[str, Any]) -> dict[str, Any]:
+def _input(
+    context: Mapping[str, Any] | None, values: Mapping[str, Any]
+) -> dict[str, Any]:
     result = dict(context or {})
     result.update(values)
     return result
@@ -180,7 +182,9 @@ def build_coinbase_v3_order_preview(
     product_id, _ = _product_and_symbol(data)
     side = str(data.get("side") or "").strip().lower()
     intent_type = str(data.get("intent_type") or "").strip().lower()
-    base_size = _number(data.get("base_size") or data.get("size") or data.get("quantity"))
+    base_size = _number(
+        data.get("base_size") or data.get("size") or data.get("quantity")
+    )
     if not product_id:
         raise ValueError("product_id or symbol is required for an order preview")
     if side not in {"buy", "sell"}:
@@ -196,7 +200,9 @@ def build_coinbase_v3_order_preview(
         if stop_price is None or stop_price <= 0:
             raise ValueError("stop_trigger_price must be positive")
         if limit_price is None or limit_price <= 0 or limit_price >= stop_price:
-            raise ValueError("stop_limit_price must be positive and below the stop trigger")
+            raise ValueError(
+                "stop_limit_price must be positive and below the stop trigger"
+            )
         order_configuration = {
             "stop_limit_stop_limit_gtc": {
                 "base_size": _format_decimal(base_size),
@@ -231,6 +237,30 @@ def build_coinbase_v3_order_preview(
     }
 
 
+def exact_reward_risk(ticket: Mapping[str, Any]) -> float | None:
+    """Unrounded planned reward:risk, computed from the ticket's own prices.
+
+    ``rr_planned`` is rounded to two places for display, so a 1.496 setup
+    would read as 1.50. Limits compare against this value instead, and it is
+    derived from prices rather than read from a caller-supplied field. Falls
+    back to ``rr_planned`` only when the prices are not all present.
+    """
+    side = str(ticket.get("side") or "").lower()
+    reference = _number(
+        ticket.get("entry_price") if side == "buy" else ticket.get("current_price")
+    )
+    stop = _number(ticket.get("stop_limit_price"))
+    target = _number(ticket.get("target_price"))
+    if (
+        reference is not None
+        and stop is not None
+        and target is not None
+        and 0 < stop < reference
+    ):
+        return (target - reference) / (reference - stop)
+    return _number(ticket.get("rr_planned"))
+
+
 def _circuit_breaker_reasons(
     ticket: Mapping[str, Any],
     context: Mapping[str, Any],
@@ -259,13 +289,15 @@ def _circuit_breaker_reasons(
         reference_price = _number(
             ticket.get("entry_price") or ticket.get("current_price")
         )
-        notional = size * reference_price if size is not None and reference_price else None
+        notional = (
+            size * reference_price if size is not None and reference_price else None
+        )
     if notional is None or notional <= 0:
         reasons.append("order_notional_unavailable")
     elif notional > max_order_usd:
         reasons.append("max_order_usd_exceeded")
 
-    rr_planned = _number(ticket.get("rr_planned"))
+    rr_planned = exact_reward_risk(ticket)
     if rr_planned is None:
         reasons.append("planned_reward_risk_unavailable")
     elif rr_planned < min_rr:
@@ -387,7 +419,9 @@ def evaluate_1h_reclaim_ticket(
         return None
 
     chart = _mapping(wave.get("chart"))
-    candles = data.get("candles_1h") or data.get("bars_1h") or chart.get("candles") or []
+    candles = (
+        data.get("candles_1h") or data.get("bars_1h") or chart.get("candles") or []
+    )
     turn_bar = data.get("turn_bar") or data.get("current_bar")
     prior_bar = data.get("previous_bar")
     if turn_bar is None and isinstance(candles, (list, tuple)) and candles:
@@ -415,7 +449,9 @@ def evaluate_1h_reclaim_ticket(
     ):
         return None
 
-    prior_cue = data.get("prior_bar_c_low") is True or wave.get("prior_bar_c_low") is True
+    prior_cue = (
+        data.get("prior_bar_c_low") is True or wave.get("prior_bar_c_low") is True
+    )
     previous_low = _bar_value(prior_bar, "low")
     if previous_low is not None and math.isclose(previous_low, c_price, rel_tol=1e-8):
         prior_cue = True
@@ -480,9 +516,10 @@ def evaluate_a1_momentum_ticket(
     data = _input(context, values)
     if not _a1_gate_passed(data):
         return None
-    if _posture_key(
-        data.get("structure_posture") or data.get("structure_posture_key")
-    ) != "1h_abc_clean":
+    if (
+        _posture_key(data.get("structure_posture") or data.get("structure_posture_key"))
+        != "1h_abc_clean"
+    ):
         return None
 
     waves = _mapping(data.get("wave_analysis"))
@@ -567,20 +604,21 @@ def evaluate_position_defense_ticket(
     if not position:
         position = data
     quantity = _number(
-        position.get("quantity")
-        or position.get("base_size")
-        or position.get("size")
+        position.get("quantity") or position.get("base_size") or position.get("size")
     )
     if quantity is None or quantity <= 0:
         return None
     if position.get("held") is False or position.get("is_held") is False:
         return None
 
-    levels = _mapping(
-        data.get("sell_plan")
-        or data.get("sell_side_intelligence")
-        or data.get("levels")
-    ) or data
+    levels = (
+        _mapping(
+            data.get("sell_plan")
+            or data.get("sell_side_intelligence")
+            or data.get("levels")
+        )
+        or data
+    )
     stop_levels = _mapping(levels.get("stop"))
     profit_levels = _mapping(levels.get("profit"))
     structure_levels = _mapping(levels.get("market_structure"))
@@ -662,7 +700,9 @@ def evaluate_position_defense_ticket(
         "stop_trigger_price": _round_price(stop_trigger),
         "stop_limit_price": _round_price(stop_limit),
         "target_price": _round_price(target) if target is not None else None,
-        "first_trim_price": _round_price(first_trim) if first_trim is not None else None,
+        "first_trim_price": (
+            _round_price(first_trim) if first_trim is not None else None
+        ),
         "support_fails": support_fail_price,
         "higher_low_trail": higher_low,
         "crowded_euphoria_top": crowded,
@@ -717,9 +757,7 @@ class CoinbaseExecutionAgent:
             "min_rr": float(data.get("min_rr", self.min_rr)),
         }
 
-    def _observation(
-        self, ticket: Mapping[str, Any], mode: str
-    ) -> AgentObservation:
+    def _observation(self, ticket: Mapping[str, Any], mode: str) -> AgentObservation:
         try:
             from .agents.contracts import AgentObservation
         except ImportError:
@@ -820,9 +858,7 @@ class CoinbaseExecutionAgent:
             entry = _number(ticket.get("entry_price"))
             stop_limit = _number(ticket.get("stop_limit_price"))
             if ticket["side"] == "buy" and entry is not None:
-                existing_size = _number(
-                    ticket.get("base_size") or ticket.get("size")
-                )
+                existing_size = _number(ticket.get("base_size") or ticket.get("size"))
                 existing_notional = _number(ticket.get("notional_usd"))
                 if existing_size is None and existing_notional is not None:
                     existing_size = existing_notional / entry
@@ -877,6 +913,7 @@ __all__ = [
     "build_coinbase_v3_order_preview",
     "compute_position_size",
     "evaluate_1h_reclaim_ticket",
+    "exact_reward_risk",
     "evaluate_a1_momentum_ticket",
     "evaluate_position_defense_ticket",
 ]

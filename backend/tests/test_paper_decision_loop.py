@@ -1,6 +1,7 @@
 """Paper decision loop: evidence contract, guardrails, idempotent ledger, runner."""
 
 import sqlite3
+import threading
 import time
 
 import pytest
@@ -8,9 +9,11 @@ import pytest
 import paper_decision_loop
 import paper_execution_store as store
 from agents import runner
+from coinbase_execution_agent import CoinbaseExecutionAgent
 from paper_decision_loop import LoopConfig, run_paper_decision_pass
 from trade_input_contract import (
     CONTRACT_VERSION,
+    TIMEFRAME_SECONDS,
     chart_read_envelope,
     freshness_rejection,
     structure_posture_envelope,
@@ -22,6 +25,7 @@ T0 = int(time.time() // 3600) * 3600
 AS_OF = T0 + 60
 NOW = T0 + 120
 OWNER = 7
+R_USD = 10.0  # one account R: $1000 equity x 1% risk per trade
 
 
 @pytest.fixture(autouse=True)
@@ -32,11 +36,20 @@ def paper_db(tmp_path, monkeypatch):
         "COINBASE_PAPER_LOOP_MODE",
         "COINBASE_PAPER_LOOP_KILL_SWITCH",
         "COINBASE_PAPER_LOOP_ALLOWLIST",
+        "COINBASE_PAPER_LOOP_OWNER_ID",
     ):
         monkeypatch.delenv(name, raising=False)
 
 
-def _wave(**updates):
+def _candles(cutoff, step=3600):
+    # [ts, low, high, open, close, volume]; the newest bar closes at ``cutoff``.
+    return [
+        [cutoff - 2 * step, 98, 102, 99, 100, 1],
+        [cutoff - step, 99, 103, 101, 102, 1],
+    ]
+
+
+def _wave(cutoff=T0, step=3600, **updates):
     wave = {
         "available": True,
         "bias": "bullish",
@@ -46,43 +59,55 @@ def _wave(**updates):
         "outcome_validated": False,
         "wave_points": [{"label": "B", "price": 110}, {"label": "C", "price": 99}],
         "confluence_factors": [{"name": "ema_reclaim", "state": "present"}],
-        # [ts, low, high, open, close, volume]; the last bar closes at T0.
-        "chart": {
-            "candles": [
-                [T0 - 7200, 98, 102, 99, 100, 1],
-                [T0 - 3600, 99, 103, 101, 102, 1],
-            ],
-            "granularity_seconds": 3600,
-        },
+        "chart": {"candles": _candles(cutoff, step), "granularity_seconds": step},
     }
     wave.update(updates)
     return wave
 
 
-def _envelope(product="BTC-USD", as_of=AS_OF, **wave_updates):
+def _envelope(product="BTC-USD", as_of=AS_OF, cutoff=T0, timeframe="1h", **wave):
+    step = TIMEFRAME_SECONDS[timeframe]
     return chart_read_envelope(
-        {"wave_analysis": _wave(**wave_updates)}, product_id=product, as_of_ts=as_of
+        {"wave_analysis": _wave(cutoff, step, **wave)},
+        product_id=product,
+        as_of_ts=as_of,
+        timeframe=timeframe,
     )
 
 
 def _config(**overrides):
-    values = {"owner_id": OWNER, "mode": "guardian"}
+    values = {"owner_id": OWNER, "mode": None}
     values.update(overrides)
     return LoopConfig(**values)
 
 
-def _pass(envelopes, now=NOW, **config):
+POSTURES = {"BTC": "neutral", "ETH": "neutral", "SOL": "neutral"}
+
+
+def _pass(envelopes, now=NOW, mode="guardian", store_module=None, **config):
+    if mode is not None:
+        store.set_mode(OWNER, mode)
     return run_paper_decision_pass(
         envelopes,
         config=_config(**config),
         now=now,
-        sentiment_postures={"BTC": "neutral", "ETH": "neutral", "SOL": "neutral"},
+        store=store_module,
+        sentiment_postures=POSTURES,
     )
 
 
 def _only(summary):
     assert summary["evaluated"] == 1
     return summary["decisions"][0]
+
+
+def _metrics(now=NOW):
+    with store._connect() as conn:
+        return store._loop_risk_metrics(conn, OWNER, now, R_USD)
+
+
+def _ticket(ticket_id):
+    return next(t for t in store.list_tickets(OWNER) if t["id"] == ticket_id)
 
 
 # ── contract ────────────────────────────────────────────────────────────────
@@ -92,6 +117,7 @@ def test_chart_read_envelope_carries_v1_contract_and_closed_bar_timestamps():
     env = _envelope()
     assert env["contract_version"] == CONTRACT_VERSION == "trade-evidence-envelope-v1"
     assert env["producer"] == "chart_reader"
+    assert env["payload"]["setup_kind"] == "1h_wave_c_reclaim"
     assert env["readiness"] == "ready" and env["failure_reason"] is None
     assert env["evidence_cutoff_ts"] == T0
     assert env["available_at_ts"] == AS_OF
@@ -107,6 +133,7 @@ def test_chart_read_envelope_flags_forming_warming_and_stale_reads():
         "incomplete",
         "forming_bar_in_read",
     )
+    assert forming["evidence_cutoff_ts"] is None
     warming = chart_read_envelope(
         {"wave_analysis": {"available": False, "reason": "insufficient_history"}},
         product_id="BTC-USD",
@@ -138,6 +165,105 @@ def test_freshness_rejection_covers_readiness_availability_and_expiry():
     assert freshness_rejection(parsed, NOW) is None
     assert freshness_rejection(parsed, AS_OF - 1) == "evidence_not_yet_available"
     assert freshness_rejection(parsed, T0 + 3600) == "evidence_expired"
+
+
+# ── candle closure and one-candle TTL (finding 3 and 8) ─────────────────────
+
+# Aligned to every timeframe below, so each one's grid lines up on it.
+C = int(time.time() // 14400) * 14400
+
+
+@pytest.mark.parametrize("timeframe", ["15m", "1h", "4h"])
+def test_candle_close_and_expiry_boundaries(timeframe):
+    step = TIMEFRAME_SECONDS[timeframe]
+    # One second before the newest bar closes, it is still forming.
+    assert _envelope(as_of=C - 1, cutoff=C, timeframe=timeframe)["readiness"] == (
+        "incomplete"
+    )
+    # Exactly at the close the read is ready and good for one candle.
+    env = _envelope(as_of=C, cutoff=C, timeframe=timeframe)
+    parsed, errors = validate_envelope(env)
+    assert errors == []
+    assert (parsed.evidence_cutoff_ts, parsed.expires_at_ts) == (C, C + step)
+    assert parsed.payload["setup_kind"] == f"{timeframe}_wave_c_reclaim"
+    assert freshness_rejection(parsed, C) is None
+    assert freshness_rejection(parsed, C + step - 1) is None
+    assert freshness_rejection(parsed, C + step) == "evidence_expired"
+    assert _envelope(as_of=C + step, cutoff=C, timeframe=timeframe)["readiness"] == (
+        "stale"
+    )
+
+
+@pytest.mark.parametrize("timeframe", ["15m", "1h", "4h"])
+def test_validation_reconciles_timestamps_against_payload_candles(timeframe):
+    step = TIMEFRAME_SECONDS[timeframe]
+
+    def errors(mutate):
+        env = _envelope(as_of=C, cutoff=C, timeframe=timeframe)
+        mutate(env)
+        return set(validate_envelope(env)[1])
+
+    def longer_ttl(env):
+        env["expires_at_ts"] = C + step + 1
+
+    def early_cutoff(env):
+        env["evidence_cutoff_ts"] = C - step
+        env["expires_at_ts"] = C
+
+    def misaligned(env):
+        for candle in env["payload"]["wave_analysis"]["chart"]["candles"]:
+            candle[0] += 1
+
+    def wrong_granularity(env):
+        env["payload"]["wave_analysis"]["chart"]["granularity_seconds"] = step * 2
+
+    def wrong_setup(env):
+        other = "4h" if timeframe != "4h" else "1h"
+        env["payload"]["setup_kind"] = f"{other}_wave_c_reclaim"
+
+    def wrong_timeframe(env):
+        env["payload"]["timeframe"] = "7m"
+
+    def forming_candle(env):
+        # A bar opening at the claimed cutoff has not closed yet.
+        env["payload"]["wave_analysis"]["chart"]["candles"].append(
+            [C, 99, 103, 101, 102, 1]
+        )
+
+    def no_candles(env):
+        env["payload"]["wave_analysis"]["chart"]["candles"] = []
+
+    assert "ttl_exceeds_one_candle" in errors(longer_ttl)
+    assert "cutoff_mismatch_with_candles" in errors(early_cutoff)
+    assert "candle_not_aligned" in errors(misaligned)
+    assert "granularity_mismatch" in errors(wrong_granularity)
+    assert "setup_timeframe_mismatch" in errors(wrong_setup)
+    assert "timeframe_not_canonical" in errors(wrong_timeframe)
+    assert {"forming_candle_at_cutoff", "cutoff_mismatch_with_candles"} <= errors(
+        forming_candle
+    )
+    assert "payload_candles_missing" in errors(no_candles)
+
+
+def test_loop_rejects_an_envelope_whose_ttl_was_stretched():
+    env = _envelope()
+    env["expires_at_ts"] = T0 + 7200
+    decision = _only(_pass([env], now=T0 + 5000))
+    assert decision["reasons"] == ["invalid_envelope:ttl_exceeds_one_candle"]
+    assert store.list_tickets(OWNER) == []
+
+
+@pytest.mark.parametrize("timeframe", ["15m", "4h"])
+def test_non_1h_reads_are_valid_but_never_build_the_1h_setup(timeframe):
+    decision = _only(_pass([_envelope(as_of=C, cutoff=C, timeframe=timeframe)], C))
+    assert decision["verdict"] == "no_setup"
+
+
+def test_1h_setup_stages_at_the_close_and_expires_one_candle_later():
+    env = _envelope(as_of=C, cutoff=C)
+    assert _only(_pass([env], now=C))["verdict"] == "staged_for_approval"
+    late = _envelope("ETH-USD", as_of=C, cutoff=C)
+    assert _only(_pass([late], now=C + 3600))["reasons"] == ["evidence_expired"]
 
 
 # ── freshness gate ──────────────────────────────────────────────────────────
@@ -199,10 +325,93 @@ def test_ledger_can_never_record_a_submitted_order():
         conn.execute("UPDATE paper_execution_decisions SET order_submitted=1")
 
 
+# ── concurrency (finding 8) ─────────────────────────────────────────────────
+
+
+class _SlowFirstStore:
+    """Delegates to the real store; the first evaluation holds its write lock.
+
+    Every call opens its own SQLite connection, so the two threads race
+    through independent connections exactly as two scheduled passes would.
+    """
+
+    def __init__(self):
+        self.entered = threading.Event()
+        self._first = threading.Lock()
+
+    def __getattr__(self, name):
+        return getattr(store, name)
+
+    def evaluate_and_record_decision(self, *args, **kwargs):
+        evaluator = args[3]
+        hold = self._first.acquire(blocking=False)
+
+        def slow(state):
+            if hold:
+                self.entered.set()
+                time.sleep(0.4)  # inside BEGIN IMMEDIATE
+            return evaluator(state)
+
+        return store.evaluate_and_record_decision(*args[:3], slow, *args[4:], **kwargs)
+
+
+def _race(envelope_a, envelope_b):
+    racing = _SlowFirstStore()
+    results = {}
+
+    def run(name, env):
+        results[name] = _only(
+            run_paper_decision_pass(
+                [env],
+                config=_config(),
+                now=NOW,
+                store=racing,
+                sentiment_postures=POSTURES,
+            )
+        )
+
+    store.set_mode(OWNER, "guardian")
+    first = threading.Thread(target=run, args=("a", envelope_a))
+    first.start()
+    assert racing.entered.wait(5)
+    second = threading.Thread(target=run, args=("b", envelope_b))
+    second.start()
+    first.join(10)
+    second.join(10)
+    return results["a"], results["b"]
+
+
+def test_two_connections_racing_the_same_key_stage_once():
+    a, b = _race(_envelope(), _envelope(as_of=AS_OF + 1))
+    assert a["verdict"] == "staged_for_approval"
+    assert b["verdict"] == "duplicate"
+    assert b["ticket_id"] == a["ticket_id"]
+    assert len(store.list_tickets(OWNER)) == 1
+
+
+def test_two_connections_racing_for_the_last_risk_budget():
+    # 1R is already reserved; each 0.82R setup fits alone, not both.
+    store.stage_ticket(
+        OWNER,
+        {
+            "product_id": "AAA-USD",
+            "side": "buy",
+            "status": "approved_paper",
+            "actual_risk_usd": 10.0,
+        },
+    )
+    a, b = _race(_envelope("BTC-USD"), _envelope("ETH-USD"))
+    assert a["verdict"] == "staged_for_approval"
+    assert b["verdict"] == "rejected"
+    assert b["reasons"] == ["daily_loss_cap_r_exceeded"]
+    assert b["risk"]["open_risk_r"] == pytest.approx(1.82, abs=0.01)
+    assert len(store.list_tickets(OWNER)) == 2  # the reservation and one setup
+
+
 # ── guardrails ──────────────────────────────────────────────────────────────
 
 
-def _reserve(product, risk_usd=8.0):
+def _reserve(product, risk_usd=8.0, **extra):
     return store.stage_ticket(
         OWNER,
         {
@@ -210,8 +419,25 @@ def _reserve(product, risk_usd=8.0):
             "side": "buy",
             "status": "approved_paper",
             "actual_risk_usd": risk_usd,
+            **extra,
         },
     )
+
+
+def _realize(product, *, size, exit_price, closed_at, entry=10.0, stop=9.0):
+    ticket = store.stage_ticket(
+        OWNER,
+        {
+            "product_id": product,
+            "side": "buy",
+            "status": "approved_paper",
+            "entry_price": entry,
+            "stop_limit_price": stop,
+            "base_size": size,
+        },
+    )
+    store.fill_ticket(OWNER, ticket["id"], entry, now=closed_at - 60)
+    return store.close_position(OWNER, ticket["id"], exit_price, now=closed_at)
 
 
 def test_max_open_positions_blocks_a_new_ticket():
@@ -223,28 +449,31 @@ def test_max_open_positions_blocks_a_new_ticket():
     assert decision["risk"]["open_positions"] == 4
 
 
-def test_daily_loss_cap_counts_realized_losses_and_open_risk():
-    # A -1.5R stop-out today, then one open reservation worth 0.5R: the new
-    # 0.82R ticket would take the worst case past -2R.
-    loser = store.stage_ticket(
-        OWNER,
-        {
-            "product_id": "AAA-USD",
-            "side": "buy",
-            "status": "approved_paper",
-            "entry_price": 10.0,
-            "stop_limit_price": 9.0,
-            "base_size": 1.0,
-        },
-    )
-    store.fill_ticket(OWNER, loser["id"], 10.0)
-    store.close_position(OWNER, loser["id"], 8.5)
+def test_daily_loss_cap_uses_one_account_r_for_realized_and_open_risk():
+    # $15 lost today on a trade that risked $6: -2.5R for that trade, but
+    # -1.5 account R. Plus a $5 reservation (0.5R) and the new $8.20 setup.
+    closed = _realize("AAA-USD", size=6.0, exit_price=7.5, closed_at=NOW - 30)
+    assert closed["realized_r"] == pytest.approx(-2.5)  # per-trade, analytics only
     _reserve("BBB-USD", risk_usd=5.0)
-    decision = _only(_pass([_envelope()], cooldown_seconds=0))
+    decision = _only(_pass([_envelope()]))
+    risk = decision["risk"]
     assert decision["reasons"] == ["daily_loss_cap_r_exceeded"]
-    assert decision["risk"]["daily_realized_r"] == pytest.approx(-1.5)
-    assert decision["risk"]["open_risk_r"] == pytest.approx(0.5)
-    assert decision["risk"]["worst_case_daily_r"] < -2
+    assert risk["daily_realized_usd"] == pytest.approx(-15.0)
+    assert risk["daily_realized_r"] == pytest.approx(-1.5)
+    assert risk["open_risk_usd"] == pytest.approx(5.0)
+    assert risk["open_risk_r"] == pytest.approx(0.5)
+    assert risk["worst_case_daily_usd"] == pytest.approx(-15 - 5 - 8.2, abs=0.01)
+    assert risk["worst_case_daily_r"] == pytest.approx(-2.82, abs=0.01)
+
+
+def test_a_small_trade_with_a_large_r_multiple_does_not_trip_the_cap():
+    # $6 lost on a $2-risk trade is -3R for that trade but only -0.6 account
+    # R; with the new 0.82R setup the worst case is -1.42R, inside 2R.
+    _realize("AAA-USD", size=2.0, exit_price=7.0, closed_at=NOW - 30)
+    decision = _only(_pass([_envelope()]))
+    assert decision["verdict"] == "staged_for_approval"
+    assert decision["risk"]["daily_realized_r"] == pytest.approx(-0.6)
+    assert decision["risk"]["worst_case_daily_r"] == pytest.approx(-1.42, abs=0.01)
 
 
 def test_open_risk_alone_can_hit_the_daily_loss_cap():
@@ -252,6 +481,22 @@ def test_open_risk_alone_can_hit_the_daily_loss_cap():
     _reserve("BBB-USD", risk_usd=10.0)
     decision = _only(_pass([_envelope()]))
     assert decision["reasons"] == ["daily_loss_cap_r_exceeded"]
+
+
+def test_realized_losses_count_from_utc_midnight():
+    midnight = int(time.time() // 86400) * 86400
+    # $8 = 0.8R each. Only the loss at 00:00:00 belongs to the new day.
+    _realize("AAA-USD", size=8.0, exit_price=9.0, closed_at=midnight - 1)
+    _realize("BBB-USD", size=8.0, exit_price=9.0, closed_at=midnight)
+    assert _metrics(midnight - 1)["daily_realized_usd"] == pytest.approx(-8.0)
+    assert _metrics(midnight)["daily_realized_usd"] == pytest.approx(-8.0)
+    assert _metrics(midnight + 86399)["daily_realized_usd"] == pytest.approx(-8.0)
+    assert _metrics(midnight + 86400)["daily_realized_usd"] == 0
+    # Counting both would give -1.6 - 0.82 = -2.42R and reject the setup.
+    env = _envelope(as_of=midnight + 30, cutoff=midnight)
+    decision = _only(_pass([env], now=midnight + 60))
+    assert decision["verdict"] == "staged_for_approval"
+    assert decision["risk"]["daily_realized_r"] == pytest.approx(-0.8)
 
 
 def test_symbol_cooldown_blocks_a_new_setup_on_a_recently_traded_symbol():
@@ -266,25 +511,36 @@ def test_symbol_cooldown_blocks_a_new_setup_on_a_recently_traded_symbol():
     )
 
 
+@pytest.mark.parametrize(
+    "status", ["blocked_by_circuit_breaker", "rejected", "preview_only"]
+)
+def test_rejected_manual_attempts_never_start_a_cooldown(status):
+    store.stage_ticket(
+        OWNER, {"product_id": "BTC-USD", "side": "buy", "status": status}
+    )
+    assert _only(_pass([_envelope()]))["verdict"] == "staged_for_approval"
+
+
 def test_new_candle_on_the_same_symbol_waits_out_the_cooldown():
     assert _only(_pass([_envelope()]))["verdict"] == "staged_for_approval"
-    later = chart_read_envelope(
-        {
-            "wave_analysis": _wave(
-                chart={
-                    "candles": [
-                        [T0 - 3600, 98, 102, 99, 100, 1],
-                        [T0, 99, 103, 101, 102, 1],
-                    ],
-                    "granularity_seconds": 3600,
-                }
-            )
-        },
-        product_id="BTC-USD",
-        as_of_ts=T0 + 3660,
-    )
+    later = _envelope(as_of=T0 + 3660, cutoff=T0 + 3600)
     decision = _only(_pass([later], now=T0 + 3700))
     assert decision["reasons"] == ["symbol_cooldown_active"]
+
+
+def test_cancelling_releases_reserved_risk_but_keeps_the_cooldown():
+    staged = _only(_pass([_envelope("BTC-USD")]))
+    assert _metrics()["open_positions"] == 1
+    assert _metrics()["open_risk_usd"] == pytest.approx(8.2, abs=0.01)
+    store.cancel_ticket(OWNER, staged["ticket_id"])
+    assert _metrics()["open_positions"] == 0
+    assert _metrics()["open_risk_usd"] == 0
+    eth = _only(_pass([_envelope("ETH-USD")]))
+    assert eth["verdict"] == "staged_for_approval"
+    assert eth["risk"]["open_positions"] == 0
+    # The cancelled BTC ticket was staged, so BTC still cools down.
+    later = _envelope(as_of=T0 + 3660, cutoff=T0 + 3600)
+    assert _only(_pass([later], now=T0 + 3700))["reasons"] == ["symbol_cooldown_active"]
 
 
 def test_symbol_allowlist_max_notional_and_min_rr():
@@ -301,10 +557,52 @@ def test_symbol_allowlist_max_notional_and_min_rr():
     )
     reasons, _ = paper_decision_loop._risk_reasons(
         ticket,
-        {"open_positions": 0, "daily_realized_r": 0.0, "open_risk_r": 0.0},
+        {
+            "open_positions": 0,
+            "daily_realized_usd": 0.0,
+            "open_risk_usd": 0.0,
+        },
         _config(max_order_usd=100),
     )
     assert reasons == ["max_order_usd_exceeded"]
+
+
+# ── unrounded reward:risk (finding 5) ───────────────────────────────────────
+
+# Entry 102, stop limit 98.6535: a 107.0064 target is 1.49601R, shown as 1.5.
+_JUST_UNDER = [{"label": "B", "price": 107.0064}, {"label": "C", "price": 99}]
+
+
+def test_min_rr_compares_the_unrounded_reward_risk():
+    decision = _only(_pass([_envelope(wave_points=_JUST_UNDER)]))
+    assert decision["reasons"] == ["minimum_reward_risk_not_met"]
+    assert decision["ticket_preview"]["rr_planned"] == 1.5  # display only
+    assert decision["risk"]["rr_exact"] == pytest.approx(1.49601, abs=1e-5)
+    assert store.list_tickets(OWNER) == []
+
+
+def test_execution_agent_breaker_also_uses_the_unrounded_reward_risk():
+    ticket = {
+        "product_id": "BTC-USD",
+        "side": "buy",
+        "entry_price": 102.0,
+        "stop_limit_price": 98.6535,
+        "target_price": 107.0064,
+        "rr_planned": 1.5,  # a rounded or caller-supplied value is not trusted
+        "base_size": 2.0,
+    }
+    observation = CoinbaseExecutionAgent().run(
+        {
+            "mode": "autonomous",
+            "trade_intents": [ticket],
+            "open_positions": 0,
+            "daily_realized_r": 0,
+            "sentiment_posture": "neutral",
+        }
+    )[0]
+    result = observation.evidence["ticket"]
+    assert result["status"] == "blocked_by_circuit_breaker"
+    assert result["block_reasons"] == ["minimum_reward_risk_not_met"]
 
 
 def test_setup_that_does_not_qualify_is_logged_as_no_setup():
@@ -313,13 +611,68 @@ def test_setup_that_does_not_qualify_is_logged_as_no_setup():
     assert store.list_tickets(OWNER) == []
 
 
-# ── mode boundaries ─────────────────────────────────────────────────────────
+# ── reservation expiry (finding 2) ──────────────────────────────────────────
+
+
+def test_expired_guardian_ticket_releases_risk_and_cannot_be_approved():
+    staged = _only(_pass([_envelope("BTC-USD")]))
+    ticket_id = staged["ticket_id"]
+    expiry = T0 + 3600
+    assert _ticket(ticket_id)["evidence_expires_at_ts"] == expiry
+    with pytest.raises(ValueError, match="expired"):
+        store.approve_ticket(OWNER, ticket_id, now=expiry)
+    assert _metrics(expiry - 1)["open_positions"] == 1
+    assert _metrics(expiry)["open_positions"] == 0  # excluded at expiry
+
+    # The next pass transitions it inside its transaction.
+    eth = _envelope("ETH-USD", as_of=expiry + 30, cutoff=expiry)
+    decision = _only(_pass([eth], now=expiry + 60))
+    assert decision["expired_ticket_ids"] == [ticket_id]
+    assert decision["risk"]["open_positions"] == 0
+    assert decision["risk"]["open_risk_usd"] == 0
+    assert _ticket(ticket_id)["status"] == "expired_paper"
+    with pytest.raises(ValueError):
+        store.approve_ticket(OWNER, ticket_id, now=expiry + 61)
+
+
+def test_expired_ticket_cannot_be_filled_even_after_approval():
+    staged = _only(_pass([_envelope("BTC-USD")]))
+    ticket_id = staged["ticket_id"]
+    store.approve_ticket(OWNER, ticket_id, now=NOW + 1)
+    with pytest.raises(ValueError, match="expired"):
+        store.fill_ticket(OWNER, ticket_id, 101.0, now=T0 + 3600)
+    filled = store.fill_ticket(OWNER, ticket_id, 101.0, now=T0 + 3599)
+    assert filled["status"] == "filled_paper"
+
+
+def test_expired_autonomous_ticket_cannot_be_filled():
+    staged = _only(_pass([_envelope("BTC-USD")], mode="autonomous"))
+    assert staged["verdict"] == "auto_approved_paper"
+    with pytest.raises(ValueError, match="expired"):
+        store.fill_ticket(OWNER, staged["ticket_id"], 101.0, now=T0 + 3600)
+
+
+def test_manual_tickets_without_evidence_expiry_are_unaffected():
+    manual = _reserve("AAA-USD", risk_usd=4.0)
+    assert _metrics(NOW + 10**7)["open_positions"] == 1
+    assert store.ticket_expired(manual, NOW + 10**7) is False
+
+
+# ── mode boundaries and in-transaction mode (finding 4) ─────────────────────
 
 
 def test_kill_switch_rejects_before_anything_else():
     decision = _only(_pass([_envelope()], kill_switch=True, mode="autonomous"))
     assert decision["reasons"] == ["kill_switch_engaged"]
     assert store.list_tickets(OWNER) == []
+
+
+def test_stored_kill_switch_rejects():
+    store.set_loop_kill_switch(OWNER, True)
+    decision = _only(_pass([_envelope()], mode="autonomous"))
+    assert decision["reasons"] == ["kill_switch_engaged"]
+    store.set_loop_kill_switch(OWNER, False)
+    assert _only(_pass([_envelope()]))["verdict"] == "staged_for_approval"
 
 
 def test_advisory_mode_previews_only():
@@ -346,11 +699,9 @@ def test_autonomous_mode_auto_approves_within_limits():
 
 
 def test_autonomous_mode_still_honours_the_execution_agent_circuit_breaker():
+    store.set_mode(OWNER, "autonomous")
     summary = run_paper_decision_pass(
-        [_envelope()],
-        config=_config(mode="autonomous"),
-        now=NOW,
-        sentiment_postures={},
+        [_envelope()], config=_config(), now=NOW, sentiment_postures={}
     )
     decision = _only(summary)
     assert decision["verdict"] == "rejected"
@@ -358,11 +709,116 @@ def test_autonomous_mode_still_honours_the_execution_agent_circuit_breaker():
     assert store.list_tickets(OWNER) == []
 
 
-def test_mode_defaults_to_the_owners_stored_mode():
-    store.set_mode(OWNER, "advisory")
-    summary = run_paper_decision_pass([_envelope()], config=_config(mode=None), now=NOW)
+def test_unset_owner_mode_is_advisory():
+    summary = run_paper_decision_pass([_envelope()], config=_config(), now=NOW)
     assert summary["mode"] == "advisory"
     assert _only(summary)["verdict"] == "previewed"
+
+
+@pytest.mark.parametrize(
+    "stored,ceiling,verdict",
+    [
+        ("autonomous", "guardian", "staged_for_approval"),
+        ("guardian", "autonomous", "staged_for_approval"),
+        ("advisory", "autonomous", "previewed"),
+        ("autonomous", "advisory", "previewed"),
+    ],
+)
+def test_configured_mode_is_only_a_ceiling_on_the_stored_mode(stored, ceiling, verdict):
+    store.set_mode(OWNER, stored)
+    summary = run_paper_decision_pass(
+        [_envelope()],
+        config=_config(mode=ceiling),
+        now=NOW,
+        sentiment_postures=POSTURES,
+    )
+    assert _only(summary)["verdict"] == verdict
+
+
+class _SwitchAfterFirst:
+    """Changes the owner's controls between two evaluations of one pass."""
+
+    def __init__(self, switch):
+        self.switch = switch
+        self.calls = 0
+
+    def __getattr__(self, name):
+        return getattr(store, name)
+
+    def evaluate_and_record_decision(self, *args, **kwargs):
+        if self.calls == 1:
+            self.switch()
+        self.calls += 1
+        return store.evaluate_and_record_decision(*args, **kwargs)
+
+
+def test_switching_to_advisory_mid_pass_stops_staging_immediately():
+    switching = _SwitchAfterFirst(lambda: store.set_mode(OWNER, "advisory"))
+    summary = _pass(
+        [_envelope("BTC-USD"), _envelope("ETH-USD")],
+        mode="autonomous",
+        store_module=switching,
+    )
+    btc, eth = summary["decisions"]
+    assert btc["verdict"] == "auto_approved_paper"
+    assert (eth["mode"], eth["verdict"]) == ("advisory", "previewed")
+    assert len(store.list_tickets(OWNER)) == 1
+
+
+def test_engaging_the_kill_switch_mid_pass_stops_staging_immediately():
+    switching = _SwitchAfterFirst(lambda: store.set_loop_kill_switch(OWNER, True))
+    summary = _pass(
+        [_envelope("BTC-USD"), _envelope("ETH-USD")],
+        mode="guardian",
+        store_module=switching,
+    )
+    btc, eth = summary["decisions"]
+    assert btc["verdict"] == "staged_for_approval"
+    assert eth["reasons"] == ["kill_switch_engaged"]
+
+
+# ── malformed input (finding 6) ─────────────────────────────────────────────
+
+
+def test_malformed_timestamps_are_logged_and_do_not_stop_the_batch():
+    bad = _envelope("ETH-USD")
+    bad["evidence_cutoff_ts"] = {"not": "a timestamp"}
+    bad["available_at_ts"] = float("nan")
+    bad["producer"] = {"nested": True}
+    bad["product_id"] = ["ETH-USD"]
+    summary = _pass([bad, "not even a mapping", _envelope("BTC-USD")])
+    bad_decision, garbage, good = summary["decisions"]
+    assert bad_decision["verdict"] == "rejected"
+    assert "invalid_envelope:evidence_cutoff_ts_invalid" in bad_decision["reasons"]
+    assert bad_decision["envelope"]["evidence_cutoff_ts"] is None
+    assert bad_decision["envelope"]["producer"] is None
+    assert garbage["reasons"] == ["invalid_envelope:envelope_not_a_mapping"]
+    assert good["verdict"] == "staged_for_approval"
+    with store._connect() as conn:
+        rows = conn.execute(
+            "SELECT evidence_cutoff_ts, available_at_ts, producer, product_id "
+            "FROM paper_execution_decisions WHERE verdict='rejected'"
+        ).fetchall()
+    assert [tuple(row) for row in rows] == [(None, None, None, None)] * 2
+
+
+def test_an_evaluation_that_raises_is_logged_and_the_batch_continues(monkeypatch):
+    real = paper_decision_loop._build_ticket
+
+    def flaky(envelope, config, key):
+        if envelope.product_id == "ETH-USD":
+            raise RuntimeError("producer payload exploded")
+        return real(envelope, config, key)
+
+    monkeypatch.setattr(paper_decision_loop, "_build_ticket", flaky)
+    summary = _pass([_envelope("ETH-USD"), _envelope("BTC-USD")])
+    eth, btc = summary["decisions"]
+    assert eth["reasons"] == ["evaluation_error:RuntimeError"]
+    assert btc["verdict"] == "staged_for_approval"
+    assert {d["verdict"] for d in store.list_decisions(OWNER)} == {
+        "rejected",
+        "staged_for_approval",
+    }
 
 
 # ── producers ───────────────────────────────────────────────────────────────
@@ -419,6 +875,7 @@ def test_valid_chart_read_setup_stages_a_clean_paper_ticket():
     assert ticket["source"] == "paper_decision_loop"
     assert ticket["decision_id"] == decision["id"]
     assert ticket["evidence_cutoff_ts"] == T0
+    assert ticket["evidence_expires_at_ts"] == T0 + 3600
     assert ticket["outcome_validated"] is False
     assert (
         ticket["entry_price"],
@@ -472,6 +929,7 @@ def test_runner_runs_the_paper_loop_when_enabled(monkeypatch):
     monkeypatch.setenv("COINBASE_PAPER_LOOP_ENABLED", "1")
     monkeypatch.setenv("COINBASE_PAPER_LOOP_OWNER_ID", str(OWNER))
     monkeypatch.setenv("COINBASE_PAPER_LOOP_MODE", "guardian")
+    store.set_mode(OWNER, "guardian")
     context = {"trade_evidence": [_envelope()], "now_ts": NOW}
     first = runner.run_once(context, store=_Store(), agents=[])["paper_decision_loop"]
     second = runner.run_once(context, store=_Store(), agents=[])["paper_decision_loop"]
