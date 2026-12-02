@@ -9039,6 +9039,12 @@ def data_aggregate():
         if not isinstance(snap_pressure_data, dict) or not snap_pressure_data:
             snap_pressure_data = _default_market_pressure_payload()
 
+        # Bound on every path, so a cold start (no snapshot yet) can never hit
+        # an UnboundLocalError on the must-include coverage fields.
+        missing_must = []
+        missing_must_before = []
+        must_added = []
+
         if snap_updated_at:
             # Best-effort latest_by_symbol map from snapshot rows.
             latest_by_symbol = {}

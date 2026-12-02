@@ -45,3 +45,22 @@ def test_data_survives_must_include_product_already_on_a_board(monkeypatch):
     assert coverage["must_include_missing_before"] == []
     assert coverage["must_include_missing"] == []
     assert coverage["must_include_added"] == []
+
+
+def test_data_cold_start_before_first_snapshot(monkeypatch):
+    # No snapshot has been written yet: every component lookup is empty.
+    monkeypatch.setattr(backend_app, "_MW_MUST_INCLUDE_PRODUCTS", ["AMP-USD"])
+    monkeypatch.setattr(backend_app, "_mw_get_component_snapshot", lambda name: None)
+
+    response = backend_app.app.test_client().get("/data")
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    errors = payload.get("errors") or {}
+    assert "fatal" not in errors
+    assert errors.get("warming") == "no_snapshot_yet"
+    assert payload["gainers_1m"] == []
+    coverage = payload["coverage"]
+    assert coverage["must_include_missing"] == ["AMP-USD"]
+    assert coverage["must_include_missing_before"] == ["AMP-USD"]
+    assert coverage["must_include_added"] == []
