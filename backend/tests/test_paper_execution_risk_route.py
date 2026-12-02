@@ -38,3 +38,24 @@ def test_staging_recomputes_stop_risk_instead_of_trusting_the_caller(client):
         "/api/execution-agent/tickets", json={"action": "stage", "ticket": ticket}
     ).json["ticket"]
     assert staged["actual_risk_usd"] == 6
+
+
+@pytest.mark.parametrize("stop", [100, 101], ids=["entry_eq_stop", "inverted"])
+def test_staging_refuses_a_stop_at_or_above_entry(client, stop):
+    ticket = {
+        "product_id": "BTC-USD",
+        "side": "buy",
+        "intent_type": "entry",
+        "entry_price": 100,
+        "stop_trigger_price": 101,
+        "stop_limit_price": stop,
+        "target_price": 115,
+        "base_size": 1,
+    }
+    for action in ("stage", "preview"):
+        response = client.post(
+            "/api/execution-agent/tickets", json={"action": action, "ticket": ticket}
+        )
+        assert response.status_code == 400
+        assert "stop_limit_price" in response.json["error"]
+    assert client.get("/api/execution-agent/tickets").json["tickets"] == []

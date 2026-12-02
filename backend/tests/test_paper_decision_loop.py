@@ -1299,3 +1299,174 @@ def test_decimal_reward_risk_still_rejects_1_496():
     rr = exact_reward_risk(_rr_ticket(102.0, 98.6535, 107.0064))
     assert not meets_min_rr(rr, 1.5)
     assert float(rr) == pytest.approx(1.49601, abs=1e-5)
+
+
+# ── delta verification 1: the runner never freezes the clock ────────────────
+
+
+def test_runner_ignores_a_stale_context_now_ts(monkeypatch):
+    # Evidence that expired at T0 (wall time is already past it), with a
+    # context timestamp from before the expiry. Using now_ts would stage it.
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_ENABLED", "1")
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_OWNER_ID", str(OWNER))
+    store.set_mode(OWNER, "guardian")
+    expired = _envelope(as_of=T0 - 3540, cutoff=T0 - 3600)
+    assert expired["expires_at_ts"] == T0 <= time.time()
+    context = {"trade_evidence": [expired], "now_ts": T0 - 10}
+    result = runner.run_once(context, store=_Store(), agents=[])
+    assert result["paper_decision_loop"]["verdicts"] == {"rejected": 1}
+    assert store.list_decisions(OWNER)[0]["reasons"] == ["evidence_expired"]
+    assert store.list_tickets(OWNER) == []
+
+
+def test_runner_reads_the_clock_inside_the_lock(monkeypatch):
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_ENABLED", "1")
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_OWNER_ID", str(OWNER))
+    store.set_mode(OWNER, "guardian")
+    clock = _Clock(T0 + 3599)
+    monkeypatch.setattr(store, "time", clock)
+    context = {"trade_evidence": [_envelope()], "now_ts": NOW}
+    result = _contend(
+        clock, T0 + 3600, lambda: runner.run_once(context, store=_Store(), agents=[])
+    )
+    assert result["paper_decision_loop"]["verdicts"] == {"rejected": 1}
+    assert store.list_decisions(OWNER)[0]["reasons"] == ["evidence_expired"]
+
+
+# ── delta verification 2: degenerate manual stops ───────────────────────────
+
+
+@pytest.mark.parametrize(
+    "stop,actual",
+    [(10.0, None), (10.0, 0.0), (12.0, None), (12.0, 0.01)],
+    ids=["entry_eq_stop", "entry_eq_stop_zero_stated", "inverted", "inverted_stated"],
+)
+def test_degenerate_manual_stop_counts_as_a_full_r_and_never_breaks_the_loop(
+    stop, actual
+):
+    ticket = {
+        "product_id": "AAA-USD",
+        "side": "buy",
+        "status": "approved_paper",
+        "entry_price": 10.0,
+        "stop_limit_price": stop,
+        "base_size": 1.0,
+    }
+    if actual is not None:
+        ticket["actual_risk_usd"] = actual
+    store.stage_ticket(OWNER, ticket)
+    assert _metrics()["open_risk_usd"] == pytest.approx(R_USD)
+    decision = _only(_pass([_envelope()]))
+    assert decision["verdict"] == "staged_for_approval"  # 1R + 0.82R fits in 2R
+    assert decision["risk"]["open_risk_r"] == pytest.approx(1.0)
+    assert "ledger_write_failed" not in decision["reasons"]
+
+
+# ── delta verification 3: strictly ascending candles ────────────────────────
+
+
+def _reorder(env, candles):
+    env["payload"]["wave_analysis"]["chart"]["candles"] = candles
+    return env
+
+
+def test_out_of_order_candles_are_rejected():
+    newest, older = _candles(T0)[1], _candles(T0)[0]
+    env = _reorder(_envelope(), [newest, older])  # chart[-1] is not the newest
+    assert "candles_not_strictly_ascending" in validate_envelope(env)[1]
+    decision = _only(_pass([env]))
+    assert decision["reasons"] == ["invalid_envelope:candles_not_strictly_ascending"]
+    assert store.list_tickets(OWNER) == []
+
+
+def test_duplicate_candle_timestamps_are_rejected():
+    older, newest = _candles(T0)
+    duplicate = [older, newest, [newest[0], 99, 140, 101, 139, 1]]
+    env = _reorder(_envelope(), duplicate)
+    assert "candles_not_strictly_ascending" in validate_envelope(env)[1]
+
+
+def test_out_of_order_nested_chart_is_rejected():
+    newest, older = _candles(T0)[1], _candles(T0)[0]
+    env = _nested(_envelope(), candles=[newest, older], outer_chart=False)
+    assert "candles_not_strictly_ascending" in validate_envelope(env)[1]
+
+
+# ── delta verification 4: NaN / Infinity ────────────────────────────────────
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_numbers_are_rejected_in_every_producer(bad):
+    structure = structure_posture_envelope(
+        {"posture": {"key": "reclaiming_zone"}, "reads": {"1h": {"x": 1}}},
+        product_id="BTC-USD",
+        as_of_ts=AS_OF,
+    )
+    structure["payload"]["posture"]["score"] = bad
+    assert validate_envelope(structure)[1] == ["non_finite_number"]
+
+    shadow = {
+        "contract_version": CONTRACT_VERSION,
+        "product_id": "BTC-USD",
+        "producer": "instant_radar_forecast",
+        "producer_version": "radar-shadow-0",
+        "evidence_cutoff_ts": T0,
+        "available_at_ts": AS_OF,
+        "expires_at_ts": T0 + 900,
+        "readiness": "ready",
+        "failure_reason": None,
+        "provenance": {"outcome_validated": False, "calibration": bad},
+        "payload": {"score": 0.9},
+    }
+    assert validate_envelope(shadow)[1] == ["non_finite_number"]
+
+    chart = _envelope()
+    chart["payload"]["wave_analysis"]["confidence"] = bad
+    assert validate_envelope(chart)[1] == ["non_finite_number"]
+
+
+def test_malformed_context_envelope_cannot_block_a_valid_setup():
+    context = structure_posture_envelope(
+        {"posture": {"key": "reclaiming_zone"}, "reads": {"1h": {"x": 1}}},
+        product_id="BTC-USD",
+        as_of_ts=AS_OF,
+    )
+    context["payload"]["posture"]["key"] = float("nan")
+    shadow = dict(
+        context,
+        producer="instant_radar_forecast",
+        payload={"score": float("inf")},
+    )
+    summary = _pass([context, shadow, _envelope("BTC-USD")])
+    verdicts = [d["verdict"] for d in summary["decisions"]]
+    assert verdicts == ["rejected", "rejected", "staged_for_approval"]
+    assert summary["decisions"][0]["reasons"] == ["invalid_envelope:non_finite_number"]
+    assert len(store.list_tickets(OWNER)) == 1
+
+
+def test_ledger_json_never_fails_on_a_non_finite_value():
+    decision = store.evaluate_and_record_decision(
+        OWNER,
+        "k-nan",
+        "BTC-USD",
+        lambda state: {
+            "mode": "advisory",
+            "verdict": "rejected",
+            "reasons": ["test"],
+            "context": [{"posture": float("nan"), "score": float("inf")}],
+        },
+        now=NOW,
+        risk_unit_usd=R_USD,
+    )
+    (recorded,) = store.list_decisions(OWNER)
+    assert recorded["id"] == decision["id"]
+    assert recorded["context"] == [{"posture": None, "score": None}]
+
+
+def test_deeply_nested_payload_is_rejected_without_recursion():
+    env = _envelope()
+    deep = 1.0
+    for _ in range(5000):
+        deep = [deep]
+    env["payload"]["extra"] = deep
+    assert validate_envelope(env)[1] == ["payload_too_large"]

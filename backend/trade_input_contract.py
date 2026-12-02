@@ -111,6 +111,34 @@ class TradeEvidenceEnvelope:
         return asdict(self)
 
 
+_MAX_SCAN_DEPTH = 64
+_MAX_SCAN_NODES = 200_000
+
+
+def _non_finite_error(value: Any) -> str | None:
+    """Scan a whole envelope for NaN/Infinity, which JSON cannot carry.
+
+    Iterative, with depth and size limits, so a hostile payload cannot blow
+    the stack or stall the pass. Applies to every producer, including
+    context and shadow envelopes.
+    """
+    stack = [(value, 0)]
+    seen = 0
+    while stack:
+        item, depth = stack.pop()
+        seen += 1
+        if seen > _MAX_SCAN_NODES or depth > _MAX_SCAN_DEPTH:
+            return "payload_too_large"
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                return "non_finite_number"
+        elif isinstance(item, Mapping):
+            stack.extend((v, depth + 1) for v in item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend((v, depth + 1) for v in item)
+    return None
+
+
 def validate_envelope(data: Any) -> tuple[TradeEvidenceEnvelope | None, list[str]]:
     """Parse an envelope dict. Returns ``(envelope, [])`` or ``(None, errors)``."""
     if isinstance(data, TradeEvidenceEnvelope):
@@ -118,6 +146,9 @@ def validate_envelope(data: Any) -> tuple[TradeEvidenceEnvelope | None, list[str
     if not isinstance(data, Mapping):
         return None, ["envelope_not_a_mapping"]
     errors: list[str] = []
+    scan = _non_finite_error(data)
+    if scan:
+        errors.append(scan)
     if data.get("contract_version") != CONTRACT_VERSION:
         errors.append("unsupported_contract_version")
     product_id = _product_id(data.get("product_id"))
@@ -256,6 +287,10 @@ def _chart_errors(
             stamps.append(ts)
     if not stamps:
         return errors + ["payload_candles_missing"]
+    # The evaluator prices candles[-1] as the newest bar, so the series must
+    # be strictly ascending: no duplicates and nothing out of order.
+    if any(a >= b for a, b in zip(stamps, stamps[1:])):
+        errors.append("candles_not_strictly_ascending")
     if any(ts % step for ts in stamps):
         errors.append("candle_not_aligned")
     closed_at = max(stamps) + step

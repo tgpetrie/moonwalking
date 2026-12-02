@@ -77,11 +77,12 @@ def run_paper_loop_pass(context: dict | None, *, env=None) -> dict | None:
                 "reason": "no_trade_evidence",
                 "order_submitted": False,
             }
-        now = context.get("now_ts")
+        # No ``now``: context["now_ts"] was sampled before this pass and the
+        # agents ran, so passing it would freeze a stale clock. Each
+        # evaluation reads the wall clock once it holds the ledger's lock.
         summary = paper_decision_loop.run_paper_decision_pass(
             envelopes,
             config=paper_decision_loop.LoopConfig.from_env(env),
-            now=now if isinstance(now, (int, float)) else None,
             sentiment_postures=context.get("sentiment_postures"),
         )
         # The scheduled summary stays small; the ledger holds every decision.

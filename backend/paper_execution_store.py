@@ -294,6 +294,19 @@ def _sql_text(value):
     return value if isinstance(value, str) else None
 
 
+def _json_safe(value, _depth=0):
+    """Copy with non-finite floats replaced by None, so ledger JSON always encodes."""
+    if _depth > 64:
+        return None
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v, _depth + 1) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v, _depth + 1) for v in value]
+    return value
+
+
 def ticket_expired(ticket, now):
     """True once a ticket's evidence window has closed (manual tickets never expire)."""
     expires = _finite(ticket.get("evidence_expires_at_ts"))
@@ -350,12 +363,25 @@ def _reserved_risk_usd(ticket, risk_unit_usd):
     """Never less than the levels imply, whatever ``actual_risk_usd`` claims.
 
     A caller-supplied ``actual_risk_usd`` can only raise the figure. Without
-    levels to check it against, a reservation counts as at least one full R.
+    usable levels to check it against (missing, a zero-distance stop, or a
+    buy stop at or above entry), a reservation counts as at least one full R.
     """
     computed = stop_risk_usd(ticket)
     stored = _finite(ticket.get("actual_risk_usd"))
+    entry = _finite(ticket.get("entry_price"))
+    stop = _finite(ticket.get("stop_limit_price"))
+    degenerate = (
+        computed is None
+        or computed <= 0
+        or (
+            str(ticket.get("side") or "").lower() == "buy"
+            and entry is not None
+            and stop is not None
+            and stop >= entry
+        )
+    )
     candidates = [v for v in (computed, stored) if v is not None and v > 0]
-    if computed is None:
+    if degenerate or not candidates:
         candidates.append(risk_unit_usd)
     return max(candidates)
 
@@ -537,7 +563,7 @@ def evaluate_and_record_decision(
                 *(_finite(envelope.get(name)) for name in _DECISION_TS_FIELDS),
                 _sql_text(envelope.get("readiness")),
                 _sql_text(decision.get("ticket_id")),
-                json.dumps(decision, allow_nan=False, default=str),
+                json.dumps(_json_safe(decision), allow_nan=False, default=str),
             ),
         )
         return decision

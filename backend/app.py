@@ -12993,6 +12993,24 @@ def execution_agent_tickets():
             )
             stop = intent.get("stop_limit_price")
             target = intent.get("target_price")
+            numeric = lambda v: (  # noqa: E731
+                isinstance(v, (int, float))
+                and not isinstance(v, bool)
+                and math.isfinite(v)
+            )
+            if stop is not None and (
+                not numeric(stop) or (numeric(entry) and not 0 < stop < entry)
+            ):
+                # A stop at or above the reference price has no defined risk
+                # (entry == stop) or an inverted one; refuse it outright.
+                raise ValueError(
+                    "stop_limit_price must be positive and below the "
+                    + (
+                        "entry_price."
+                        if intent.get("side") == "buy"
+                        else "current_price."
+                    )
+                )
             if (
                 all(
                     isinstance(value, (int, float))

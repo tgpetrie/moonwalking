@@ -252,16 +252,18 @@ def _context_summaries(
     for env in envelopes:
         out.append(
             {
-                "producer": env.producer,
-                "readiness": env.readiness,
+                "producer": _safe_text(env.producer),
+                "readiness": _safe_text(env.readiness),
                 "fresh": freshness_rejection(env, now) is None,
                 "outcome_validated": env.provenance.get("outcome_validated") is True,
+                # Only strings and plausible timestamps are recorded, so a
+                # context envelope can never break the decision's ledger row.
                 "posture": (
-                    (env.payload.get("posture") or {}).get("key")
+                    _safe_text((env.payload.get("posture") or {}).get("key"))
                     if isinstance(env.payload.get("posture"), Mapping)
                     else None
                 ),
-                "evidence_cutoff_ts": env.evidence_cutoff_ts,
+                "evidence_cutoff_ts": _safe_ts(env.evidence_cutoff_ts),
             }
         )
     return out
