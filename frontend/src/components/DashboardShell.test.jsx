@@ -179,4 +179,28 @@ describe("DashboardShell industry pulse", () => {
     expect(container.querySelectorAll('.bh-panel[data-freshness="offline"]')).toHaveLength(3);
     mockDashboard.overrides = {};
   });
+
+  it("reads OFFLINE on the very first render, before any stamp reports", () => {
+    const old = Date.now() - 65_000;
+    mockDashboard.overrides = { lastFetchTs: old, threeMinPublishedTs: old };
+    const seen = [];
+    const { container } = render(<DashboardShell />);
+    seen.push(container.querySelector(".bh-status-pill").textContent);
+    expect(seen[0]).toBe("OFFLINE");
+    mockDashboard.overrides = {};
+  });
+
+  it("ages cached boards from the cached last-good time when no fetch has succeeded", () => {
+    mockDashboard.overrides = { lastFetchTs: null, threeMinPublishedTs: null, lastGoodTs: Date.now() - 90_000, gainers1m: [{ symbol: "SOL", price: 1 }] };
+    const { container } = render(<DashboardShell />);
+    expect(container.querySelector(".bh-status-pill")).toHaveTextContent("OFFLINE");
+    mockDashboard.overrides = {};
+  });
+
+  it("does not read LIVE while a 3M board is warming", () => {
+    mockDashboard.overrides = { warming3m: true };
+    const { container } = render(<DashboardShell />);
+    expect(container.querySelector(".bh-status-pill")).toHaveTextContent("WARMING");
+    mockDashboard.overrides = {};
+  });
 });

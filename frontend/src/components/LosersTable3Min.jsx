@@ -209,6 +209,13 @@ export default function LosersTable3Min({ tokens: tokensProp, loading: loadingPr
       if (activeIds.has(id)) continue;
       clearTimeout(timer);
       rankMoveTimersRef.current.delete(id);
+      // Drop the held delta too, so a row that comes back doesn't show an old arrow.
+      setRankMoveById((state) => {
+        if (!(id in state)) return state;
+        const next = { ...state };
+        delete next[id];
+        return next;
+      });
     }
 
     prevRankRef.current = nextRanks;

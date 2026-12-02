@@ -40,6 +40,8 @@ With `/data` failing for 70 seconds the pill stayed `LIVE`. `docs/FRONTEND_UI_RU
 
 ## FreshnessStamp
 
+> **Superseded limits (2026-12-01).** The thresholds below were written for ~33s snapshots. The shipped limits are set to the measured collector cadence: Delayed after 30s, Stale after 45s, Offline after 60s without a successful fetch, on both 1M and 3M. `docs/UI_DESIGN_SYSTEM.md` §11 is the source of truth.
+
 Props: `cadence` ("1m" or "3m"), `hasData`, `loading`, `warming`, `sourceAgeSeconds`, `lastSuccessMs`, `onStatusChange`, `className`. The stamp owns its 1-second tick. `DashboardShell` stores only the status from `onStatusChange`, so board rows do not re-render every second.
 
 ```js

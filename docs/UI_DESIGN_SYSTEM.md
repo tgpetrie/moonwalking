@@ -175,6 +175,15 @@ source age is 3–20s.
 | Stale (`--danger`) | over 45s | over 45s |
 | Offline (`--danger`) | 60s with no successful fetch | same |
 
+- Offline is judged on the last successful fetch alone, and it is checked before
+  warming, so an outage can't hide behind a warming flag. A 3M board's age is the
+  larger of "since its last publish with real 3M rows" and "since the last fetch
+  plus the snapshot age", so neither interval is counted twice. Cached rows kept
+  after an empty 3M response don't refresh the board's time. With cached rows
+  and no fetch yet, the outage is timed from the cached last-good time.
+- The pill also shows WARMING or CONNECTING when any board is in that state, and
+  the shell works out each board's state at render, so the first paint never
+  says LIVE.
 - On a stale or offline board, rows stay visible. Prices and percentages turn
   muted, cell motion stops, and the breathe layer and rank deltas are hidden.
 - The header `.bh-status-pill` shows the **worst** board state, so it never reads
