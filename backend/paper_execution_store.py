@@ -30,6 +30,10 @@ def _connect():
                 owner_id INTEGER PRIMARY KEY,
                 mode TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS paper_execution_loop_controls (
+                owner_id INTEGER PRIMARY KEY,
+                kill_switch INTEGER NOT NULL DEFAULT 0
+            );
             CREATE TABLE IF NOT EXISTS paper_execution_tickets (
                 id TEXT PRIMARY KEY,
                 owner_id INTEGER NOT NULL,
@@ -51,6 +55,38 @@ def _connect():
                 exit_price REAL,
                 realized_r REAL
             );
+            -- One row per paper decision-loop evaluation. order_submitted is
+            -- pinned to 0: this ledger can never record a live order.
+            CREATE TABLE IF NOT EXISTS paper_execution_decisions (
+                id TEXT PRIMARY KEY,
+                owner_id INTEGER NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                evaluated_ts INTEGER NOT NULL,
+                product_id TEXT,
+                producer TEXT,
+                producer_version TEXT,
+                contract_version TEXT,
+                mode TEXT NOT NULL,
+                verdict TEXT NOT NULL,
+                reasons_json TEXT NOT NULL,
+                evidence_cutoff_ts REAL,
+                available_at_ts REAL,
+                expires_at_ts REAL,
+                readiness TEXT,
+                ticket_id TEXT,
+                order_submitted INTEGER NOT NULL DEFAULT 0
+                    CHECK (order_submitted = 0),
+                decision_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS paper_execution_decisions_owner
+            ON paper_execution_decisions(owner_id, evaluated_ts DESC);
+            CREATE INDEX IF NOT EXISTS paper_execution_decisions_product
+            ON paper_execution_decisions(owner_id, product_id, evaluated_ts DESC);
+            -- A setup (same owner, producer, product and candle cutoff) can be
+            -- acted on once, however many passes see it.
+            CREATE UNIQUE INDEX IF NOT EXISTS paper_execution_decisions_once
+            ON paper_execution_decisions(idempotency_key)
+            WHERE verdict IN ('previewed', 'staged_for_approval', 'auto_approved_paper');
             """
         )
         with conn:
@@ -59,12 +95,39 @@ def _connect():
         conn.close()
 
 
+def _read_mode(conn, owner_id):
+    row = conn.execute(
+        "SELECT mode FROM paper_execution_modes WHERE owner_id=?", (owner_id,)
+    ).fetchone()
+    return row["mode"] if row and row["mode"] in VALID_MODES else "advisory"
+
+
 def get_mode(owner_id):
     with _connect() as conn:
-        row = conn.execute(
-            "SELECT mode FROM paper_execution_modes WHERE owner_id=?", (owner_id,)
-        ).fetchone()
-    return row["mode"] if row else "advisory"
+        return _read_mode(conn, owner_id)
+
+
+def _read_kill_switch(conn, owner_id):
+    row = conn.execute(
+        "SELECT kill_switch FROM paper_execution_loop_controls WHERE owner_id=?",
+        (owner_id,),
+    ).fetchone()
+    return bool(row and row[0])
+
+
+def get_loop_kill_switch(owner_id):
+    with _connect() as conn:
+        return _read_kill_switch(conn, owner_id)
+
+
+def set_loop_kill_switch(owner_id, engaged):
+    """Stop the paper decision loop from staging anything for this owner."""
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO paper_execution_loop_controls(owner_id, kill_switch) VALUES(?, ?) "
+            "ON CONFLICT(owner_id) DO UPDATE SET kill_switch=excluded.kill_switch",
+            (owner_id, 1 if engaged else 0),
+        )
 
 
 def set_mode(owner_id, mode):
@@ -97,14 +160,22 @@ def list_tickets(owner_id, product_id=None):
 
 def stage_ticket(owner_id, ticket):
     record = dict(
-        ticket, id=str(uuid.uuid4()), paper=True, created_ts=int(time.time()),
+        ticket,
+        id=str(uuid.uuid4()),
+        paper=True,
+        created_ts=int(time.time()),
         reference_price_source="operator_supplied_paper_ticket",
     )
     with _connect() as conn:
         conn.execute(
             "INSERT INTO paper_execution_tickets VALUES (?, ?, ?, ?, ?)",
-            (record["id"], owner_id, record["product_id"], record["created_ts"],
-             json.dumps(record, allow_nan=False)),
+            (
+                record["id"],
+                owner_id,
+                record["product_id"],
+                record["created_ts"],
+                json.dumps(record, allow_nan=False),
+            ),
         )
     return record
 
@@ -119,10 +190,19 @@ def _risk_metrics(conn, owner_id, now):
     for row in conn.execute(
         "SELECT t.ticket_json FROM paper_execution_tickets t "
         "LEFT JOIN paper_execution_positions p ON p.ticket_id=t.id "
-        "WHERE t.owner_id=? AND p.ticket_id IS NULL", (owner_id,),
+        "WHERE t.owner_id=? AND p.ticket_id IS NULL",
+        (owner_id,),
     ):
         ticket = json.loads(row[0])
-        if ticket.get("side") == "buy" and ticket.get("status") in {"approved_paper", "auto_approved_autonomous"}:
+        if (
+            ticket.get("side") == "buy"
+            and ticket.get("status")
+            in {
+                "approved_paper",
+                "auto_approved_autonomous",
+            }
+            and not ticket_expired(ticket, now)
+        ):
             reserved += 1
     realized = conn.execute(
         "SELECT COALESCE(SUM(realized_r), 0) FROM paper_execution_positions "
@@ -166,75 +246,457 @@ def stage_evaluated_ticket(owner_id, evaluator):
         conn.execute("BEGIN IMMEDIATE")
         ticket = evaluator(_risk_metrics(conn, owner_id, time.time()))
         record = dict(
-            ticket, id=str(uuid.uuid4()), paper=True, created_ts=int(time.time()),
+            ticket,
+            id=str(uuid.uuid4()),
+            paper=True,
+            created_ts=int(time.time()),
             reference_price_source="operator_supplied_paper_ticket",
         )
         conn.execute(
             "INSERT INTO paper_execution_tickets VALUES (?, ?, ?, ?, ?)",
-            (record["id"], owner_id, record["product_id"], record["created_ts"],
-             json.dumps(record, allow_nan=False)),
+            (
+                record["id"],
+                owner_id,
+                record["product_id"],
+                record["created_ts"],
+                json.dumps(record, allow_nan=False),
+            ),
         )
         return record
 
 
+ACTED_DECISION_VERDICTS = ("previewed", "staged_for_approval", "auto_approved_paper")
+_RESERVING_TICKET_STATUSES = (
+    "staged_for_approval",
+    "approved_paper",
+    "auto_approved_autonomous",
+)
+# Tickets that were never staged do not start a symbol cooldown.
+_NON_STAGED_TICKET_STATUSES = frozenset(
+    {"blocked_by_circuit_breaker", "rejected", "preview_only"}
+)
+_DECISION_TEXT_FIELDS = (
+    "producer",
+    "producer_version",
+    "contract_version",
+    "readiness",
+)
+_DECISION_TS_FIELDS = ("evidence_cutoff_ts", "available_at_ts", "expires_at_ts")
+
+
+def _finite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _sql_text(value):
+    return value if isinstance(value, str) else None
+
+
+def _json_safe(value, _depth=0):
+    """Copy with non-finite floats replaced by None, so ledger JSON always encodes."""
+    if _depth > 64:
+        return None
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v, _depth + 1) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v, _depth + 1) for v in value]
+    return value
+
+
+def ticket_expired(ticket, now):
+    """True once a ticket's evidence window has closed (manual tickets never expire)."""
+    expires = _finite(ticket.get("evidence_expires_at_ts"))
+    return expires is not None and now >= expires
+
+
+def _expire_stale_reservations(conn, owner_id, now):
+    """Mark unfilled tickets whose evidence has expired, releasing their risk."""
+    expired = []
+    for row in conn.execute(
+        "SELECT t.id, t.ticket_json FROM paper_execution_tickets t "
+        "LEFT JOIN paper_execution_positions p ON p.ticket_id=t.id "
+        "WHERE t.owner_id=? AND p.ticket_id IS NULL",
+        (owner_id,),
+    ).fetchall():
+        ticket = json.loads(row[1])
+        if ticket.get("status") in _RESERVING_TICKET_STATUSES and ticket_expired(
+            ticket, now
+        ):
+            ticket.update(
+                status="expired_paper",
+                expired_from_status=ticket.get("status"),
+                expired_ts=int(now),
+            )
+            conn.execute(
+                "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
+                (json.dumps(ticket, allow_nan=False), owner_id, row[0]),
+            )
+            expired.append(row[0])
+    return expired
+
+
+def stop_risk_usd(ticket, *, quantity=None, entry=None):
+    """USD lost if price reaches the stop limit, from price and size levels.
+
+    Size is ``base_size``/``size`` or, failing that, ``notional_usd / entry``.
+    Returns ``None`` when the levels are not all present.
+    """
+    entry = entry if entry is not None else _finite(ticket.get("entry_price"))
+    stop = _finite(ticket.get("stop_limit_price"))
+    size = quantity
+    if size is None:
+        size = _finite(ticket.get("base_size")) or _finite(ticket.get("size"))
+    if size is None:
+        notional = _finite(ticket.get("notional_usd"))
+        if notional is not None and entry:
+            size = notional / entry
+    if entry is None or stop is None or size is None or entry <= 0 or size <= 0:
+        return None
+    return size * abs(entry - stop)
+
+
+def _reserved_risk_usd(ticket, risk_unit_usd):
+    """Never less than the levels imply, whatever ``actual_risk_usd`` claims.
+
+    A caller-supplied ``actual_risk_usd`` can only raise the figure. Without
+    usable levels to check it against (missing, a zero-distance stop, or a
+    buy stop at or above entry), a reservation counts as at least one full R.
+    """
+    computed = stop_risk_usd(ticket)
+    stored = _finite(ticket.get("actual_risk_usd"))
+    entry = _finite(ticket.get("entry_price"))
+    stop = _finite(ticket.get("stop_limit_price"))
+    degenerate = (
+        computed is None
+        or computed <= 0
+        or (
+            str(ticket.get("side") or "").lower() == "buy"
+            and entry is not None
+            and stop is not None
+            and stop >= entry
+        )
+    )
+    candidates = [v for v in (computed, stored) if v is not None and v > 0]
+    if degenerate or not candidates:
+        candidates.append(risk_unit_usd)
+    return max(candidates)
+
+
+def _loop_risk_metrics(conn, owner_id, now, risk_unit_usd):
+    """Exposure for the decision loop's guardrails, all in one account R.
+
+    One account R is ``risk_unit_usd`` (account equity times risk per
+    trade). Today's realized P&L (UTC day, in USD) and the stop risk of every
+    open position, approved reservation and ticket awaiting approval (USD)
+    are both divided by that same unit. A trade's own R multiple
+    (``realized_r`` on the position) is kept for analytics only.
+    """
+    day_start = int(now // 86400) * 86400
+    open_count = 0
+    open_risk_usd = 0.0
+    for row in conn.execute(
+        "SELECT p.risk_usd, p.quantity, p.entry_price, t.ticket_json "
+        "FROM paper_execution_positions p "
+        "LEFT JOIN paper_execution_tickets t ON t.id=p.ticket_id AND t.owner_id=p.owner_id "
+        "WHERE p.owner_id=? AND p.closed_ts IS NULL",
+        (owner_id,),
+    ):
+        open_count += 1
+        computed = stop_risk_usd(
+            json.loads(row[3]) if row[3] else {},
+            quantity=_finite(row[1]),
+            entry=_finite(row[2]),
+        )
+        open_risk_usd += max(_finite(row[0]) or 0.0, computed or 0.0)
+    for row in conn.execute(
+        "SELECT t.ticket_json FROM paper_execution_tickets t "
+        "LEFT JOIN paper_execution_positions p ON p.ticket_id=t.id "
+        "WHERE t.owner_id=? AND p.ticket_id IS NULL",
+        (owner_id,),
+    ):
+        ticket = json.loads(row[0])
+        if (
+            ticket.get("side") != "buy"
+            or ticket.get("status") not in _RESERVING_TICKET_STATUSES
+            or ticket_expired(ticket, now)
+        ):
+            continue
+        open_count += 1
+        open_risk_usd += _reserved_risk_usd(ticket, risk_unit_usd)
+    realized_usd = conn.execute(
+        "SELECT COALESCE(SUM((exit_price - entry_price) * quantity), 0) "
+        "FROM paper_execution_positions "
+        "WHERE owner_id=? AND closed_ts>=? AND closed_ts<?",
+        (owner_id, day_start, day_start + 86400),
+    ).fetchone()[0]
+    unit = risk_unit_usd if risk_unit_usd > 0 else float("nan")
+    return {
+        "open_positions": open_count,
+        "risk_unit_usd": risk_unit_usd,
+        "daily_realized_usd": float(realized_usd),
+        "open_risk_usd": open_risk_usd,
+        "daily_realized_r": float(realized_usd) / unit,
+        "open_risk_r": open_risk_usd / unit,
+    }
+
+
+def _last_action_ts(conn, owner_id, product_id):
+    """Newest staged paper ticket or acted-on loop decision for this product.
+
+    Tickets that were blocked or never staged do not count, so a rejected
+    attempt cannot start or extend a cooldown. Cancelled, expired, filled
+    and closed tickets were staged, so they still do.
+    """
+    stamps = []
+    for row in conn.execute(
+        "SELECT created_ts, ticket_json FROM paper_execution_tickets "
+        "WHERE owner_id=? AND product_id=?",
+        (owner_id, product_id),
+    ):
+        status = json.loads(row[1]).get("status")
+        if status not in _NON_STAGED_TICKET_STATUSES:
+            stamps.append(row[0])
+    decision_ts = conn.execute(
+        "SELECT MAX(evaluated_ts) FROM paper_execution_decisions "
+        "WHERE owner_id=? AND product_id=? AND verdict IN (?, ?, ?)",
+        (owner_id, product_id, *ACTED_DECISION_VERDICTS),
+    ).fetchone()[0]
+    if decision_ts is not None:
+        stamps.append(decision_ts)
+    return max(stamps) if stamps else None
+
+
+def evaluate_and_record_decision(
+    owner_id, idempotency_key, product_id, evaluator, *, now=None, risk_unit_usd
+):
+    """Run one loop evaluation under a single write lock and record it.
+
+    Inside the ``BEGIN IMMEDIATE`` transaction this expires stale
+    reservations, then hands ``evaluator(state)`` the stored mode and kill
+    switch as they are now, the acted decision for this key (``prior``), the
+    risk metrics and the symbol's last action time. When the returned
+    decision carries a ``ticket`` it is staged in the same transaction. Two
+    passes racing on the same setup cannot both stage it: the second sees the
+    first decision as ``prior``, and the unique index backs that up.
+    """
+    product_id = _sql_text(product_id)
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        # Sampled after the write lock is held: a pass that waited on another
+        # writer must judge expiry, cooldown and the UTC day as of now.
+        now = time.time() if now is None else now
+        expired = _expire_stale_reservations(conn, owner_id, now)
+        prior_row = conn.execute(
+            "SELECT decision_json FROM paper_execution_decisions "
+            "WHERE idempotency_key=? AND verdict IN (?, ?, ?)",
+            (idempotency_key, *ACTED_DECISION_VERDICTS),
+        ).fetchone()
+        state = {
+            "now": now,
+            "stored_mode": _read_mode(conn, owner_id),
+            "kill_switch": _read_kill_switch(conn, owner_id),
+            "prior": json.loads(prior_row[0]) if prior_row else None,
+            "metrics": _loop_risk_metrics(conn, owner_id, now, risk_unit_usd),
+            "last_action_ts": (
+                _last_action_ts(conn, owner_id, product_id) if product_id else None
+            ),
+            "expired_ticket_ids": expired,
+        }
+        decision = dict(evaluator(state))
+        decision_id = str(uuid.uuid4())
+        decision.update(
+            id=decision_id,
+            owner_id=owner_id,
+            idempotency_key=idempotency_key,
+            evaluated_ts=int(now),
+            order_submitted=False,
+            paper=True,
+        )
+        if expired:
+            decision["expired_ticket_ids"] = expired
+        ticket = decision.pop("ticket", None)
+        if ticket is not None:
+            record = dict(
+                ticket,
+                id=str(uuid.uuid4()),
+                paper=True,
+                created_ts=int(now),
+                order_submitted=False,
+                source="paper_decision_loop",
+                decision_id=decision_id,
+                idempotency_key=idempotency_key,
+                reference_price_source="chart_read_closed_bar",
+            )
+            conn.execute(
+                "INSERT INTO paper_execution_tickets VALUES (?, ?, ?, ?, ?)",
+                (
+                    record["id"],
+                    owner_id,
+                    record["product_id"],
+                    record["created_ts"],
+                    json.dumps(record, allow_nan=False),
+                ),
+            )
+            decision["ticket_id"] = record["id"]
+            decision["ticket"] = record
+        envelope = decision.get("envelope")
+        envelope = envelope if isinstance(envelope, dict) else {}
+        conn.execute(
+            "INSERT INTO paper_execution_decisions(id, owner_id, idempotency_key, evaluated_ts, "
+            "product_id, producer, producer_version, contract_version, mode, verdict, reasons_json, "
+            "evidence_cutoff_ts, available_at_ts, expires_at_ts, readiness, ticket_id, "
+            "order_submitted, decision_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)",
+            (
+                decision_id,
+                owner_id,
+                idempotency_key,
+                int(now),
+                product_id,
+                *(_sql_text(envelope.get(name)) for name in _DECISION_TEXT_FIELDS[:3]),
+                str(decision["mode"]),
+                str(decision["verdict"]),
+                json.dumps([str(r) for r in decision.get("reasons") or []]),
+                *(_finite(envelope.get(name)) for name in _DECISION_TS_FIELDS),
+                _sql_text(envelope.get("readiness")),
+                _sql_text(decision.get("ticket_id")),
+                json.dumps(_json_safe(decision), allow_nan=False, default=str),
+            ),
+        )
+        return decision
+
+
+def list_decisions(owner_id, product_id=None, limit=100):
+    with _connect() as conn:
+        if product_id:
+            rows = conn.execute(
+                "SELECT decision_json FROM paper_execution_decisions WHERE owner_id=? AND product_id=? "
+                "ORDER BY evaluated_ts DESC, rowid DESC LIMIT ?",
+                (owner_id, product_id, int(limit)),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT decision_json FROM paper_execution_decisions WHERE owner_id=? "
+                "ORDER BY evaluated_ts DESC, rowid DESC LIMIT ?",
+                (owner_id, int(limit)),
+            ).fetchall()
+    return [json.loads(row[0]) for row in rows]
+
+
 def _positive_number(value, name):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
         raise ValueError(f"{name} must be a positive finite number")
     return float(value)
 
 
-def fill_ticket(owner_id, ticket_id, price):
+def fill_ticket(owner_id, ticket_id, price, *, now=None):
     price = _positive_number(price, "fill_price")
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT ticket_json FROM paper_execution_tickets WHERE owner_id=? AND id=?", (owner_id, ticket_id)).fetchone()
+        # Read the clock only once the write lock is ours (see approve_ticket).
+        now = time.time() if now is None else now
+        row = conn.execute(
+            "SELECT ticket_json FROM paper_execution_tickets WHERE owner_id=? AND id=?",
+            (owner_id, ticket_id),
+        ).fetchone()
         if row is None:
             raise LookupError("Paper ticket not found")
         ticket = json.loads(row[0])
-        if ticket.get("side") != "buy" or ticket.get("status") not in {"approved_paper", "auto_approved_autonomous"}:
+        if ticket.get("side") != "buy" or ticket.get("status") not in {
+            "approved_paper",
+            "auto_approved_autonomous",
+        }:
             raise ValueError("Only approved unfilled buy tickets can be filled")
+        if ticket_expired(ticket, now):
+            raise ValueError("Paper ticket evidence has expired; it cannot be filled")
         limit = _positive_number(ticket.get("entry_price"), "entry_price")
         stop = _positive_number(ticket.get("stop_limit_price"), "stop_limit_price")
-        quantity = _positive_number(ticket.get("base_size") or ticket.get("size"), "base_size")
+        quantity = _positive_number(
+            ticket.get("base_size") or ticket.get("size"), "base_size"
+        )
         if price > limit or price <= stop:
-            raise ValueError("Fill price must be at or below the buy limit and above the stop")
-        filled_ts = int(time.time())
+            raise ValueError(
+                "Fill price must be at or below the buy limit and above the stop"
+            )
+        filled_ts = int(now)
         conn.execute(
             "INSERT INTO paper_execution_positions(ticket_id,owner_id,product_id,quantity,entry_price,risk_usd,opened_ts) VALUES(?,?,?,?,?,?,?)",
-            (ticket_id, owner_id, ticket["product_id"], quantity, price, quantity * (price - stop), filled_ts),
+            (
+                ticket_id,
+                owner_id,
+                ticket["product_id"],
+                quantity,
+                price,
+                quantity * (price - stop),
+                filled_ts,
+            ),
         )
         ticket["status"] = "filled_paper"
         ticket["fill_price"] = price
         ticket["filled_ts"] = filled_ts
         ticket["fill_price_source"] = "operator_supplied_paper_fill"
-        conn.execute("UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?", (json.dumps(ticket, allow_nan=False), owner_id, ticket_id))
+        conn.execute(
+            "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
+            (json.dumps(ticket, allow_nan=False), owner_id, ticket_id),
+        )
         return ticket
 
 
-def close_position(owner_id, ticket_id, price):
+def close_position(owner_id, ticket_id, price, *, now=None):
     price = _positive_number(price, "exit_price")
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT * FROM paper_execution_positions WHERE owner_id=? AND ticket_id=?", (owner_id, ticket_id)).fetchone()
+        # Read after the lock, so closed_ts lands in the UTC day it closed in.
+        now = time.time() if now is None else now
+        row = conn.execute(
+            "SELECT * FROM paper_execution_positions WHERE owner_id=? AND ticket_id=?",
+            (owner_id, ticket_id),
+        ).fetchone()
         if row is None:
             raise LookupError("Paper position not found")
         if row["closed_ts"] is not None:
             raise ValueError("Paper position already closed")
         realized = (price - row["entry_price"]) * row["quantity"] / row["risk_usd"]
-        closed_ts = int(time.time())
-        conn.execute("UPDATE paper_execution_positions SET closed_ts=?, exit_price=?, realized_r=? WHERE owner_id=? AND ticket_id=?", (closed_ts, price, realized, owner_id, ticket_id))
-        ticket = json.loads(conn.execute("SELECT ticket_json FROM paper_execution_tickets WHERE owner_id=? AND id=?", (owner_id, ticket_id)).fetchone()[0])
-        ticket.update(
-            status="closed_paper", exit_price=price, realized_r=realized,
-            closed_ts=closed_ts, exit_price_source="operator_supplied_paper_fill",
+        closed_ts = int(now)
+        conn.execute(
+            "UPDATE paper_execution_positions SET closed_ts=?, exit_price=?, realized_r=? WHERE owner_id=? AND ticket_id=?",
+            (closed_ts, price, realized, owner_id, ticket_id),
         )
-        conn.execute("UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?", (json.dumps(ticket, allow_nan=False), owner_id, ticket_id))
+        ticket = json.loads(
+            conn.execute(
+                "SELECT ticket_json FROM paper_execution_tickets WHERE owner_id=? AND id=?",
+                (owner_id, ticket_id),
+            ).fetchone()[0]
+        )
+        ticket.update(
+            status="closed_paper",
+            exit_price=price,
+            realized_r=realized,
+            closed_ts=closed_ts,
+            exit_price_source="operator_supplied_paper_fill",
+        )
+        conn.execute(
+            "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
+            (json.dumps(ticket, allow_nan=False), owner_id, ticket_id),
+        )
         return ticket
 
 
-def approve_ticket(owner_id, ticket_id):
+def approve_ticket(owner_id, ticket_id, *, now=None):
+    """Approve a staged ticket. ``now`` is a test clock; by default the wall
+    clock is read after the write lock is held, so a call that waited on
+    another writer cannot approve a ticket that expired while it waited."""
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        now = time.time() if now is None else now
         row = conn.execute(
             "SELECT ticket_json FROM paper_execution_tickets WHERE owner_id=? AND id=?",
             (owner_id, ticket_id),
@@ -244,6 +706,8 @@ def approve_ticket(owner_id, ticket_id):
         ticket = json.loads(row["ticket_json"])
         if ticket.get("status") != "staged_for_approval":
             raise ValueError("Only staged tickets can be approved")
+        if ticket_expired(ticket, now):
+            raise ValueError("Paper ticket evidence has expired; it cannot be approved")
         ticket["status"] = "approved_paper"
         conn.execute(
             "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
@@ -256,12 +720,23 @@ def cancel_ticket(owner_id, ticket_id):
     """Release an unfilled paper reservation, without touching an exchange."""
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT ticket_json FROM paper_execution_tickets WHERE owner_id=? AND id=?", (owner_id, ticket_id)).fetchone()
+        row = conn.execute(
+            "SELECT ticket_json FROM paper_execution_tickets WHERE owner_id=? AND id=?",
+            (owner_id, ticket_id),
+        ).fetchone()
         if row is None:
             raise LookupError("Paper ticket not found")
         ticket = json.loads(row[0])
-        if ticket.get("status") not in {"staged_for_approval", "approved_paper", "auto_approved_autonomous", "auto_approved_guardian"}:
+        if ticket.get("status") not in {
+            "staged_for_approval",
+            "approved_paper",
+            "auto_approved_autonomous",
+            "auto_approved_guardian",
+        }:
             raise ValueError("Only unfilled paper tickets can be cancelled")
         ticket["status"] = "cancelled_paper"
-        conn.execute("UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?", (json.dumps(ticket, allow_nan=False), owner_id, ticket_id))
+        conn.execute(
+            "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
+            (json.dumps(ticket, allow_nan=False), owner_id, ticket_id),
+        )
         return ticket
