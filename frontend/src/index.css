@@ -5607,3 +5607,7 @@ html, body {
 .bh-live-rank--extended::before { background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
 .bh-live-rank--unconfirmed::before { background: transparent; }
 .bh-live-rank--thin::before { background: transparent; border-style: dotted; }
+
+.bh-status-pill--connecting {
+  color: rgba(255, 255, 255, 0.85);
+}

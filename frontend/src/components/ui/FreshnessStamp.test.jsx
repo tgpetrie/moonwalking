@@ -6,6 +6,7 @@ import FreshnessStamp, {
   OFFLINE_AFTER_S,
   deriveFreshness,
   formatAge,
+  toEpochMs,
 } from "./FreshnessStamp.jsx";
 
 const NOW = 1_800_000_000_000;
@@ -121,5 +122,37 @@ describe("FreshnessStamp", () => {
     const afterMount = parentRenders;
     act(() => vi.advanceTimersByTime(10_000));
     expect(parentRenders).toBe(afterMount);
+  });
+});
+
+describe("deriveFreshness review fixes", () => {
+  it("checks the fetch outage before warming", () => {
+    expect(
+      deriveFreshness({ cadence: "3m", hasData: true, warming: true, lastSuccessMs: at(70), nowMs: NOW }).status
+    ).toBe("offline");
+  });
+
+  it("judges offline on the last fetch, not the last 3M publish", () => {
+    const r = deriveFreshness({ cadence: "3m", hasData: true, lastSuccessMs: at(70), lastFetchMs: at(3), nowMs: NOW });
+    expect(r.status).toBe("stale");
+    expect(r.ageSeconds).toBe(70);
+  });
+
+  it("does not count the snapshot age twice on 3M", () => {
+    // Published 20s ago; the current fetch (2s ago) reports a 15s-old snapshot.
+    const r = deriveFreshness({ cadence: "3m", hasData: true, lastSuccessMs: at(20), lastFetchMs: at(2), sourceAgeSeconds: 15, nowMs: NOW });
+    expect(r).toEqual({ status: "live", ageSeconds: 20 });
+  });
+
+  it("keeps a board with no refresh of its own unconfirmed, but still lets it go offline", () => {
+    expect(deriveFreshness({ cadence: "3m", hasData: true, lastSuccessMs: null, lastFetchMs: at(3), nowMs: NOW }).status).toBe("stale");
+    expect(deriveFreshness({ cadence: "3m", hasData: true, lastSuccessMs: null, lastFetchMs: at(61), nowMs: NOW }).status).toBe("offline");
+  });
+
+  it("parses ms, seconds and ISO timestamps", () => {
+    expect(toEpochMs(NOW)).toBe(NOW);
+    expect(toEpochMs(NOW / 1000)).toBe(NOW);
+    expect(toEpochMs(new Date(NOW).toISOString())).toBe(NOW);
+    expect(toEpochMs(null)).toBeNull();
   });
 });

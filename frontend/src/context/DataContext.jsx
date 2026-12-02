@@ -620,7 +620,8 @@ export function DataProvider({ children }) {
       } else if (now - last3mPublishRef.current >= PUBLISH_3M_MS) {
         last3mPublishRef.current = now;
         setThreeMin({ gainers: mergedNorm.gainers_3m, losers: mergedNorm.losers_3m });
-        setThreeMinPublishedTs(now);
+        // Only fresh 3M rows advance 3M freshness; retained cached rows keep aging.
+        if (next3mHasAny) setThreeMinPublishedTs(now);
       }
 
       // Banners publish independently so one empty rail does not wipe or starve the other.

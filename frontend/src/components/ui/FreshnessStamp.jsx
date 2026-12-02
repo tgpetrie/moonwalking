@@ -19,24 +19,54 @@ export const FRESHNESS_SEVERITY = {
   offline: 4,
 };
 
+/** Accepts ms epoch, seconds epoch or an ISO string; returns ms or null. */
+export function toEpochMs(value) {
+  if (value == null || value === "") return null;
+  const n = typeof value === "number" ? value : Number(value);
+  if (Number.isFinite(n)) return n > 0 && n < 1e12 ? n * 1000 : n;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * lastSuccessMs  when this board's rows were last refreshed with real data
+ *                (1M: last fetch; 3M: last publish that carried 3M rows).
+ * lastFetchMs    when /data last answered successfully. Offline is judged on this
+ *                alone, and it is checked before warming so an outage can't hide
+ *                behind a warming flag. Defaults to lastSuccessMs.
+ * sourceAgeSeconds  backend snapshot age reported with the latest fetch.
+ * The age shown is the larger of "since the board refreshed" and
+ * "since the fetch + snapshot age", so neither interval is counted twice.
+ */
 export function deriveFreshness({
   cadence = "1m",
   hasData = false,
   loading = false,
   warming = false,
   sourceAgeSeconds = 0,
-  lastSuccessMs = null,
+  lastSuccessMs = undefined,
+  lastFetchMs = undefined,
   nowMs = Date.now(),
 } = {}) {
+  const fetchMs = toEpochMs(lastFetchMs === undefined ? lastSuccessMs : lastFetchMs);
+  // A board with no refresh time of its own (null) stays unconfirmed; only an
+  // omitted lastSuccessMs falls back to the fetch time.
+  const boardMs = lastSuccessMs === undefined ? (hasData ? fetchMs : null) : toEpochMs(lastSuccessMs);
+  const fetchAge = Number.isFinite(fetchMs) ? Math.max(0, (nowMs - fetchMs) / 1000) : null;
+
+  if (fetchAge !== null && fetchAge >= OFFLINE_AFTER_S) {
+    const boardAge = Number.isFinite(boardMs) ? Math.max(0, (nowMs - boardMs) / 1000) : fetchAge;
+    return { status: "offline", ageSeconds: Math.round(Math.max(boardAge, fetchAge)) };
+  }
   if (warming) return { status: "warming", ageSeconds: null };
   if (!hasData && loading) return { status: "connecting", ageSeconds: null };
-  if (!Number.isFinite(lastSuccessMs)) {
+  if (!Number.isFinite(boardMs) || fetchAge === null) {
     return { status: hasData ? "stale" : "connecting", ageSeconds: null };
   }
-  const fetchAge = Math.max(0, (nowMs - lastSuccessMs) / 1000);
-  const ageSeconds = Math.round(fetchAge + Math.max(0, Number(sourceAgeSeconds) || 0));
+  const boardAge = Math.max(0, (nowMs - boardMs) / 1000);
+  const sourceAge = fetchAge + Math.max(0, Number(sourceAgeSeconds) || 0);
+  const ageSeconds = Math.round(Math.max(boardAge, sourceAge));
   const limits = FRESHNESS_THRESHOLDS[cadence] || FRESHNESS_THRESHOLDS["1m"];
-  if (fetchAge >= OFFLINE_AFTER_S) return { status: "offline", ageSeconds };
   if (ageSeconds > limits.staleAfterS) return { status: "stale", ageSeconds };
   if (ageSeconds > limits.delayedAfterS) return { status: "delayed", ageSeconds };
   return { status: "live", ageSeconds };
@@ -88,7 +118,8 @@ export default function FreshnessStamp({
   loading = false,
   warming = false,
   sourceAgeSeconds = 0,
-  lastSuccessMs = null,
+  lastSuccessMs = undefined,
+  lastFetchMs = undefined,
   onStatusChange,
   className = "",
 }) {
@@ -105,6 +136,7 @@ export default function FreshnessStamp({
     warming,
     sourceAgeSeconds,
     lastSuccessMs,
+    lastFetchMs,
     nowMs,
   });
 
