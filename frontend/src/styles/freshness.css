@@ -1,4 +1,4 @@
-/* FreshnessStamp: board freshness indicator (docs/UI_DESIGN_SYSTEM.md §12).
+/* FreshnessStamp: board freshness indicator (docs/UI_DESIGN_SYSTEM.md §11).
    An indicator, not a control: never clickable, dot may be round. */
 .ui-freshness {
   display: inline-flex;

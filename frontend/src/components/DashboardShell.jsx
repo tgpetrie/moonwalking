@@ -425,7 +425,7 @@ export default function DashboardShell({ onInfo }) {
     return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   };
 
-  const STALE_THRESHOLD = 20; // seconds
+  const STALE_THRESHOLD = 45; // seconds; matches the board stale limit (FRESHNESS_THRESHOLDS)
 
   const status = useMemo(() => {
     const coreReady = (gainers1m?.length || 0) > 0 || (gainers3m?.length || 0) > 0 || (losers3m?.length || 0) > 0;

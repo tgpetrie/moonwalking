@@ -12,20 +12,22 @@ const NOW = 1_800_000_000_000;
 const at = (secondsAgo) => NOW - secondsAgo * 1000;
 
 describe("deriveFreshness", () => {
-  it("uses the retuned limits for the ~8s loop", () => {
-    expect(FRESHNESS_THRESHOLDS["1m"]).toEqual({ delayedAfterS: 15, staleAfterS: 25 });
+  it("uses limits tuned to the measured collector cadence", () => {
+    expect(FRESHNESS_THRESHOLDS["1m"]).toEqual({ delayedAfterS: 30, staleAfterS: 45 });
     expect(FRESHNESS_THRESHOLDS["3m"]).toEqual({ delayedAfterS: 30, staleAfterS: 45 });
-    expect(OFFLINE_AFTER_S).toBe(45);
+    expect(OFFLINE_AFTER_S).toBe(60);
   });
 
   it.each([
-    ["1m", 15, "live"],
-    ["1m", 16, "delayed"],
-    ["1m", 25, "delayed"],
-    ["1m", 26, "stale"],
+    ["1m", 20, "live"],
+    ["1m", 30, "live"],
+    ["1m", 31, "delayed"],
+    ["1m", 45, "delayed"],
+    ["1m", 46, "stale"],
     ["3m", 30, "live"],
     ["3m", 31, "delayed"],
-    ["3m", 44, "delayed"],
+    ["3m", 45, "delayed"],
+    ["3m", 46, "stale"],
   ])("%s at %ss reads %s", (cadence, age, status) => {
     expect(
       deriveFreshness({ cadence, hasData: true, lastSuccessMs: at(age), nowMs: NOW }).status
@@ -33,8 +35,8 @@ describe("deriveFreshness", () => {
   });
 
   it("adds the backend source age to the fetch age", () => {
-    const r = deriveFreshness({ cadence: "1m", hasData: true, lastSuccessMs: at(5), sourceAgeSeconds: 21, nowMs: NOW });
-    expect(r).toEqual({ status: "stale", ageSeconds: 26 });
+    const r = deriveFreshness({ cadence: "1m", hasData: true, lastSuccessMs: at(5), sourceAgeSeconds: 41, nowMs: NOW });
+    expect(r).toEqual({ status: "stale", ageSeconds: 46 });
   });
 
   it("goes offline from fetch age only, not source age", () => {
@@ -42,10 +44,10 @@ describe("deriveFreshness", () => {
       deriveFreshness({ cadence: "3m", hasData: true, lastSuccessMs: at(2), sourceAgeSeconds: 120, nowMs: NOW }).status
     ).toBe("stale");
     expect(
-      deriveFreshness({ cadence: "3m", hasData: true, lastSuccessMs: at(45), nowMs: NOW }).status
+      deriveFreshness({ cadence: "3m", hasData: true, lastSuccessMs: at(60), nowMs: NOW }).status
     ).toBe("offline");
     expect(
-      deriveFreshness({ cadence: "1m", hasData: true, lastSuccessMs: at(45), nowMs: NOW }).status
+      deriveFreshness({ cadence: "1m", hasData: true, lastSuccessMs: at(60), nowMs: NOW }).status
     ).toBe("offline");
   });
 
@@ -78,8 +80,8 @@ describe("FreshnessStamp", () => {
       <FreshnessStamp cadence="1m" hasData lastSuccessMs={at(3)} />
     );
     expect(container.textContent).toBe("Live · 3s ago");
-    rerender(<FreshnessStamp cadence="1m" hasData lastSuccessMs={at(18)} />);
-    expect(container.textContent).toBe("Delayed · 18s ago");
+    rerender(<FreshnessStamp cadence="1m" hasData lastSuccessMs={at(38)} />);
+    expect(container.textContent).toBe("Delayed · 38s ago");
     rerender(<FreshnessStamp cadence="1m" hasData lastSuccessMs={at(5)} sourceAgeSeconds={69} />);
     expect(container.textContent).toBe("Stale · 1m 14s old · prices may have moved");
     rerender(<FreshnessStamp cadence="3m" hasData lastSuccessMs={at(62)} />);
@@ -101,7 +103,7 @@ describe("FreshnessStamp", () => {
     render(<FreshnessStamp cadence="1m" hasData lastSuccessMs={NOW} onStatusChange={onStatusChange} />);
     expect(onStatusChange).toHaveBeenCalledTimes(1);
     expect(onStatusChange).toHaveBeenLastCalledWith("live");
-    act(() => vi.advanceTimersByTime(10_000));
+    act(() => vi.advanceTimersByTime(25_000));
     expect(onStatusChange).toHaveBeenCalledTimes(1);
     act(() => vi.advanceTimersByTime(6_000));
     expect(onStatusChange).toHaveBeenCalledTimes(2);

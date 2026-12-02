@@ -5480,7 +5480,7 @@ html, body {
   opacity: 0.35 !important;
 }
 
-/* ===== Signal lanes + freshness (docs/UI_DESIGN_SYSTEM.md §12) =====
+/* ===== Signal lanes + freshness (docs/UI_DESIGN_SYSTEM.md §11) =====
    Each signal keeps its own lane, so 8s updates stay readable:
    price direction = .bh-cell-change, rank change = .bh-rank-delta,
    move quality = .bh-live-rank--*, freshness = .ui-freshness. */

@@ -150,7 +150,42 @@ Actions look like controls; statuses look like indicators.
   evidence). Context only adds a note and a reference price. It never changes
   confidence or the Elliott-wave read, and without it the output is unchanged.
 
-## 11. Enforcement
+## 11. Signal lanes and freshness
+
+Each live signal on a board row has its own lane, so rows stay readable while
+they update:
+
+| Lane | Where | Form |
+|---|---|---|
+| Price direction | `.bh-cell-change` | Signed percent in `--bh-gain` / `--bh-loss`. The only lane that uses amber and violet. |
+| Rank change | `.bh-rank-delta` in `.bh-rank-stack` | `▲2` / `▼1` in `--text-muted`, mono, in a fixed slot so it never shifts the row. Held 8s on 1M and 24s on 3M after the last move. |
+| Move quality | `.bh-live-rank--*` | Same labels in neutral ink. A dot carries the state: filled = confirmed, half = extended, hollow = unconfirmed, dotted = thin. |
+| Freshness | `FreshnessStamp` (`components/ui/FreshnessStamp.jsx`), `data-freshness` on `.bh-panel` | State word plus age under each board title. |
+
+**Freshness states.** The age shown is time since the last successful fetch,
+plus the backend's `meta.staleSeconds`. 1M measures from the last fetch, and
+both 3M boards from the last 3M publish. The limits are set to the measured
+collector cadence: snapshots arrive about every 16s, and in normal running the
+source age is 3–20s.
+
+| State | 1M | 3M |
+|---|---|---|
+| Live | up to 30s | up to 30s |
+| Delayed (hollow dot) | over 30s | over 30s |
+| Stale (`--danger`) | over 45s | over 45s |
+| Offline (`--danger`) | 60s with no successful fetch | same |
+
+- On a stale or offline board, rows stay visible. Prices and percentages turn
+  muted, cell motion stops, and the breathe layer and rank deltas are hidden.
+- The header `.bh-status-pill` shows the **worst** board state, so it never reads
+  LIVE while a board is late. `fatal` still shows DEGRADED. LIVE is neutral ink.
+- The stamp owns its own 1-second timer, and the shell stores only state-word
+  changes, so rows never re-render because of the clock. Screen readers hear the
+  state word, never the ticking age. Under reduced motion the dot pulse stops.
+- Prices and percentages use `lining-nums tabular-nums` and don't animate per
+  update, so numbers change in place.
+
+## 12. Enforcement
 
 | Check | What it guards |
 |---|---|
@@ -172,3 +207,6 @@ When a rule changes, change this file, the validator and the code in the same PR
   - #39: CI and validator rewrite.
   - #41: keyboard-safe expanders, loading states, frozen-order test,
     ASK BHABIT to spec.
+- **2026-12-01:** Signal lanes and `FreshnessStamp` (slice 1 of
+  `docs/claude-design-pass/BUILD_BRIEF.md`, with the freshness limits re-set to
+  the measured collector cadence).

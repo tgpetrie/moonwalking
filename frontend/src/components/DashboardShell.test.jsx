@@ -172,7 +172,7 @@ describe("DashboardShell industry pulse", () => {
   });
 
   it("never reads LIVE once the last successful fetch is past the offline limit", () => {
-    const old = Date.now() - 50_000;
+    const old = Date.now() - 65_000;
     mockDashboard.overrides = { lastFetchTs: old, threeMinPublishedTs: old };
     const { container } = render(<DashboardShell />);
     expect(container.querySelector(".bh-status-pill")).toHaveTextContent("OFFLINE");

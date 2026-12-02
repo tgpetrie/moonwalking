@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import "../../styles/freshness.css";
 
-// Tuned for the ~8s backend loop: 1M polls every ~3.8s, 3M publishes every ~12s.
+// Tuned to the measured collector cadence (snapshots ~every 16s, source age 3-20s
+// in normal running) so normal cycles never read Delayed. 3M publishes every ~12s.
 // Offline is measured from the last successful fetch only.
 export const FRESHNESS_THRESHOLDS = {
-  "1m": { delayedAfterS: 15, staleAfterS: 25 },
+  "1m": { delayedAfterS: 30, staleAfterS: 45 },
   "3m": { delayedAfterS: 30, staleAfterS: 45 },
 };
-export const OFFLINE_AFTER_S = 45;
+export const OFFLINE_AFTER_S = 60;
 
 export const FRESHNESS_SEVERITY = {
   live: 0,
