@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { renderToString } from "react-dom/server";
 
 const mockDashboard = vi.hoisted(() => ({ overrides: {} }));
 
@@ -25,7 +26,7 @@ vi.mock("../hooks/useDashboardData", () => ({
     liveRankings: [],
     boardOutcomes: { boards: {} },
     lastFetchTs: Date.now(),
-    threeMinPublishedTs: Date.now(),
+    threeMinPublishedAt: { gainers: Date.now(), losers: Date.now() },
     ...mockDashboard.overrides,
   }),
 }));
@@ -173,25 +174,41 @@ describe("DashboardShell industry pulse", () => {
 
   it("never reads LIVE once the last successful fetch is past the offline limit", () => {
     const old = Date.now() - 65_000;
-    mockDashboard.overrides = { lastFetchTs: old, threeMinPublishedTs: old };
+    mockDashboard.overrides = { lastFetchTs: old, threeMinPublishedAt: { gainers: old, losers: old } };
     const { container } = render(<DashboardShell />);
     expect(container.querySelector(".bh-status-pill")).toHaveTextContent("OFFLINE");
     expect(container.querySelectorAll('.bh-panel[data-freshness="offline"]')).toHaveLength(3);
     mockDashboard.overrides = {};
   });
 
-  it("reads OFFLINE on the very first render, before any stamp reports", () => {
+  it("reads OFFLINE on the very first paint, before any stamp effect runs", () => {
+    // Server rendering runs no effects, so this is exactly the first paint.
     const old = Date.now() - 65_000;
-    mockDashboard.overrides = { lastFetchTs: old, threeMinPublishedTs: old };
-    const seen = [];
+    mockDashboard.overrides = { lastFetchTs: old, threeMinPublishedAt: { gainers: old, losers: old } };
+    const html = renderToString(<DashboardShell />);
+    const pill = html.match(/bh-status-pill--(\w+)/);
+    expect(pill?.[1]).toBe("offline");
+    // Three panels plus the three stamps inside them.
+    expect(html.match(/class="bh-panel[^"]*"[^>]*data-freshness="offline"/g)).toHaveLength(3);
+    mockDashboard.overrides = {};
+  });
+
+  it("times each 3M board on its own rows, so a board with only cached rows ages", () => {
+    const now = Date.now();
+    mockDashboard.overrides = {
+      gainers3m: [{ symbol: "SOL", price: 1 }],
+      losers3m: [{ symbol: "ADA", price: 1 }],
+      threeMinPublishedAt: { gainers: now, losers: now - 50_000 },
+    };
     const { container } = render(<DashboardShell />);
-    seen.push(container.querySelector(".bh-status-pill").textContent);
-    expect(seen[0]).toBe("OFFLINE");
+    const panels = container.querySelectorAll(".bh-3m-grid .bh-panel");
+    expect(panels[0]).toHaveAttribute("data-freshness", "live");
+    expect(panels[1]).toHaveAttribute("data-freshness", "stale");
     mockDashboard.overrides = {};
   });
 
   it("ages cached boards from the cached last-good time when no fetch has succeeded", () => {
-    mockDashboard.overrides = { lastFetchTs: null, threeMinPublishedTs: null, lastGoodTs: Date.now() - 90_000, gainers1m: [{ symbol: "SOL", price: 1 }] };
+    mockDashboard.overrides = { lastFetchTs: null, threeMinPublishedAt: { gainers: null, losers: null }, lastGoodTs: Date.now() - 90_000, gainers1m: [{ symbol: "SOL", price: 1 }] };
     const { container } = render(<DashboardShell />);
     expect(container.querySelector(".bh-status-pill")).toHaveTextContent("OFFLINE");
     mockDashboard.overrides = {};

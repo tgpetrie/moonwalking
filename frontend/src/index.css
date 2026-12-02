@@ -5609,5 +5609,5 @@ html, body {
 .bh-live-rank--thin::before { background: transparent; border-style: dotted; }
 
 .bh-status-pill--connecting {
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--text-muted);
 }

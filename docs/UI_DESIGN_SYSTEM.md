@@ -178,8 +178,10 @@ source age is 3–20s.
 - Offline is judged on the last successful fetch alone, and it is checked before
   warming, so an outage can't hide behind a warming flag. A 3M board's age is the
   larger of "since its last publish with real 3M rows" and "since the last fetch
-  plus the snapshot age", so neither interval is counted twice. Cached rows kept
-  after an empty 3M response don't refresh the board's time. With cached rows
+  plus the snapshot age", so neither interval is counted twice. Each 3M board has
+  its own publish time, which advances only when a response carries rows for that
+  board, so cached rows kept on one board don't look fresh because the other
+  board updated. With cached rows
   and no fetch yet, the outage is timed from the cached last-good time.
 - The pill also shows WARMING or CONNECTING when any board is in that state, and
   the shell works out each board's state at render, so the first paint never

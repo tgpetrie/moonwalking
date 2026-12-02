@@ -290,6 +290,18 @@ const cacheCoinHistoryRows = (rows) => {
   }
 };
 
+/**
+ * Advance each 3M board's publish time only when this response carries rows for
+ * that board. Returns the same object when nothing changes.
+ */
+export function nextThreeMinPublishedAt(prev, norm, ts) {
+  const base = prev || { gainers: null, losers: null };
+  const g = Array.isArray(norm?.gainers_3m) && norm.gainers_3m.length > 0;
+  const l = Array.isArray(norm?.losers_3m) && norm.losers_3m.length > 0;
+  if (!g && !l) return base;
+  return { gainers: g ? ts : base.gainers, losers: l ? ts : base.losers };
+}
+
 export function DataProvider({ children }) {
   // Use relative paths - Vite proxy handles routing to backend
   // Config centralized in config/api.js
@@ -339,7 +351,8 @@ export function DataProvider({ children }) {
   const [loading, setLoading] = useState(() => !cachedNormalized);
   const [lastFetchTs, setLastFetchTs] = useState(null);
   // When the 3M boards last published (not when /data last answered); drives 3M freshness.
-  const [threeMinPublishedTs, setThreeMinPublishedTs] = useState(null);
+  // Per board: a 3M board's time advances only when a response carries rows for that board.
+  const [threeMinPublishedAt, setThreeMinPublishedAt] = useState({ gainers: null, losers: null });
   const [heartbeatPulse, setHeartbeatPulse] = useState(false);
   const [warming, setWarming] = useState(() => !cachedNormalized);
   const [warming3m, setWarming3m] = useState(false);
@@ -612,16 +625,20 @@ export function DataProvider({ children }) {
       // 1m: every fetch (table layer handles "live feel" without partial commits)
       commit1m(mergedNorm.gainers_1m);
 
+      const markThreeMinPublished = (ts) => {
+        setThreeMinPublishedAt((prev) => nextThreeMinPublishedAt(prev, norm, ts));
+      };
+
       // 3m: publish every PUBLISH_3M_MS (default 12s)
       if (cached3mEmpty && next3mHasAny) {
         last3mPublishRef.current = now;
         setThreeMin({ gainers: mergedNorm.gainers_3m, losers: mergedNorm.losers_3m });
-        setThreeMinPublishedTs(now);
+        markThreeMinPublished(now);
       } else if (now - last3mPublishRef.current >= PUBLISH_3M_MS) {
         last3mPublishRef.current = now;
         setThreeMin({ gainers: mergedNorm.gainers_3m, losers: mergedNorm.losers_3m });
         // Only fresh 3M rows advance 3M freshness; retained cached rows keep aging.
-        if (next3mHasAny) setThreeMinPublishedTs(now);
+        markThreeMinPublished(now);
       }
 
       // Banners publish independently so one empty rail does not wipe or starve the other.
@@ -1094,7 +1111,7 @@ export function DataProvider({ children }) {
     refetch: fetchData,
     heartbeatPulse,
     lastFetchTs,
-    threeMinPublishedTs,
+    threeMinPublishedAt,
     warming,
     warming3m,
     staleSeconds,
@@ -1118,7 +1135,7 @@ export function DataProvider({ children }) {
     signalEvents,
     notifyEvents,
     alertsMeta,
-  }), [combinedData, oneMinRows, threeMin, banners, latestBySymbol, alerts, alertsBySymbol, alertsRecentBySymbol, getActiveAlert, getRecentAlerts, error, loading, fetchData, heartbeatPulse, lastFetchTs, threeMinPublishedTs, warming, warming3m, staleSeconds, partial, lastGoodTs, volume1h, liveRankings, rankingMeta, boardOutcomes, connectionStatus, backendBase, sentiment, sentimentMeta, marketPressure, activeAlerts, alertsRecent, pulseAlerts, signalEvents, notifyEvents, alertsMeta]);
+  }), [combinedData, oneMinRows, threeMin, banners, latestBySymbol, alerts, alertsBySymbol, alertsRecentBySymbol, getActiveAlert, getRecentAlerts, error, loading, fetchData, heartbeatPulse, lastFetchTs, threeMinPublishedAt, warming, warming3m, staleSeconds, partial, lastGoodTs, volume1h, liveRankings, rankingMeta, boardOutcomes, connectionStatus, backendBase, sentiment, sentimentMeta, marketPressure, activeAlerts, alertsRecent, pulseAlerts, signalEvents, notifyEvents, alertsMeta]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
