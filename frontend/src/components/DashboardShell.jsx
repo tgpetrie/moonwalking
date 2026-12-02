@@ -1,5 +1,6 @@
 // src/components/DashboardShell.jsx
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import FreshnessStamp, { FRESHNESS_SEVERITY } from "./ui/FreshnessStamp.jsx";
 import VolumeBannerScroll from "./VolumeBannerScroll.jsx";
 import TopBannerScroll from "./TopBannerScroll.jsx";
 import SentimentPopupAdvanced from "./SentimentPopupAdvanced.jsx";
@@ -283,7 +284,13 @@ export default function DashboardShell({ onInfo }) {
   const [workspaceView, setWorkspaceView] = useState("live");
   const BANNER_SPEED = 36;
   // Use centralized data hook with loading states
-  const { gainers1m, gainers3m, losers3m, bannerVolume1h, bannerPrice1h, alerts, loading, error, lastUpdated, fatal, coverage, warming, warming3m, staleSeconds, partial, lastGoodTs, alertsMeta, liveRankings, boardOutcomes } = useDashboardData();
+  const { gainers1m, gainers3m, losers3m, bannerVolume1h, bannerPrice1h, alerts, loading, error, lastUpdated, fatal, coverage, warming, warming3m, staleSeconds, partial, lastGoodTs, alertsMeta, liveRankings, boardOutcomes, lastFetchTs, threeMinPublishedTs } = useDashboardData();
+  // Only the state word per board is stored here; each FreshnessStamp owns its 1s tick,
+  // so rows never re-render from the clock.
+  const [boardFreshness, setBoardFreshness] = useState({ ignition: null, gainers3m: null, losers3m: null });
+  const onIgnitionFreshness = useCallback((s) => setBoardFreshness((p) => (p.ignition === s ? p : { ...p, ignition: s })), []);
+  const onGainers3mFreshness = useCallback((s) => setBoardFreshness((p) => (p.gainers3m === s ? p : { ...p, gainers3m: s })), []);
+  const onLosers3mFreshness = useCallback((s) => setBoardFreshness((p) => (p.losers3m === s ? p : { ...p, losers3m: s })), []);
   const boardStats = boardOutcomes?.boards || {};
   const { items: watchlistItems, toggle: toggleWatchlist, isAuthenticated } = useWatchlist();
   const [sentimentSymbol, setSentimentSymbol] = useState(null);
@@ -418,20 +425,28 @@ export default function DashboardShell({ onInfo }) {
     return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   };
 
-  const STALE_THRESHOLD = 20; // seconds
+  const STALE_THRESHOLD = 45; // seconds; matches the board stale limit (FRESHNESS_THRESHOLDS)
 
   const status = useMemo(() => {
     const coreReady = (gainers1m?.length || 0) > 0 || (gainers3m?.length || 0) > 0 || (losers3m?.length || 0) > 0;
     const isStale = staleSeconds !== null && staleSeconds > STALE_THRESHOLD;
 
+    // The pill reads the worst board state, so it can never say LIVE while a board is late.
+    const worstBoard = Object.values(boardFreshness).reduce(
+      (worst, s) => ((FRESHNESS_SEVERITY[s] ?? -1) > (FRESHNESS_SEVERITY[worst] ?? -1) ? s : worst),
+      null
+    );
+
     if (fatal) return "DEGRADED";
     if (error && !coreReady) return "OFFLINE";
+    if (worstBoard === "offline") return "OFFLINE";
     if (warming) return "WARMING";
-    if (isStale) return "STALE";
+    if (isStale || worstBoard === "stale") return "STALE";
     if (!coreReady && partialStreak >= 2) return "DEGRADED";
+    if (worstBoard === "delayed") return "DELAYED";
 
     return "LIVE";
-  }, [fatal, error, warming, staleSeconds, partialStreak, gainers1m, gainers3m, losers3m]);
+  }, [fatal, error, warming, staleSeconds, partialStreak, gainers1m, gainers3m, losers3m, boardFreshness]);
 
   const lastUpdatedLabel = useMemo(
     () => formatTempTime(lastUpdated || lastGoodTs),
@@ -512,10 +527,20 @@ export default function DashboardShell({ onInfo }) {
                     </div>
 
                     <section className="bh-board-row-full">
-                      <div className="bh-panel bh-panel--rail" data-hover-origin="center">
+                      <div className="bh-panel bh-panel--rail" data-hover-origin="center" data-freshness={boardFreshness.ignition || undefined}>
                         <div className="board-section">
                           <div className="board-section-header board-section-header--center board-section-header--gain">
                             <div className="board-section-title board-section-title--center">IGNITION (1M)</div>
+                            <FreshnessStamp
+                              cadence="1m"
+                              hasData={(gainers1m?.length || 0) > 0}
+                              loading={loading}
+                              warming={warming}
+                              sourceAgeSeconds={staleSeconds ?? 0}
+                              lastSuccessMs={lastFetchTs}
+                              onStatusChange={onIgnitionFreshness}
+                              className="board-section-freshness"
+                            />
                             <BoardEvidenceLine summary={boardStats.ignition_1m} />
                           </div>
                           <GainersTable1Min
@@ -531,10 +556,20 @@ export default function DashboardShell({ onInfo }) {
 
                     <div className="board-section">
                       <section className="bh-3m-grid">
-                        <div className="bh-panel bh-panel-half" data-hover-origin="right">
+                        <div className="bh-panel bh-panel-half" data-hover-origin="right" data-freshness={boardFreshness.gainers3m || undefined}>
                           <div className="board-section">
                             <div className="board-section-header board-section-header--center board-section-header--gain">
                               <div className="board-section-title board-section-title--center">CONFIRMATION · GAINERS (3M)</div>
+                              <FreshnessStamp
+                                cadence="3m"
+                                hasData={(gainers3m?.length || 0) > 0}
+                                loading={loading}
+                                warming={warming || warming3m}
+                                sourceAgeSeconds={staleSeconds ?? 0}
+                                lastSuccessMs={threeMinPublishedTs}
+                                onStatusChange={onGainers3mFreshness}
+                                className="board-section-freshness"
+                              />
                               <BoardEvidenceLine summary={boardStats.confirmation_3m_up} />
                             </div>
                             <GainersTable3Min
@@ -547,10 +582,20 @@ export default function DashboardShell({ onInfo }) {
                             />
                           </div>
                         </div>
-                        <div className="bh-panel bh-panel-half" data-hover-origin="left">
+                        <div className="bh-panel bh-panel-half" data-hover-origin="left" data-freshness={boardFreshness.losers3m || undefined}>
                           <div className="board-section">
                             <div className="board-section-header board-section-header--center board-section-header--loss">
                               <div className="board-section-title board-section-title--center">CONFIRMATION · LOSERS (3M)</div>
+                              <FreshnessStamp
+                                cadence="3m"
+                                hasData={(losers3m?.length || 0) > 0}
+                                loading={loading}
+                                warming={warming || warming3m}
+                                sourceAgeSeconds={staleSeconds ?? 0}
+                                lastSuccessMs={threeMinPublishedTs}
+                                onStatusChange={onLosers3mFreshness}
+                                className="board-section-freshness"
+                              />
                               <BoardEvidenceLine summary={boardStats.confirmation_3m_down} />
                             </div>
                             <LosersTable3Min

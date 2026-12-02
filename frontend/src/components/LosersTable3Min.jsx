@@ -8,6 +8,9 @@ import { normalizeTableRow } from "../lib/adapters";
 import { useWatchlist } from "../context/WatchlistContext.jsx";
 import { baselineOrNull } from "../utils/num.js";
 
+// Rank-change lane: keep the ▲/▼ delta visible ~2 publish cycles after the last move.
+const RANK_DELTA_HOLD_MS = 24000;
+
 const MAX_BASE = 8;
 const MAX_EXPANDED = 16;
 const REORDER_COMMIT_MS_3M = 700;
@@ -197,7 +200,7 @@ export default function LosersTable3Min({ tokens: tokensProp, loading: loadingPr
             delete next[id];
             return next;
           });
-        }, 2600);
+        }, RANK_DELTA_HOLD_MS);
         rankMoveTimersRef.current.set(id, timer);
       }
     });
@@ -263,7 +266,7 @@ export default function LosersTable3Min({ tokens: tokensProp, loading: loadingPr
         <div className="bh-panel bh-panel-half">
           <div className="bh-table">
             {/* Render div-based skeleton rows to match TokenRowUnified */}
-            <TableSkeletonRows columns={5} rows={6} renderAs="div" />
+            <TableSkeletonRows columns={5} rows={8} renderAs="div" />
           </div>
         </div>
       </div>
