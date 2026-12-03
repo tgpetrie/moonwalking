@@ -1810,7 +1810,9 @@ def test_newest_first_ordering_is_independent_of_input_order():
 DAY = 86400
 
 
-def _old_decision(ts, *, ticket=None, verdict=None, ticket_id=None, owner=OWNER):
+def _old_decision(
+    ts, *, ticket=None, verdict=None, ticket_id=None, owner=OWNER, extra=None
+):
     def evaluator(state):
         decision = {
             "mode": "guardian",
@@ -1822,6 +1824,7 @@ def _old_decision(ts, *, ticket=None, verdict=None, ticket_id=None, owner=OWNER)
             decision["ticket"] = ticket
         if ticket_id is not None:
             decision["ticket_id"] = ticket_id
+        decision.update(extra or {})
         return decision
 
     import uuid
@@ -1894,3 +1897,228 @@ def test_pruning_failure_is_logged_and_never_breaks_the_pass(monkeypatch):
     assert summary["status"] == "ok"
     assert summary["pruned_decisions"] is None
     assert summary["verdicts"] == {"staged_for_approval": 1}
+
+
+# ── review of ce67702f: [P1] posture freshness at the in-lock clock ─────────
+
+
+def _autonomous(envelopes, postures, *, now=NOW):
+    store.set_mode(OWNER, "autonomous")
+    return run_paper_decision_pass(
+        envelopes, config=_config(), now=now, sentiment_postures=postures
+    )
+
+
+def test_bounded_posture_is_used_until_it_expires():
+    fresh = {"BTC-USD": {"key": "neutral", "expires_at_ts": NOW + 1}}
+    assert _only(_autonomous([_envelope()], fresh))["verdict"] == "auto_approved_paper"
+
+
+@pytest.mark.parametrize("expires", [NOW, NOW - 1, None, "soon", float("nan")])
+def test_expired_or_unbounded_posture_is_withheld(expires):
+    postures = {"BTC-USD": {"key": "neutral", "expires_at_ts": expires}}
+    decision = _only(_autonomous([_envelope()], postures))
+    assert decision["verdict"] == "rejected"
+    assert "circuit_breaker:sentiment_posture_unavailable" in decision["reasons"]
+    assert store.list_tickets(OWNER) == []
+
+
+def test_posture_that_expired_while_waiting_on_the_lock_is_withheld(monkeypatch):
+    # The inputs were gathered at T0+100 with a posture good until T0+200; the
+    # pass then waits on another writer until T0+300.
+    store.set_mode(OWNER, "autonomous")
+    clock = _Clock(T0 + 100)
+    monkeypatch.setattr(store, "time", clock)
+    postures = {"BTC-USD": {"key": "neutral", "expires_at_ts": T0 + 200}}
+    summary = _contend(
+        clock,
+        T0 + 300,
+        lambda: run_paper_decision_pass(
+            [_envelope()], config=_config(), sentiment_postures=postures
+        ),
+    )
+    decision = _only(summary)
+    assert decision["verdict"] == "rejected"
+    assert "circuit_breaker:sentiment_posture_unavailable" in decision["reasons"]
+    assert store.list_tickets(OWNER) == []
+
+
+def _structure_context(cutoff=T0):
+    return structure_posture_envelope(
+        {
+            "posture": {"key": "reclaiming_zone"},
+            "trend_4h": "up",
+            "reads": {"1h": {"active_pattern": "abc_in_progress"}},
+            "outcome_validated": False,
+        },
+        product_id="BTC-USD",
+        as_of_ts=AS_OF,
+        evidence_cutoff_ts=cutoff,
+    )
+
+
+def test_stale_structure_context_withholds_a_plain_string_posture():
+    decision = _only(
+        _autonomous([_structure_context(), _envelope()], POSTURES, now=T0 + 901)
+    )
+    assert decision["context"][0]["fresh"] is False
+    assert decision["verdict"] == "rejected"
+    assert "circuit_breaker:sentiment_posture_unavailable" in decision["reasons"]
+
+
+def test_plain_string_posture_without_structure_context_still_works():
+    decision = _only(_autonomous([_envelope()], {"BTC": "neutral"}, now=T0 + 901))
+    assert decision["verdict"] == "auto_approved_paper"
+
+
+def test_posture_at_rules():
+    stale_ctx = validate_envelope(_structure_context())[0]
+    assert paper_decision_loop.posture_at("quiet", [], NOW) == "quiet"
+    assert paper_decision_loop.posture_at("quiet", [stale_ctx], T0 + 900) is None
+    assert paper_decision_loop.posture_at("quiet", [stale_ctx], T0 + 899) == "quiet"
+    assert (
+        paper_decision_loop.posture_at({"key": "quiet", "expires_at_ts": 5}, [], 4)
+        == "quiet"
+    )
+    assert (
+        paper_decision_loop.posture_at({"key": "quiet", "expires_at_ts": 5}, [], 5)
+        is None
+    )
+    assert (
+        paper_decision_loop.posture_at({"key": " ", "expires_at_ts": 9}, [], 4) is None
+    )
+    assert paper_decision_loop.posture_at(None, [], 4) is None
+
+
+# ── review of ce67702f: [P2] upgraded_from ancestors survive retention ──────
+
+
+def test_retention_keeps_the_preview_an_upgrade_points_to():
+    old = NOW - 100 * DAY
+    # A live staged ticket upgraded from an old preview.
+    live_preview = _old_decision(old, verdict="previewed")
+    live = _old_decision(
+        old,
+        ticket=_loop_ticket(),
+        extra={"upgraded_from_decision_id": live_preview["id"]},
+    )
+    # A recent decision whose ancestry runs through two old rows.
+    root = _old_decision(old, verdict="previewed")
+    middle = _old_decision(
+        old, verdict="previewed", extra={"upgraded_from_decision_id": root["id"]}
+    )
+    recent = _old_decision(NOW - DAY, extra={"upgraded_from_decision_id": middle["id"]})
+    orphan = _old_decision(old, verdict="previewed")
+
+    assert store.prune_decisions(OWNER, older_than_ts=NOW - 90 * DAY, now=NOW) == 1
+    survivors = {d["id"]: d for d in store.list_decisions(OWNER)}
+    assert set(survivors) == {
+        live_preview["id"],
+        live["id"],
+        root["id"],
+        middle["id"],
+        recent["id"],
+    }
+    assert orphan["id"] not in survivors
+    for decision in survivors.values():
+        parent = decision.get("upgraded_from_decision_id")
+        assert parent is None or parent in survivors
+
+
+def test_loop_upgrade_keeps_its_preview_through_retention():
+    preview = _only(_pass([_envelope()], mode="advisory"))
+    staged = _only(_pass([_envelope()], mode="guardian"))
+    assert staged["upgraded_from_decision_id"] == preview["id"]
+    # Retention as if the preview were ancient: the live stage still holds it.
+    with store._connect() as conn:
+        conn.execute(
+            "UPDATE paper_execution_decisions SET evaluated_ts=? WHERE id=?",
+            (NOW - 400 * DAY, preview["id"]),
+        )
+    assert store.prune_decisions(OWNER, older_than_ts=NOW - 90 * DAY, now=NOW) == 0
+    assert preview["id"] in {d["id"] for d in store.list_decisions(OWNER)}
+
+
+# ── review of ce67702f: [P2] an unknown loop mode is a config error ─────────
+
+
+@pytest.mark.parametrize("value", ["turbo", "live", "autonomous!", "1"])
+def test_unknown_loop_mode_is_refused(value):
+    with pytest.raises(paper_decision_loop.LoopConfigError, match="LOOP_MODE"):
+        LoopConfig.from_env({P + "MODE": value})
+
+
+def test_blank_or_cased_loop_mode_parses():
+    assert LoopConfig.from_env({P + "MODE": "  "}).mode is None
+    assert LoopConfig.from_env({}).mode is None
+    assert LoopConfig.from_env({P + "MODE": " Guardian "}).mode == "guardian"
+
+
+def test_runner_reports_an_unknown_mode_before_any_ledger_write():
+    env = {
+        "COINBASE_PAPER_LOOP_ENABLED": "1",
+        P + "OWNER_ID": str(OWNER),
+        P + "MODE": "turbo",
+    }
+    store.set_mode(OWNER, "autonomous")
+    result = runner.run_paper_loop_pass({"trade_evidence": [_envelope()]}, env=env)
+    assert (result["status"], result["reason"]) == ("error", "invalid_config")
+    assert "LOOP_MODE" in result["error"]
+    assert store.list_decisions(OWNER) == []
+    assert store.list_tickets(OWNER) == []
+
+
+def test_direct_config_with_an_unknown_mode_is_still_rejected_at_runtime():
+    store.set_mode(OWNER, "autonomous")
+    decision = _only(
+        run_paper_decision_pass(
+            [_envelope()],
+            config=_config(mode="turbo"),
+            now=NOW,
+            sentiment_postures=POSTURES,
+        )
+    )
+    assert decision["reasons"] == ["invalid_mode"]
+
+
+# ── review of ce67702f: [P2] tickets never claim a submitted order ──────────
+
+
+def test_execution_agent_forces_order_submitted_false():
+    for mode in ("advisory", "guardian", "autonomous"):
+        (obs,) = CoinbaseExecutionAgent().run(
+            {
+                "mode": mode,
+                "trade_intents": [
+                    {
+                        "product_id": "BTC-USD",
+                        "side": "buy",
+                        "entry_price": 100,
+                        "stop_limit_price": 94,
+                        "target_price": 115,
+                        "base_size": 1,
+                        "order_submitted": True,
+                    }
+                ],
+                "sentiment_posture": "neutral",
+            }
+        )
+        assert obs.evidence["ticket"]["order_submitted"] is False
+
+
+def test_store_forces_order_submitted_false_on_manual_tickets():
+    staged = store.stage_ticket(
+        OWNER, {"product_id": "BTC-USD", "side": "buy", "order_submitted": True}
+    )
+    evaluated = store.stage_evaluated_ticket(
+        OWNER,
+        lambda risk, mode: {
+            "product_id": "BTC-USD",
+            "side": "buy",
+            "status": "staged_for_approval",
+            "order_submitted": True,
+        },
+    )
+    assert staged["order_submitted"] is False
+    assert evaluated["order_submitted"] is False
+    assert [t["order_submitted"] for t in store.list_tickets(OWNER)] == [False, False]

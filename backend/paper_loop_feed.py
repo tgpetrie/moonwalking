@@ -225,8 +225,22 @@ class PaperLoopFeed:
             and closed_15m[-1][0] >= expected_15m
         )
 
-    def _schedule(self, product: str, complete: bool, now: float) -> None:
-        boundary = math.floor(now / STEP_15M) * STEP_15M + STEP_15M + self._settle
+    def _schedule(
+        self,
+        product: str,
+        complete: bool,
+        now: float,
+        started: float | None = None,
+    ) -> None:
+        # A UTC 15m close (every 1h close is one too) that passed while this
+        # refresh ran is not in what it fetched: refresh right after it
+        # settles rather than waiting for the following quarter hour.
+        crossed = math.floor(now / STEP_15M) * STEP_15M
+        if started is not None and started < crossed <= now:
+            self._retries[product] = 0
+            self._next_due[product] = crossed + self._settle
+            return
+        boundary = crossed + STEP_15M + self._settle
         if complete:
             self._retries[product] = 0
             self._next_due[product] = boundary
@@ -248,7 +262,8 @@ class PaperLoopFeed:
         for product in self.products:
             if self._stop.is_set():
                 break
-            if self._clock() < self._next_due[product]:
+            started = self._clock()
+            if started < self._next_due[product]:
                 continue
             try:
                 complete = self.refresh(product)
@@ -257,7 +272,7 @@ class PaperLoopFeed:
                     "[PaperLoopFeed] refresh failed for %s", product, exc_info=True
                 )
                 complete = False
-            self._schedule(product, complete, self._clock())
+            self._schedule(product, complete, self._clock(), started)
             refreshed.append(product)
         return refreshed
 

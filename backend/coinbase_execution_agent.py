@@ -341,6 +341,8 @@ def _classify_ticket(
         raise ValueError(f"mode must be one of {VALID_MODES}")
     result = dict(ticket)
     result["status"] = "staged_for_approval"
+    # Preview only: a caller can never mark a ticket as submitted.
+    result["order_submitted"] = False
     result.pop("block_reasons", None)
     if mode == "guardian":
         held = bool(result.get("position_held") or result.get("held_position"))

@@ -1135,6 +1135,12 @@ class CatalystSentimentService:
                         else feed.status
                     ),
                     "fetched_at": feed.fetched_at or None,
+                    # When an ``ok`` feed turns stale (its TTL ends).
+                    "fresh_until": (
+                        feed.next_ok_at
+                        if feed.status == "ok" and feed.next_ok_at
+                        else None
+                    ),
                     "items": (
                         len(feed.items)
                         if isinstance(feed.items, list)

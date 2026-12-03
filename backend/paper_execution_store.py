@@ -205,6 +205,7 @@ def stage_ticket(owner_id, ticket):
         ticket,
         id=str(uuid.uuid4()),
         paper=True,
+        order_submitted=False,
         created_ts=int(time.time()),
         reference_price_source="operator_supplied_paper_ticket",
     )
@@ -231,10 +232,25 @@ def account_risk_snapshot(owner_id, *, risk_unit_usd=DEFAULT_RISK_UNIT_USD, now=
     The same figures the loop's guardrails use: open positions plus unexpired
     buy reservations (staged, approved and auto-approved, each counted once),
     their stop risk, and today's UTC realized P&L in USD and in account R.
+
+    The position, reservation and realized-P&L queries share one read
+    transaction, so a fill committed between them cannot move a ticket from
+    "reserved" to "open" unseen and drop its exposure from the snapshot.
     """
     with _connect() as conn:
+        return _risk_snapshot(conn, owner_id, risk_unit_usd, now)
+
+
+def _risk_snapshot(conn, owner_id, risk_unit_usd, now):
+    owns_transaction = not conn.in_transaction
+    if owns_transaction:
+        conn.execute("BEGIN")
+    try:
         now = time.time() if now is None else now
         return _loop_risk_metrics(conn, owner_id, now, risk_unit_usd)
+    finally:
+        if owns_transaction and conn.in_transaction:
+            conn.rollback()
 
 
 def list_open_positions(owner_id):
@@ -265,19 +281,25 @@ def stage_evaluated_ticket(
 ):
     """Evaluate and reserve a manual ticket under one write lock.
 
-    ``evaluator(metrics)`` gets the account-risk snapshot (see
-    ``account_risk_snapshot``) read inside ``BEGIN IMMEDIATE``, so two
-    concurrent stages cannot both spend the last of the risk budget.
+    ``evaluator(metrics, mode)`` gets the account-risk snapshot (see
+    ``account_risk_snapshot``) and the owner's stored mode, both read inside
+    ``BEGIN IMMEDIATE``. Two concurrent stages cannot both spend the last of
+    the risk budget, and a switch to advisory or guardian that committed
+    before this lock was taken always applies to this ticket.
     """
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         now = time.time() if now is None else now
         _expire_stale_reservations(conn, owner_id, now)
-        ticket = evaluator(_loop_risk_metrics(conn, owner_id, now, risk_unit_usd))
+        ticket = evaluator(
+            _loop_risk_metrics(conn, owner_id, now, risk_unit_usd),
+            _read_mode(conn, owner_id),
+        )
         record = dict(
             ticket,
             id=str(uuid.uuid4()),
             paper=True,
+            order_submitted=False,
             created_ts=int(now),
             reference_price_source="operator_supplied_paper_ticket",
         )
@@ -645,8 +667,10 @@ def prune_decisions(owner_id, *, older_than_ts, now=None):
 
     A decision is kept, however old, while its ticket is live: an open paper
     position, or an unfilled ticket (staged, approved or auto-approved) whose
-    evidence has not expired. Tickets themselves are never deleted, so the
-    symbol cooldowns they carry are unaffected. Returns the rows deleted.
+    evidence has not expired. Every decision that survives (live or recent)
+    also keeps its ``upgraded_from_decision_id`` ancestors. Tickets themselves
+    are never deleted, so the symbol cooldowns they carry are unaffected.
+    Returns the rows deleted.
     """
     cutoff = _finite(older_than_ts)
     if cutoff is None:
@@ -681,15 +705,32 @@ def prune_decisions(owner_id, *, older_than_ts, now=None):
             ticket = json.loads(row[0])
             if ticket.get("id") in live_tickets and ticket.get("decision_id"):
                 live_decisions.add(ticket["decision_id"])
-        doomed = [
-            (row[0],)
-            for row in conn.execute(
-                "SELECT id, ticket_id FROM paper_execution_decisions "
-                "WHERE owner_id=? AND evaluated_ts<?",
-                (owner_id, cutoff),
-            ).fetchall()
-            if row[0] not in live_decisions and row[1] not in live_tickets
-        ]
+        rows = conn.execute(
+            "SELECT id, ticket_id, evaluated_ts, decision_json "
+            "FROM paper_execution_decisions WHERE owner_id=?",
+            (owner_id,),
+        ).fetchall()
+        decision_json = {row[0]: row[3] for row in rows}
+        keep = {
+            row[0]
+            for row in rows
+            if row[2] >= cutoff or row[0] in live_decisions or row[1] in live_tickets
+        }
+        # A surviving decision keeps the preview it was upgraded from (and that
+        # preview's own ancestors), so no upgraded_from_decision_id dangles.
+        pending = list(keep)
+        while pending:
+            try:
+                parent = json.loads(decision_json[pending.pop()]).get(
+                    "upgraded_from_decision_id"
+                )
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if isinstance(parent, str) and parent in decision_json:
+                if parent not in keep:
+                    keep.add(parent)
+                    pending.append(parent)
+        doomed = [(row[0],) for row in rows if row[0] not in keep]
         conn.executemany(
             "DELETE FROM paper_execution_decisions WHERE id=?",
             doomed,

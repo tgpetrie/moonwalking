@@ -408,11 +408,11 @@ def test_expired_loop_reservation_releases_its_risk(client):
         "base_size": 1,
     }
     store.stage_evaluated_ticket(
-        1, lambda risk: dict(base, evidence_expires_at_ts=now - 1)
+        1, lambda risk, mode: dict(base, evidence_expires_at_ts=now - 1)
     )
     assert store.account_risk_snapshot(1)["open_positions"] == 0
     store.stage_evaluated_ticket(
-        1, lambda risk: dict(base, evidence_expires_at_ts=now + 3600)
+        1, lambda risk, mode: dict(base, evidence_expires_at_ts=now + 3600)
     )
     snapshot = store.account_risk_snapshot(1)
     assert (snapshot["open_positions"], snapshot["open_risk_usd"]) == (
@@ -422,7 +422,9 @@ def test_expired_loop_reservation_releases_its_risk(client):
     # The next stage marks the expired one so it can never be filled.
     seen = []
     store.stage_evaluated_ticket(
-        1, lambda risk: seen.append(risk) or dict(base, status="staged_for_approval")
+        1,
+        lambda risk, mode: seen.append(risk)
+        or dict(base, status="staged_for_approval"),
     )
     assert seen[0]["open_positions"] == 1
     statuses = sorted(t["status"] for t in store.list_tickets(1))
@@ -548,7 +550,7 @@ def test_autonomous_reservations_are_atomic_under_concurrency(client):
     def stage():
         return store.stage_evaluated_ticket(
             1,
-            lambda risk: {
+            lambda risk, mode: {
                 "product_id": "BTC-USD",
                 "side": "buy",
                 "status": (
@@ -565,3 +567,136 @@ def test_autonomous_reservations_are_atomic_under_concurrency(client):
         sum(ticket["status"] == "auto_approved_autonomous" for ticket in results) == 4
     )
     assert store.account_risk_snapshot(1)["open_positions"] == 4
+
+
+# ── review of ce67702f: [P1] mode is re-read inside the stage's write lock ──
+
+
+@pytest.mark.parametrize("downgrade", ["advisory", "guardian"])
+def test_mode_downgrade_before_the_lock_applies_to_the_stage(
+    client, monkeypatch, downgrade
+):
+    import paper_execution_store
+
+    client.post("/api/execution-agent/mode", json={"mode": "autonomous"})
+
+    def sentiment_then_downgrade(symbol):
+        # Runs after the route read "autonomous", before BEGIN IMMEDIATE.
+        paper_execution_store.set_mode(1, downgrade)
+        return "quiet"
+
+    monkeypatch.setattr(
+        backend_app, "_trusted_execution_sentiment", sentiment_then_downgrade
+    )
+    ticket = client.post(
+        "/api/execution-agent/tickets", json={"action": "stage", "ticket": TICKET}
+    ).json["ticket"]
+    assert ticket["status"] == "staged_for_approval"
+    assert "account_risk" not in ticket
+    (stored,) = paper_execution_store.list_tickets(1)
+    assert stored["status"] == "staged_for_approval"
+
+
+def test_stage_evaluator_receives_the_in_lock_mode(client):
+    import paper_execution_store as store
+
+    store.set_mode(1, "guardian")
+    seen = []
+    store.stage_evaluated_ticket(
+        1,
+        lambda risk, mode: seen.append(mode)
+        or {"product_id": "BTC-USD", "side": "buy", "status": "staged_for_approval"},
+    )
+    assert seen == ["guardian"]
+
+
+# ── review of ce67702f: [P2] one read transaction for the risk snapshot ─────
+
+
+def test_snapshot_cannot_miss_a_fill_committed_between_its_queries(client, monkeypatch):
+    import threading
+    from contextlib import contextmanager
+    import paper_execution_store as store
+
+    reserved = store.stage_ticket(
+        1,
+        {
+            "product_id": "BTC-USD",
+            "side": "buy",
+            "status": "auto_approved_autonomous",
+            "entry_price": 100,
+            "stop_limit_price": 94,
+            "base_size": 1,
+        },
+    )
+    real_connect = store._connect
+    armed = {"proxy": True, "fill": None}
+
+    def fill():
+        store.fill_ticket(1, reserved["id"], 100)
+
+    class Interleaving:
+        """After the open-positions query, a fill tries to commit."""
+
+        def __init__(self, conn):
+            self._conn = conn
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+        def execute(self, sql, *args):
+            cursor = self._conn.execute(sql, *args)
+            if "p.closed_ts IS NULL" in sql and armed["fill"] is None:
+                armed["fill"] = threading.Thread(target=fill)
+                armed["fill"].start()
+                armed["fill"].join(0.5)  # commits now unless a snapshot holds it
+            return cursor
+
+    @contextmanager
+    def connect():
+        with real_connect() as conn:
+            if armed["proxy"]:
+                armed["proxy"] = False
+                yield Interleaving(conn)
+            else:
+                yield conn
+
+    monkeypatch.setattr(store, "_connect", connect)
+    snapshot = store.account_risk_snapshot(1)
+    armed["fill"].join(15)
+    assert not armed["fill"].is_alive()
+    # Reserved when the snapshot began: counted once, never dropped.
+    assert snapshot["open_positions"] == 1
+    assert snapshot["open_risk_usd"] == pytest.approx(6)
+    after = store.account_risk_snapshot(1)
+    assert (after["open_positions"], after["open_risk_usd"]) == (1, pytest.approx(6))
+    assert store.list_tickets(1)[0]["status"] == "filled_paper"
+
+
+def test_snapshot_inside_a_caller_transaction_leaves_it_open(client):
+    import paper_execution_store as store
+
+    with store._connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        store._risk_snapshot(conn, 1, 10.0, None)
+        assert conn.in_transaction
+
+
+# ── review of ce67702f: [P2] manual tickets never claim a submitted order ───
+
+
+@pytest.mark.parametrize("action", ["preview", "stage"])
+def test_route_ignores_a_caller_supplied_order_submitted(client, monkeypatch, action):
+    import paper_execution_store
+
+    monkeypatch.setattr(
+        backend_app, "_trusted_execution_sentiment", lambda symbol: "quiet"
+    )
+    client.post("/api/execution-agent/mode", json={"mode": "autonomous"})
+    ticket = client.post(
+        "/api/execution-agent/tickets",
+        json={"action": action, "ticket": dict(TICKET, order_submitted=True)},
+    ).json["ticket"]
+    assert ticket["order_submitted"] is False
+    for stored in paper_execution_store.list_tickets(1):
+        assert stored["order_submitted"] is False

@@ -53,6 +53,7 @@ from coinbase_execution_agent import (
 )
 from trade_input_contract import (
     PRODUCER_CHART_READER,
+    PRODUCER_CHART_STRUCTURE,
     SETUP_1H_WAVE_C_RECLAIM,
     TradeEvidenceEnvelope,
     canonical_setup_wave,
@@ -203,6 +204,13 @@ class LoopConfig:
             else DEFAULT_ALLOWLIST
         )
         mode = (env.get("COINBASE_PAPER_LOOP_MODE") or "").strip().lower() or None
+        if mode is not None and mode not in VALID_MODES:
+            # Refused here, before any ledger write; evaluate_envelope still
+            # rejects an invalid ceiling for configs built directly.
+            raise LoopConfigError(
+                f"COINBASE_PAPER_LOOP_MODE must be one of {', '.join(VALID_MODES)}, "
+                f"got {mode[:40]!r}"
+            )
         prefix = "COINBASE_PAPER_LOOP_"
         values = {
             "cooldown_seconds": _env_non_negative_float(
@@ -477,6 +485,39 @@ def _risk_reasons(
     return reasons, detail
 
 
+def posture_at(
+    sentiment_posture: Any,
+    context: Iterable[TradeEvidenceEnvelope],
+    now: float,
+) -> str | None:
+    """The sentiment posture key still usable at ``now``, or ``None``.
+
+    ``now`` is the clock read inside the ledger's write lock. A posture given
+    as ``{"key": ..., "expires_at_ts": ...}`` is withheld once that bound has
+    passed (or when the bound is missing or malformed). Any posture, plain
+    string included, is withheld while the symbol's ``chart_structure``
+    context is no longer fresh at ``now``: the posture was judged against
+    that structure. ``None`` makes autonomous mode fail closed
+    (``circuit_breaker:sentiment_posture_unavailable``).
+    """
+    if isinstance(sentiment_posture, Mapping):
+        key = sentiment_posture.get("key")
+        expires = _safe_ts(sentiment_posture.get("expires_at_ts"))
+        if expires is None or expires <= now:
+            return None
+    else:
+        key = sentiment_posture
+    if not isinstance(key, str) or not key.strip():
+        return None
+    for env in context:
+        if (
+            env.producer == PRODUCER_CHART_STRUCTURE
+            and freshness_rejection(env, now) is not None
+        ):
+            return None
+    return key
+
+
 def evaluate_envelope(
     raw_envelope: Any,
     *,
@@ -582,7 +623,9 @@ def evaluate_envelope(
             "open_positions": state["metrics"]["open_positions"],
             # Account R, the same unit as the loop's own daily loss cap.
             "daily_realized_r": state["metrics"]["daily_realized_r"],
-            "sentiment_posture": sentiment_posture,
+            # Judged against the in-lock clock, not the one the inputs were
+            # gathered with.
+            "sentiment_posture": posture_at(sentiment_posture, context, now),
             "max_open_positions": config.max_open_positions,
             "max_daily_loss_r": config.max_daily_loss_r,
             "max_order_usd": config.max_order_usd,

@@ -12964,6 +12964,8 @@ def execution_agent_tickets():
             # A browser-provided flag is not evidence of an actual holding.
             intent.pop("held_position", None)
             intent["position_held"] = False
+            # Paper only: nothing a caller sends can mark a ticket submitted.
+            intent.pop("order_submitted", None)
             mode = paper_execution_store.get_mode(user["id"])
             if (
                 mode == "guardian"
@@ -13040,17 +13042,24 @@ def execution_agent_tickets():
                 else None
             )
 
-            def evaluate(risk):
+            def evaluate(risk, current_mode):
+                # ``current_mode`` is read inside the stage's write lock, so a
+                # downgrade that landed after ``mode`` was read still applies.
+                # The posture was only fetched for an autonomous owner; an
+                # upgrade to autonomous meanwhile has none and fails closed.
                 context = {
-                    "mode": mode,
+                    "mode": current_mode,
                     "trade_intents": [intent],
                     **_paper_risk_context(config, risk),
-                    "sentiment_posture": posture,
+                    "sentiment_posture": (
+                        posture if current_mode == "autonomous" else None
+                    ),
                 }
                 ticket = dict(
                     CoinbaseExecutionAgent().run(context)[0].evidence["ticket"]
                 )
-                return _enforce_account_risk(ticket, mode, risk, config)
+                ticket["order_submitted"] = False
+                return _enforce_account_risk(ticket, current_mode, risk, config)
 
             if action == "stage":
                 ticket = paper_execution_store.stage_evaluated_ticket(
@@ -13060,7 +13069,8 @@ def execution_agent_tickets():
                 ticket = evaluate(
                     paper_execution_store.account_risk_snapshot(
                         user["id"], risk_unit_usd=config.risk_unit_usd
-                    )
+                    ),
+                    mode,
                 )
         else:
             raise ValueError(
@@ -13141,6 +13151,27 @@ def _trusted_sentiment_posture(summary, sources, structure):
     ):
         return None
     return structure_sentiment_posture(summary, structure=structure).get("key")
+
+
+def _mandatory_sentiment_fresh_until(sources):
+    """Earliest ``fresh_until`` across the mandatory sources, or ``None``.
+
+    The same sources the trust policy requires (all but ``fear_greed`` and
+    ``optional_news:*``). ``None`` when any of them has no finite bound.
+    """
+    bounds = []
+    for name, state in (sources or {}).items():
+        if name == "fear_greed" or name.startswith("optional_news:"):
+            continue
+        value = state.get("fresh_until") if isinstance(state, dict) else None
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            return None
+        bounds.append(float(value))
+    return min(bounds) if bounds else None
 
 
 def _trusted_execution_sentiment(symbol):
@@ -13280,9 +13311,11 @@ def _paper_loop_inputs(user, context):
             if isinstance(envelopes.get(name), dict)
         )
         structure = None
+        structure_expires = None
         parsed, _ = validate_envelope(envelopes.get("structure_posture"))
         if parsed is not None and freshness_rejection(parsed, now) is None:
             structure = entry.get("structure")
+            structure_expires = parsed.expires_at_ts
         try:
             summary = service.cached_symbol(product.split("-")[0])
         except Exception:
@@ -13292,8 +13325,18 @@ def _paper_loop_inputs(user, context):
             if summary is not None
             else None
         )
-        if posture:
+        sentiment_expires = _mandatory_sentiment_fresh_until(sources)
+        if posture == "negative_catalyst_risk":
+            # A veto blocks staging; it needs no freshness bound.
             postures[product] = posture
+        elif posture and None not in (structure_expires, sentiment_expires):
+            # The loop re-checks this bound with the clock it reads inside
+            # the ledger's write lock, so a posture that goes stale between
+            # here and the evaluation is withheld there.
+            postures[product] = {
+                "key": posture,
+                "expires_at_ts": min(structure_expires, sentiment_expires),
+            }
     if evidence:
         context["trade_evidence"] = [
             *(context.get("trade_evidence") or []),

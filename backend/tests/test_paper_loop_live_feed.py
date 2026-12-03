@@ -112,8 +112,8 @@ class CachedSentiment:
             sources
             if sources is not None
             else {
-                "trending": {"status": "ok"},
-                "news:outlet": {"status": "ok"},
+                "trending": {"status": "ok", "fresh_until": time.time() + 300},
+                "news:outlet": {"status": "ok", "fresh_until": time.time() + 240},
                 "fear_greed": {"status": "unavailable"},
                 "optional_news:blog": {"status": "unavailable"},
             }
@@ -323,7 +323,14 @@ def test_local_paper_desk_owner_gets_its_own_inputs(desk, monkeypatch):
         "chart_reader",
         "chart_structure",
     ]
-    assert context["sentiment_postures"] == {"BTC-USD": "quiet"}
+    structure_expires = context["trade_evidence"][1]["expires_at_ts"]
+    news_expires = desk["sentiment"].sources["news:outlet"]["fresh_until"]
+    assert context["sentiment_postures"] == {
+        "BTC-USD": {
+            "key": "quiet",
+            "expires_at_ts": min(structure_expires, news_expires),
+        }
+    }
     assert backend_app._paper_loop_inputs({"id": 1}, {}) == {"status": "owner_mismatch"}
 
 
@@ -554,3 +561,77 @@ def test_feed_never_touches_order_or_account_endpoints(monkeypatch):
         and url.endswith("/candles")
         for url in urls
     )
+
+
+# ── review of ce67702f ──────────────────────────────────────────────────────
+
+
+def test_refresh_that_straddles_a_close_reschedules_right_after_it(monkeypatch):
+    monkeypatch.setattr(chart_reader, "build_wave_analysis", _fake_wave)
+    monkeypatch.setattr(chart_structure, "radar_structure", _fake_structure)
+    close = 100 * 3600 + 900  # a UTC 15m close
+    clock = {"now": close - 1.0}  # :14:59
+
+    def fetch(product, granularity, count):
+        rows = _series(clock["now"], granularity, forming=False, duplicate=False)
+        if granularity == 900 and clock["now"] < close:
+            clock["now"] = close + 1.0  # the fetch finishes at :15:01
+        return rows
+
+    feed = _feed(fetch, lambda: clock["now"], settle_seconds=5)
+    assert feed.run_due() == ["BTC-USD"]
+    # The :15:00 bar was not in that fetch: refresh once it has settled, not
+    # at :30:05.
+    assert feed._next_due["BTC-USD"] == close + 5
+    assert feed._retries["BTC-USD"] == 0
+    clock["now"] = close + 5
+    assert feed.run_due() == ["BTC-USD"]
+    # Now the bar that closed at :15:00 is published.
+    assert feed.snapshot()["BTC-USD"]["last_closed_15m_open"] == close - 900
+    assert feed._next_due["BTC-USD"] == close + 900 + 5
+
+
+def test_refresh_that_crosses_an_hour_close_refetches_the_hour(monkeypatch):
+    monkeypatch.setattr(chart_reader, "build_wave_analysis", _fake_wave)
+    monkeypatch.setattr(chart_structure, "radar_structure", _fake_structure)
+    hour = 101 * 3600
+    clock = {"now": hour - 1.0}
+    calls = []
+
+    def fetch(product, granularity, count):
+        calls.append((clock["now"], granularity))
+        rows = _series(clock["now"], granularity, forming=False, duplicate=False)
+        if granularity == 900 and clock["now"] < hour:
+            clock["now"] = hour + 2.0
+        return rows
+
+    feed = _feed(fetch, lambda: clock["now"], settle_seconds=5)
+    feed.run_due()
+    assert feed._next_due["BTC-USD"] == hour + 5
+    clock["now"] = hour + 5
+    calls.clear()
+    feed.run_due()
+    assert [g for _, g in calls] == [3600, 900]  # the new hour bar is fetched
+    assert feed.snapshot()["BTC-USD"]["last_closed_1h_open"] == hour - 3600
+
+
+def test_posture_that_lapses_before_the_in_lock_clock_is_withheld(desk, monkeypatch):
+    # Inputs are gathered with sentiment good for 30s; the pass then reads a
+    # clock 60s later inside the ledger's lock.
+    _avoid_boundary(margin=75.0)
+    _enable(monkeypatch, mode="autonomous")
+    desk["sentiment"].sources["news:outlet"]["fresh_until"] = time.time() + 30
+
+    class Later:
+        @staticmethod
+        def time():
+            return time.time() + 60
+
+    _warm_feed()
+    monkeypatch.setattr(store, "time", Later)
+    body = _run_pass(desk)
+    assert body["paper_loop_inputs"]["sentiment_postures"] == ["BTC-USD"]
+    (decision,) = store.list_decisions(1)
+    assert decision["verdict"] == "rejected"
+    assert "circuit_breaker:sentiment_posture_unavailable" in decision["reasons"]
+    assert store.list_tickets(1) == []
