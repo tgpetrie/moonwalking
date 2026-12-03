@@ -1202,6 +1202,21 @@ class CatalystSentimentService:
         with_votes: bool = False,
     ) -> dict[str, Any]:
         self.refresh_due()
+        return self._summarize(
+            symbol, extra_symbols, self.votes(symbol) if with_votes else None
+        )
+
+    def cached_symbol(
+        self, symbol: str, *, extra_symbols: Iterable[str] = ()
+    ) -> dict[str, Any]:
+        """``symbol()`` from what is already cached: never starts a refresh,
+        never waits on the network. Feeds past their TTL drop out, so a cold or
+        stale cache gives an empty read that ``source_health`` reports as such."""
+        return self._summarize(symbol, extra_symbols, None)
+
+    def _summarize(
+        self, symbol: str, extra_symbols: Iterable[str], votes: Any
+    ) -> dict[str, Any]:
         trending = self._value("trending") or []
         universe = build_universe([symbol, *extra_symbols], trending)
         return summarize_symbol(
@@ -1210,7 +1225,7 @@ class CatalystSentimentService:
             universe=universe,
             trending=trending,
             fear_greed=self._value("fear_greed"),
-            votes=self.votes(symbol) if with_votes else None,
+            votes=votes,
             now=self._clock(),
         )
 

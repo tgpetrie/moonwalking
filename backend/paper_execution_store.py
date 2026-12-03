@@ -11,7 +11,11 @@ import sqlite3
 import time
 import uuid
 
-from coinbase_execution_agent import VALID_MODES
+from coinbase_execution_agent import (
+    DEFAULT_ACCOUNT_EQUITY_USD,
+    DEFAULT_RISK_PER_TRADE_PCT,
+    VALID_MODES,
+)
 
 
 @contextmanager
@@ -82,17 +86,55 @@ def _connect():
             ON paper_execution_decisions(owner_id, evaluated_ts DESC);
             CREATE INDEX IF NOT EXISTS paper_execution_decisions_product
             ON paper_execution_decisions(owner_id, product_id, evaluated_ts DESC);
-            -- A setup (same owner, producer, product and candle cutoff) can be
-            -- acted on once, however many passes see it.
-            CREATE UNIQUE INDEX IF NOT EXISTS paper_execution_decisions_once
-            ON paper_execution_decisions(idempotency_key)
-            WHERE verdict IN ('previewed', 'staged_for_approval', 'auto_approved_paper');
             """
         )
+        _migrate_decision_indexes(conn)
         with conn:
             yield conn
     finally:
         conn.close()
+
+
+_LEGACY_DECISION_INDEX = "paper_execution_decisions_once"
+_DECISION_INDEXES = {
+    # A setup (same owner, producer, product and candle cutoff) is previewed
+    # at most once and staged at most once, however many passes see it. They
+    # are separate so an advisory preview can later be upgraded to a staged
+    # ticket by guardian or autonomous mode under the same key.
+    "paper_execution_decisions_previewed_once": "verdict = 'previewed'",
+    "paper_execution_decisions_staged_once": (
+        "verdict IN ('staged_for_approval', 'auto_approved_paper')"
+    ),
+}
+
+
+def _migrate_decision_indexes(conn):
+    """Replace the single acted-once index with the preview and staged pair.
+
+    Runs in one ``BEGIN IMMEDIATE`` transaction, so a concurrent connection
+    either sees the old index or both new ones, never a ledger with neither.
+    """
+    present = {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=?",
+            ("paper_execution_decisions",),
+        )
+    }
+    if _LEGACY_DECISION_INDEX not in present and set(_DECISION_INDEXES) <= present:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(f"DROP INDEX IF EXISTS {_LEGACY_DECISION_INDEX}")
+        for name, where in _DECISION_INDEXES.items():
+            conn.execute(
+                f"CREATE UNIQUE INDEX IF NOT EXISTS {name} "
+                f"ON paper_execution_decisions(idempotency_key) WHERE {where}"
+            )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 def _read_mode(conn, owner_id):
@@ -180,41 +222,19 @@ def stage_ticket(owner_id, ticket):
     return record
 
 
-def _risk_metrics(conn, owner_id, now):
-    day_start = int(now // 86400) * 86400
-    positions = conn.execute(
-        "SELECT COUNT(*) FROM paper_execution_positions WHERE owner_id=? AND closed_ts IS NULL",
-        (owner_id,),
-    ).fetchone()[0]
-    reserved = 0
-    for row in conn.execute(
-        "SELECT t.ticket_json FROM paper_execution_tickets t "
-        "LEFT JOIN paper_execution_positions p ON p.ticket_id=t.id "
-        "WHERE t.owner_id=? AND p.ticket_id IS NULL",
-        (owner_id,),
-    ):
-        ticket = json.loads(row[0])
-        if (
-            ticket.get("side") == "buy"
-            and ticket.get("status")
-            in {
-                "approved_paper",
-                "auto_approved_autonomous",
-            }
-            and not ticket_expired(ticket, now)
-        ):
-            reserved += 1
-    realized = conn.execute(
-        "SELECT COALESCE(SUM(realized_r), 0) FROM paper_execution_positions "
-        "WHERE owner_id=? AND closed_ts>=? AND closed_ts<?",
-        (owner_id, day_start, day_start + 86400),
-    ).fetchone()[0]
-    return {"open_positions": positions + reserved, "daily_realized_r": realized}
+DEFAULT_RISK_UNIT_USD = DEFAULT_ACCOUNT_EQUITY_USD * DEFAULT_RISK_PER_TRADE_PCT / 100.0
 
 
-def risk_metrics(owner_id):
+def account_risk_snapshot(owner_id, *, risk_unit_usd=DEFAULT_RISK_UNIT_USD, now=None):
+    """The owner's exposure in one account R, as the decision loop sees it.
+
+    The same figures the loop's guardrails use: open positions plus unexpired
+    buy reservations (staged, approved and auto-approved, each counted once),
+    their stop risk, and today's UTC realized P&L in USD and in account R.
+    """
     with _connect() as conn:
-        return _risk_metrics(conn, owner_id, time.time())
+        now = time.time() if now is None else now
+        return _loop_risk_metrics(conn, owner_id, now, risk_unit_usd)
 
 
 def list_open_positions(owner_id):
@@ -240,16 +260,25 @@ def list_open_positions(owner_id):
     ]
 
 
-def stage_evaluated_ticket(owner_id, evaluator):
-    """Evaluate and reserve an autonomous ticket under one write lock."""
+def stage_evaluated_ticket(
+    owner_id, evaluator, *, risk_unit_usd=DEFAULT_RISK_UNIT_USD, now=None
+):
+    """Evaluate and reserve a manual ticket under one write lock.
+
+    ``evaluator(metrics)`` gets the account-risk snapshot (see
+    ``account_risk_snapshot``) read inside ``BEGIN IMMEDIATE``, so two
+    concurrent stages cannot both spend the last of the risk budget.
+    """
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        ticket = evaluator(_risk_metrics(conn, owner_id, time.time()))
+        now = time.time() if now is None else now
+        _expire_stale_reservations(conn, owner_id, now)
+        ticket = evaluator(_loop_risk_metrics(conn, owner_id, now, risk_unit_usd))
         record = dict(
             ticket,
             id=str(uuid.uuid4()),
             paper=True,
-            created_ts=int(time.time()),
+            created_ts=int(now),
             reference_price_source="operator_supplied_paper_ticket",
         )
         conn.execute(
@@ -265,7 +294,8 @@ def stage_evaluated_ticket(owner_id, evaluator):
         return record
 
 
-ACTED_DECISION_VERDICTS = ("previewed", "staged_for_approval", "auto_approved_paper")
+STAGED_DECISION_VERDICTS = ("staged_for_approval", "auto_approved_paper")
+ACTED_DECISION_VERDICTS = ("previewed", *STAGED_DECISION_VERDICTS)
 _RESERVING_TICKET_STATUSES = (
     "staged_for_approval",
     "approved_paper",
@@ -444,12 +474,14 @@ def _loop_risk_metrics(conn, owner_id, now, risk_unit_usd):
     }
 
 
-def _last_action_ts(conn, owner_id, product_id):
+def _last_action_ts(conn, owner_id, product_id, *, upgrading_key=None):
     """Newest staged paper ticket or acted-on loop decision for this product.
 
     Tickets that were blocked or never staged do not count, so a rejected
     attempt cannot start or extend a cooldown. Cancelled, expired, filled
-    and closed tickets were staged, so they still do.
+    and closed tickets were staged, so they still do. The advisory preview of
+    ``upgrading_key`` itself is left out: it is the setup being upgraded, not
+    an earlier action on the symbol.
     """
     stamps = []
     for row in conn.execute(
@@ -462,8 +494,9 @@ def _last_action_ts(conn, owner_id, product_id):
             stamps.append(row[0])
     decision_ts = conn.execute(
         "SELECT MAX(evaluated_ts) FROM paper_execution_decisions "
-        "WHERE owner_id=? AND product_id=? AND verdict IN (?, ?, ?)",
-        (owner_id, product_id, *ACTED_DECISION_VERDICTS),
+        "WHERE owner_id=? AND product_id=? AND verdict IN (?, ?, ?) "
+        "AND NOT (verdict='previewed' AND idempotency_key IS ?)",
+        (owner_id, product_id, *ACTED_DECISION_VERDICTS, upgrading_key),
     ).fetchone()[0]
     if decision_ts is not None:
         stamps.append(decision_ts)
@@ -477,11 +510,14 @@ def evaluate_and_record_decision(
 
     Inside the ``BEGIN IMMEDIATE`` transaction this expires stale
     reservations, then hands ``evaluator(state)`` the stored mode and kill
-    switch as they are now, the acted decision for this key (``prior``), the
-    risk metrics and the symbol's last action time. When the returned
-    decision carries a ``ticket`` it is staged in the same transaction. Two
-    passes racing on the same setup cannot both stage it: the second sees the
-    first decision as ``prior``, and the unique index backs that up.
+    switch as they are now, this key's staged decision (``prior_staged``) and
+    advisory preview (``prior_preview``), the risk metrics and the symbol's
+    last action time (leaving out this key's own preview, so an upgrade from
+    advisory is not held back by the cooldown it would otherwise start).
+    When the returned decision carries a ``ticket`` it is staged in the same
+    transaction. Two passes racing on the same setup cannot both stage it:
+    the second sees the first as ``prior_staged``, and the partial unique
+    indexes back that up (one preview and one staged decision per key).
     """
     product_id = _sql_text(product_id)
     with _connect() as conn:
@@ -490,19 +526,32 @@ def evaluate_and_record_decision(
         # writer must judge expiry, cooldown and the UTC day as of now.
         now = time.time() if now is None else now
         expired = _expire_stale_reservations(conn, owner_id, now)
-        prior_row = conn.execute(
-            "SELECT decision_json FROM paper_execution_decisions "
-            "WHERE idempotency_key=? AND verdict IN (?, ?, ?)",
-            (idempotency_key, *ACTED_DECISION_VERDICTS),
-        ).fetchone()
+
+        def prior(*verdicts):
+            row = conn.execute(
+                "SELECT decision_json FROM paper_execution_decisions "
+                f"WHERE idempotency_key=? AND verdict IN ({','.join('?' * len(verdicts))}) "
+                "ORDER BY evaluated_ts, rowid LIMIT 1",
+                (idempotency_key, *verdicts),
+            ).fetchone()
+            return json.loads(row[0]) if row else None
+
+        prior_staged = prior(*STAGED_DECISION_VERDICTS)
+        prior_preview = prior("previewed")
         state = {
             "now": now,
             "stored_mode": _read_mode(conn, owner_id),
             "kill_switch": _read_kill_switch(conn, owner_id),
-            "prior": json.loads(prior_row[0]) if prior_row else None,
+            "prior_staged": prior_staged,
+            "prior_preview": prior_preview,
+            "prior": prior_staged or prior_preview,
             "metrics": _loop_risk_metrics(conn, owner_id, now, risk_unit_usd),
             "last_action_ts": (
-                _last_action_ts(conn, owner_id, product_id) if product_id else None
+                _last_action_ts(
+                    conn, owner_id, product_id, upgrading_key=idempotency_key
+                )
+                if product_id
+                else None
             ),
             "expired_ticket_ids": expired,
         }
@@ -584,6 +633,68 @@ def list_decisions(owner_id, product_id=None, limit=100):
                 (owner_id, int(limit)),
             ).fetchall()
     return [json.loads(row[0]) for row in rows]
+
+
+_LIVE_TICKET_STATUSES = frozenset(
+    {*_RESERVING_TICKET_STATUSES, "auto_approved_guardian"}
+)
+
+
+def prune_decisions(owner_id, *, older_than_ts, now=None):
+    """Delete this owner's ledger rows evaluated before ``older_than_ts``.
+
+    A decision is kept, however old, while its ticket is live: an open paper
+    position, or an unfilled ticket (staged, approved or auto-approved) whose
+    evidence has not expired. Tickets themselves are never deleted, so the
+    symbol cooldowns they carry are unaffected. Returns the rows deleted.
+    """
+    cutoff = _finite(older_than_ts)
+    if cutoff is None:
+        raise ValueError("older_than_ts must be a finite timestamp")
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        now = time.time() if now is None else now
+        live_tickets = {
+            row[0]
+            for row in conn.execute(
+                "SELECT ticket_id FROM paper_execution_positions "
+                "WHERE owner_id=? AND closed_ts IS NULL",
+                (owner_id,),
+            )
+        }
+        live_decisions = set()
+        for row in conn.execute(
+            "SELECT t.id, t.ticket_json FROM paper_execution_tickets t "
+            "LEFT JOIN paper_execution_positions p ON p.ticket_id=t.id "
+            "WHERE t.owner_id=? AND p.ticket_id IS NULL",
+            (owner_id,),
+        ):
+            ticket = json.loads(row[1])
+            if ticket.get("status") in _LIVE_TICKET_STATUSES and not ticket_expired(
+                ticket, now
+            ):
+                live_tickets.add(row[0])
+        for row in conn.execute(
+            "SELECT ticket_json FROM paper_execution_tickets WHERE owner_id=?",
+            (owner_id,),
+        ):
+            ticket = json.loads(row[0])
+            if ticket.get("id") in live_tickets and ticket.get("decision_id"):
+                live_decisions.add(ticket["decision_id"])
+        doomed = [
+            (row[0],)
+            for row in conn.execute(
+                "SELECT id, ticket_id FROM paper_execution_decisions "
+                "WHERE owner_id=? AND evaluated_ts<?",
+                (owner_id, cutoff),
+            ).fetchall()
+            if row[0] not in live_decisions and row[1] not in live_tickets
+        ]
+        conn.executemany(
+            "DELETE FROM paper_execution_decisions WHERE id=?",
+            doomed,
+        )
+        return len(doomed)
 
 
 def _positive_number(value, name):

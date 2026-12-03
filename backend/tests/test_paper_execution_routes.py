@@ -194,7 +194,12 @@ def test_autonomous_risk_ledger_fill_close_and_daily_loss(client, monkeypatch):
     ).json["ticket"]
     assert ticket["status"] == "auto_approved_autonomous"
     assert ticket["reference_price_source"] == "operator_supplied_paper_ticket"
-    assert paper_execution_store.risk_metrics(1)["open_positions"] == 1
+    snapshot = paper_execution_store.account_risk_snapshot(1)
+    # One account R is $10 (equity $1,000 x 1%); the ticket's stop risk is
+    # 1 x (100 - 94) = $6.
+    assert snapshot["open_positions"] == 1
+    assert snapshot["open_risk_usd"] == pytest.approx(6)
+    assert ticket["account_risk"]["candidate_risk_r"] == pytest.approx(0.6)
     assert (
         client.post(
             "/api/execution-agent/tickets",
@@ -220,6 +225,7 @@ def test_autonomous_risk_ledger_fill_close_and_daily_loss(client, monkeypatch):
         "/api/execution-agent/tickets",
         json={"action": "close", "ticket_id": ticket["id"], "exit_price": 88},
     ).json["ticket"]
+    # The trade's own R multiple is kept for analytics ...
     assert closed["realized_r"] == -2
     assert (
         closed["fill_price_source"]
@@ -227,14 +233,34 @@ def test_autonomous_risk_ledger_fill_close_and_daily_loss(client, monkeypatch):
         == "operator_supplied_paper_fill"
     )
     assert closed["created_ts"] <= closed["filled_ts"] <= closed["closed_ts"]
-    assert paper_execution_store.risk_metrics(1) == {
-        "open_positions": 0,
-        "daily_realized_r": -2,
-    }
+    # ... but the daily cap counts dollars in account R: -$12 is -1.2R.
+    snapshot = paper_execution_store.account_risk_snapshot(1)
+    assert snapshot["open_positions"] == 0
+    assert snapshot["daily_realized_usd"] == pytest.approx(-12)
+    assert snapshot["daily_realized_r"] == pytest.approx(-1.2)
+    # -1.2R realized plus 0.6R at risk stays inside the 2R worst case.
+    second = client.post(
+        "/api/execution-agent/tickets", json={"action": "stage", "ticket": TICKET}
+    ).json["ticket"]
+    assert second["status"] == "auto_approved_autonomous"
+    assert second["account_risk"]["worst_case_daily_r"] == pytest.approx(-1.8)
+    client.post(
+        "/api/execution-agent/tickets",
+        json={"action": "fill", "ticket_id": second["id"], "fill_price": 100},
+    )
+    client.post(
+        "/api/execution-agent/tickets",
+        json={"action": "close", "ticket_id": second["id"], "exit_price": 92},
+    )
+    assert paper_execution_store.account_risk_snapshot(1)[
+        "daily_realized_r"
+    ] == pytest.approx(-2.0)
     blocked = client.post(
         "/api/execution-agent/tickets", json={"action": "stage", "ticket": TICKET}
     ).json["ticket"]
+    assert blocked["status"] == "blocked_by_circuit_breaker"
     assert "max_daily_loss_reached" in blocked["block_reasons"]
+    assert "daily_loss_cap_r_exceeded" in blocked["block_reasons"]
     assert (
         client.post(
             "/api/execution-agent/tickets",
@@ -247,10 +273,12 @@ def test_autonomous_risk_ledger_fill_close_and_daily_loss(client, monkeypatch):
         "get_authenticated_user",
         lambda: {"id": 3, "email": "owner@example.test"},
     )
-    assert paper_execution_store.risk_metrics(3) == {
-        "open_positions": 0,
-        "daily_realized_r": 0,
-    }
+    other = paper_execution_store.account_risk_snapshot(3)
+    assert (
+        other["open_positions"],
+        other["daily_realized_r"],
+        other["open_risk_usd"],
+    ) == (0, 0, 0)
     assert (
         client.post(
             "/api/execution-agent/tickets",
@@ -260,21 +288,26 @@ def test_autonomous_risk_ledger_fill_close_and_daily_loss(client, monkeypatch):
     )
 
 
-def test_autonomous_reserves_approved_orders_and_blocks_fourth_successor(
+def test_autonomous_reserves_approved_orders_within_the_worst_case_cap(
     client, monkeypatch
 ):
     monkeypatch.setattr(
         backend_app, "_trusted_execution_sentiment", lambda symbol: "quiet"
     )
     client.post("/api/execution-agent/mode", json={"mode": "autonomous"})
-    statuses = [
-        client.post(
-            "/api/execution-agent/tickets", json={"action": "stage", "ticket": TICKET}
-        ).json["ticket"]["status"]
-        for _ in range(5)
-    ]
-    assert statuses == ["auto_approved_autonomous"] * 4 + ["blocked_by_circuit_breaker"]
-    approved = client.get("/api/execution-agent/tickets").json["tickets"][1]
+    stage = lambda: client.post(
+        "/api/execution-agent/tickets", json={"action": "stage", "ticket": TICKET}
+    ).json[
+        "ticket"
+    ]  # noqa: E731
+    tickets = [stage() for _ in range(5)]
+    # 3 x 0.6R reserved = 1.8R; a fourth would take the worst case to 2.4R.
+    assert [t["status"] for t in tickets] == ["auto_approved_autonomous"] * 3 + [
+        "blocked_by_circuit_breaker"
+    ] * 2
+    assert tickets[3]["block_reasons"] == ["daily_loss_cap_r_exceeded"]
+    approved = client.get("/api/execution-agent/tickets").json["tickets"]
+    approved = [t for t in approved if t["status"] == "auto_approved_autonomous"][1]
     assert (
         client.post(
             "/api/execution-agent/tickets",
@@ -282,12 +315,180 @@ def test_autonomous_reserves_approved_orders_and_blocks_fourth_successor(
         ).json["ticket"]["status"]
         == "cancelled_paper"
     )
-    assert (
+    assert stage()["status"] == "auto_approved_autonomous"
+
+
+def test_autonomous_split_caps_block_the_fifth_on_open_positions(client, monkeypatch):
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_MAX_OPEN_RISK_R", "3.5")
+    monkeypatch.setattr(
+        backend_app, "_trusted_execution_sentiment", lambda symbol: "quiet"
+    )
+    client.post("/api/execution-agent/mode", json={"mode": "autonomous"})
+    tickets = [
         client.post(
             "/api/execution-agent/tickets", json={"action": "stage", "ticket": TICKET}
-        ).json["ticket"]["status"]
-        == "auto_approved_autonomous"
+        ).json["ticket"]
+        for _ in range(5)
+    ]
+    assert [t["status"] for t in tickets] == ["auto_approved_autonomous"] * 4 + [
+        "blocked_by_circuit_breaker"
+    ]
+    assert "max_open_positions_reached" in tickets[4]["block_reasons"]
+    assert "max_open_risk_r_exceeded" not in tickets[4]["block_reasons"]
+    assert tickets[3]["account_risk"]["open_and_candidate_risk_r"] == pytest.approx(2.4)
+
+
+def test_autonomous_split_caps_block_on_open_risk(client, monkeypatch):
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_MAX_OPEN_RISK_R", "1")
+    monkeypatch.setattr(
+        backend_app, "_trusted_execution_sentiment", lambda symbol: "quiet"
     )
+    client.post("/api/execution-agent/mode", json={"mode": "autonomous"})
+    tickets = [
+        client.post(
+            "/api/execution-agent/tickets", json={"action": "stage", "ticket": TICKET}
+        ).json["ticket"]
+        for _ in range(2)
+    ]
+    assert tickets[0]["status"] == "auto_approved_autonomous"
+    assert tickets[1]["block_reasons"] == ["max_open_risk_r_exceeded"]
+
+
+def test_guardian_reservations_count_once_each_and_sells_are_not_capped(
+    client, monkeypatch
+):
+    import paper_execution_store
+
+    client.post("/api/execution-agent/mode", json={"mode": "guardian"})
+    staged = [
+        client.post(
+            "/api/execution-agent/tickets", json={"action": "stage", "ticket": TICKET}
+        ).json["ticket"]
+        for _ in range(2)
+    ]
+    assert [t["status"] for t in staged] == ["staged_for_approval"] * 2
+    assert "account_risk" not in staged[0]
+    snapshot = paper_execution_store.account_risk_snapshot(1)
+    assert snapshot["open_positions"] == 2
+    assert snapshot["open_risk_usd"] == pytest.approx(12)
+    client.post(
+        "/api/execution-agent/tickets",
+        json={"action": "approve", "ticket_id": staged[0]["id"]},
+    )
+    snapshot = paper_execution_store.account_risk_snapshot(1)
+    assert (snapshot["open_positions"], snapshot["open_risk_usd"]) == (
+        2,
+        pytest.approx(12),
+    )
+    # Protective sells keep their own path even in autonomous mode at the cap.
+    monkeypatch.setattr(
+        backend_app, "_trusted_execution_sentiment", lambda symbol: "quiet"
+    )
+    client.post("/api/execution-agent/mode", json={"mode": "autonomous"})
+    sell = dict(
+        TICKET, side="sell", intent_type="protective_stop_limit", current_price=100
+    )
+    preview = client.post(
+        "/api/execution-agent/tickets", json={"action": "preview", "ticket": sell}
+    ).json["ticket"]
+    assert "account_risk" not in preview
+
+
+def test_expired_loop_reservation_releases_its_risk(client):
+    import time
+    import paper_execution_store as store
+
+    now = time.time()
+    base = {
+        "product_id": "BTC-USD",
+        "side": "buy",
+        "status": "auto_approved_autonomous",
+        "entry_price": 100,
+        "stop_limit_price": 94,
+        "base_size": 1,
+    }
+    store.stage_evaluated_ticket(
+        1, lambda risk: dict(base, evidence_expires_at_ts=now - 1)
+    )
+    assert store.account_risk_snapshot(1)["open_positions"] == 0
+    store.stage_evaluated_ticket(
+        1, lambda risk: dict(base, evidence_expires_at_ts=now + 3600)
+    )
+    snapshot = store.account_risk_snapshot(1)
+    assert (snapshot["open_positions"], snapshot["open_risk_usd"]) == (
+        1,
+        pytest.approx(6),
+    )
+    # The next stage marks the expired one so it can never be filled.
+    seen = []
+    store.stage_evaluated_ticket(
+        1, lambda risk: seen.append(risk) or dict(base, status="staged_for_approval")
+    )
+    assert seen[0]["open_positions"] == 1
+    statuses = sorted(t["status"] for t in store.list_tickets(1))
+    assert statuses == [
+        "auto_approved_autonomous",
+        "expired_paper",
+        "staged_for_approval",
+    ]
+
+
+def test_misconfigured_risk_settings_refuse_preview_and_stage(client, monkeypatch):
+    import paper_execution_store
+
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_MAX_DAILY_LOSS_R", "nan")
+    for action in ("preview", "stage"):
+        response = client.post(
+            "/api/execution-agent/tickets", json={"action": action, "ticket": TICKET}
+        )
+        assert response.status_code == 503
+        assert "COINBASE_PAPER_LOOP_MAX_DAILY_LOSS_R" in response.json["error"]
+    assert paper_execution_store.list_tickets(1) == []
+
+
+def _chart_fallback_setup(monkeypatch):
+    candles = [[1_700_000_000 + i * 3600, 90, 110, 100, 105, 10] for i in range(60)]
+    monkeypatch.setattr(
+        backend_app, "_fetch_coinbase_candles", lambda *args, **kwargs: candles[::-1]
+    )
+    import chart_reader
+
+    monkeypatch.setattr(
+        chart_reader, "fetch_multi_year_daily_candles", lambda product, years=3: []
+    )
+    import catalyst_sentiment
+
+    class Unavailable:
+        def symbol(self, symbol):
+            return {}
+
+        def source_health(self):
+            return {}
+
+    monkeypatch.setattr(catalyst_sentiment, "get_service", lambda: Unavailable())
+
+
+def test_chart_fallback_preview_reads_the_shared_account_risk_snapshot(
+    client, monkeypatch
+):
+    import paper_execution_store
+
+    _chart_fallback_setup(monkeypatch)
+    calls = []
+    real = paper_execution_store.account_risk_snapshot
+
+    def spy(owner_id, **kwargs):
+        calls.append((owner_id, kwargs))
+        return real(owner_id, **kwargs)
+
+    monkeypatch.setattr(paper_execution_store, "account_risk_snapshot", spy)
+    assert client.get("/api/chart-read/BTC").status_code == 200
+    assert calls == [(1, {"risk_unit_usd": 10.0})]
+    calls.clear()
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_MAX_OPEN_POSITIONS", "2.5")
+    body = client.get("/api/chart-read/BTC").json
+    assert calls == []
+    assert body["paper_order_ticket"] is None
 
 
 def test_autonomous_sell_uses_calculated_rr(client, monkeypatch):
@@ -363,4 +564,4 @@ def test_autonomous_reservations_are_atomic_under_concurrency(client):
     assert (
         sum(ticket["status"] == "auto_approved_autonomous" for ticket in results) == 4
     )
-    assert store.risk_metrics(1)["open_positions"] == 4
+    assert store.account_risk_snapshot(1)["open_positions"] == 4

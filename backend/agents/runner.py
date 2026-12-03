@@ -69,6 +69,16 @@ def run_paper_loop_pass(context: dict | None, *, env=None) -> dict | None:
         except ImportError:
             import paper_decision_loop
 
+        try:
+            config = paper_decision_loop.LoopConfig.from_env(env)
+        except paper_decision_loop.LoopConfigError as exc:
+            # A malformed setting stops the pass before any ledger write.
+            return {
+                "status": "error",
+                "reason": "invalid_config",
+                "error": str(exc)[:300],
+                "order_submitted": False,
+            }
         context = context or {}
         envelopes = context.get("trade_evidence") or []
         if not isinstance(envelopes, list) or not envelopes:
@@ -82,7 +92,7 @@ def run_paper_loop_pass(context: dict | None, *, env=None) -> dict | None:
         # evaluation reads the wall clock once it holds the ledger's lock.
         summary = paper_decision_loop.run_paper_decision_pass(
             envelopes,
-            config=paper_decision_loop.LoopConfig.from_env(env),
+            config=config,
             sentiment_postures=context.get("sentiment_postures"),
         )
         # The scheduled summary stays small; the ledger holds every decision.

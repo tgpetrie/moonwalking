@@ -1473,3 +1473,424 @@ def test_deeply_nested_payload_is_rejected_without_recursion():
         deep = [deep]
     env["payload"]["extra"] = deep
     assert validate_envelope(env)[1] == ["payload_too_large"]
+
+
+# ── Slice 2A: strict env validation ─────────────────────────────────────────
+
+P = "COINBASE_PAPER_LOOP_"
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        (P + "MAX_DAILY_LOSS_R", "nan"),
+        (P + "MAX_DAILY_LOSS_R", "inf"),
+        (P + "MAX_DAILY_LOSS_R", "-inf"),
+        (P + "MAX_DAILY_LOSS_R", "two"),
+        (P + "MAX_DAILY_LOSS_R", "0"),
+        (P + "MAX_DAILY_LOSS_R", "-1"),
+        (P + "MAX_ORDER_USD", "NaN"),
+        (P + "MIN_RR", "1.5x"),
+        (P + "MAX_OPEN_POSITIONS", "2.5"),
+        (P + "MAX_OPEN_POSITIONS", "2.0"),
+        (P + "MAX_OPEN_POSITIONS", "1e3"),
+        (P + "MAX_OPEN_POSITIONS", "0"),
+        (P + "COOLDOWN_SECONDS", "-1"),
+        (P + "COOLDOWN_SECONDS", "nan"),
+        (P + "OWNER_ID", "0"),
+        (P + "OWNER_ID", "-2"),
+        (P + "OWNER_ID", "1.0"),
+        ("COINBASE_PAPER_DECISION_RETENTION_DAYS", "-1"),
+        ("COINBASE_PAPER_DECISION_RETENTION_DAYS", "1.5"),
+        (P + "MAX_OPEN_RISK_R", "nan"),
+        (P + "MAX_OPEN_RISK_R", "0"),
+    ],
+)
+def test_malformed_or_out_of_range_settings_are_refused(name, value):
+    with pytest.raises(paper_decision_loop.LoopConfigError, match=name):
+        LoopConfig.from_env({name: value})
+
+
+def test_account_r_that_overflows_is_refused():
+    with pytest.raises(paper_decision_loop.LoopConfigError, match="account R"):
+        LoopConfig.from_env(
+            {P + "ACCOUNT_EQUITY_USD": "1e308", P + "RISK_PER_TRADE_PCT": "1e10"}
+        )
+
+
+def test_blank_settings_mean_default_and_valid_edges_parse():
+    default = LoopConfig()
+    blank = LoopConfig.from_env(
+        {
+            P + "MAX_DAILY_LOSS_R": "  ",
+            P + "MAX_OPEN_POSITIONS": "",
+            P + "MAX_OPEN_RISK_R": " ",
+            "COINBASE_PAPER_DECISION_RETENTION_DAYS": "",
+        }
+    )
+    assert blank.max_daily_loss_r == default.max_daily_loss_r
+    assert blank.max_open_positions == default.max_open_positions
+    assert blank.max_open_risk_r is None
+    assert blank.decision_retention_days == 90
+    edges = LoopConfig.from_env(
+        {
+            P + "COOLDOWN_SECONDS": "0",
+            P + "OWNER_ID": "-1",
+            P + "MAX_OPEN_POSITIONS": " 3 ",
+            P + "MAX_OPEN_RISK_R": "3.5",
+            "COINBASE_PAPER_DECISION_RETENTION_DAYS": "0",
+        }
+    )
+    assert (edges.cooldown_seconds, edges.owner_id, edges.max_open_positions) == (
+        0,
+        -1,
+        3,
+    )
+    assert (edges.max_open_risk_r, edges.decision_retention_days) == (3.5, 0)
+    assert LoopConfig.from_env({P + "OWNER_ID": "12"}).owner_id == 12
+
+
+def test_runner_refuses_a_malformed_config_before_any_ledger_write():
+    env = {
+        "COINBASE_PAPER_LOOP_ENABLED": "1",
+        P + "OWNER_ID": str(OWNER),
+        P + "MAX_DAILY_LOSS_R": "nan",
+    }
+    store.set_mode(OWNER, "guardian")
+    result = runner.run_paper_loop_pass({"trade_evidence": [_envelope()]}, env=env)
+    assert result["status"] == "error"
+    assert result["reason"] == "invalid_config"
+    assert "MAX_DAILY_LOSS_R" in result["error"]
+    assert result["order_submitted"] is False
+    assert store.list_decisions(OWNER) == []
+    assert store.list_tickets(OWNER) == []
+    # Disabled stays None, even with the same malformed value.
+    env["COINBASE_PAPER_LOOP_ENABLED"] = "0"
+    assert (
+        runner.run_paper_loop_pass({"trade_evidence": [_envelope()]}, env=env) is None
+    )
+
+
+# ── Slice 2A: optional MAX_OPEN_RISK_R split ────────────────────────────────
+
+
+def test_combined_worst_case_is_the_default():
+    _reserve("AAA-USD", risk_usd=15.0)  # 1.5R reserved
+    decision = _only(_pass([_envelope()]))
+    assert decision["verdict"] == "rejected"
+    assert decision["reasons"] == ["daily_loss_cap_r_exceeded"]
+    assert decision["risk"]["max_open_risk_r"] is None
+
+
+def test_split_caps_allow_exposure_within_max_open_risk_r():
+    _reserve("AAA-USD", risk_usd=15.0)
+    decision = _only(_pass([_envelope()], max_open_risk_r=3.0))
+    assert decision["verdict"] == "staged_for_approval"
+    assert decision["risk"]["open_and_candidate_risk_r"] == pytest.approx(
+        2.32, abs=0.01
+    )
+
+
+def test_split_caps_reject_exposure_over_max_open_risk_r():
+    _reserve("AAA-USD", risk_usd=15.0)
+    decision = _only(_pass([_envelope()], max_open_risk_r=2.0))
+    assert decision["verdict"] == "rejected"
+    assert decision["reasons"] == ["max_open_risk_r_exceeded"]
+
+
+def test_split_caps_still_stop_at_the_realized_daily_loss():
+    _realize("AAA-USD", size=20.0, exit_price=9.0, closed_at=NOW - 60)  # -$20 = -2R
+    decision = _only(_pass([_envelope()], max_open_risk_r=10.0))
+    assert decision["verdict"] == "rejected"
+    assert "daily_loss_cap_r_exceeded" in decision["reasons"]
+    assert "max_open_risk_r_exceeded" not in decision["reasons"]
+
+
+# ── Slice 2A: same-candle advisory -> guardian/autonomous upgrade ───────────
+
+
+def test_advisory_preview_upgrades_to_a_guardian_stage_once():
+    preview = _only(_pass([_envelope()], mode="advisory"))
+    assert preview["verdict"] == "previewed"
+    staged = _only(_pass([_envelope(as_of=AS_OF + 5)], mode="guardian"))
+    assert staged["verdict"] == "staged_for_approval"
+    assert staged["upgraded_from_decision_id"] == preview["id"]
+    again = _only(_pass([_envelope()], mode="guardian"))
+    assert again["verdict"] == "duplicate"
+    assert again["prior_decision_id"] == staged["id"]
+    assert again["ticket_id"] == staged["ticket_id"]
+    verdicts = sorted(d["verdict"] for d in store.list_decisions(OWNER))
+    assert verdicts == ["duplicate", "previewed", "staged_for_approval"]
+    assert len(store.list_tickets(OWNER)) == 1
+
+
+def test_advisory_preview_upgrades_to_an_autonomous_stage():
+    preview = _only(_pass([_envelope()], mode="advisory"))
+    staged = _only(_pass([_envelope()], mode="autonomous"))
+    assert staged["verdict"] == "auto_approved_paper"
+    assert staged["upgraded_from_decision_id"] == preview["id"]
+
+
+def test_advisory_after_a_stage_is_a_duplicate():
+    staged = _only(_pass([_envelope()], mode="guardian"))
+    replay = _only(_pass([_envelope()], mode="advisory"))
+    assert replay["verdict"] == "duplicate"
+    assert replay["prior_decision_id"] == staged["id"]
+    assert [d["verdict"] for d in store.list_decisions(OWNER)].count("previewed") == 0
+
+
+def test_upgrade_still_honours_a_cooldown_from_another_action():
+    _only(_pass([_envelope()], mode="advisory"))
+    # A different action on the symbol since the preview starts a cooldown.
+    store.stage_ticket(
+        OWNER,
+        {"product_id": "BTC-USD", "side": "buy", "status": "staged_for_approval"},
+    )
+    decision = _only(_pass([_envelope()], mode="guardian"))
+    assert decision["verdict"] == "rejected"
+    assert decision["reasons"] == ["symbol_cooldown_active"]
+
+
+def test_ledger_allows_one_preview_and_one_stage_per_key():
+    _only(_pass([_envelope()], mode="advisory"))
+    _only(_pass([_envelope()], mode="guardian"))
+    with store._connect() as conn:
+        key = conn.execute(
+            "SELECT idempotency_key FROM paper_execution_decisions LIMIT 1"
+        ).fetchone()[0]
+        for verdict in ("previewed", "staged_for_approval", "auto_approved_paper"):
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(
+                    "INSERT INTO paper_execution_decisions(id, owner_id, idempotency_key, "
+                    "evaluated_ts, mode, verdict, reasons_json, decision_json) "
+                    "VALUES (?, ?, ?, 0, 'guardian', ?, '[]', '{}')",
+                    (f"x-{verdict}", OWNER, key, verdict),
+                )
+
+
+def _race_configs(config_a, config_b, envelope_a, envelope_b, mode="guardian"):
+    """Like ``_race`` but each pass has its own config (mode ceiling)."""
+    racing = _SlowFirstStore()
+    results = {}
+
+    def run(name, env, config):
+        results[name] = _only(
+            run_paper_decision_pass(
+                [env],
+                config=config,
+                now=NOW,
+                store=racing,
+                sentiment_postures=POSTURES,
+            )
+        )
+
+    store.set_mode(OWNER, mode)
+    first = threading.Thread(target=run, args=("a", envelope_a, config_a))
+    first.start()
+    assert racing.entered.wait(5)
+    second = threading.Thread(target=run, args=("b", envelope_b, config_b))
+    second.start()
+    first.join(10)
+    second.join(10)
+    return results["a"], results["b"]
+
+
+def test_two_guardian_passes_racing_an_upgrade_stage_once():
+    preview = _only(_pass([_envelope()], mode="advisory"))
+    a, b = _race(_envelope(), _envelope(as_of=AS_OF + 1))
+    assert a["verdict"] == "staged_for_approval"
+    assert a["upgraded_from_decision_id"] == preview["id"]
+    assert b["verdict"] == "duplicate"
+    assert b["ticket_id"] == a["ticket_id"]
+    assert len(store.list_tickets(OWNER)) == 1
+
+
+def test_slow_advisory_then_guardian_upgrades_on_the_second_connection():
+    a, b = _race_configs(
+        _config(mode="advisory"), _config(), _envelope(), _envelope(as_of=AS_OF + 1)
+    )
+    assert a["verdict"] == "previewed"
+    assert b["verdict"] == "staged_for_approval"
+    assert b["upgraded_from_decision_id"] == a["id"]
+    assert len(store.list_tickets(OWNER)) == 1
+
+
+def test_slow_guardian_then_advisory_is_a_duplicate():
+    a, b = _race_configs(
+        _config(), _config(mode="advisory"), _envelope(), _envelope(as_of=AS_OF + 1)
+    )
+    assert a["verdict"] == "staged_for_approval"
+    assert b["verdict"] == "duplicate"
+    assert b["prior_decision_id"] == a["id"]
+    assert len(store.list_tickets(OWNER)) == 1
+
+
+def test_legacy_single_index_is_migrated_to_the_preview_and_stage_pair():
+    import os
+
+    with store._connect():
+        pass
+    path = os.environ["MW_PAPER_EXECUTION_DB"]
+    conn = sqlite3.connect(path, isolation_level=None)
+    for name in store._DECISION_INDEXES:
+        conn.execute(f"DROP INDEX {name}")
+    conn.execute(
+        "CREATE UNIQUE INDEX paper_execution_decisions_once "
+        "ON paper_execution_decisions(idempotency_key) "
+        "WHERE verdict IN ('previewed', 'staged_for_approval', 'auto_approved_paper')"
+    )
+    conn.close()
+    preview = _only(_pass([_envelope()], mode="advisory"))
+    assert preview["verdict"] == "previewed"
+    with store._connect() as check:
+        names = {
+            row[0]
+            for row in check.execute(
+                "SELECT name FROM sqlite_master WHERE type='index' "
+                "AND tbl_name='paper_execution_decisions'"
+            )
+        }
+    assert "paper_execution_decisions_once" not in names
+    assert set(store._DECISION_INDEXES) <= names
+    # Under the legacy index this upgrade would be an IntegrityError.
+    staged = _only(_pass([_envelope()], mode="guardian"))
+    assert staged["verdict"] == "staged_for_approval"
+
+
+# ── Slice 2A: newest evidence first within a product ────────────────────────
+
+
+def _evaluated(summary):
+    return [
+        (
+            d["envelope"]["product_id"],
+            d["envelope"]["evidence_cutoff_ts"],
+            d["envelope"]["available_at_ts"],
+            d["verdict"],
+        )
+        for d in summary["decisions"]
+    ]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_same_cutoff_ties_break_newest_available_first(reverse):
+    batch = [_envelope(as_of=AS_OF), _envelope(as_of=AS_OF + 30)]
+    summary = _pass(batch[::-1] if reverse else batch)
+    assert _evaluated(summary) == [
+        ("BTC-USD", T0, AS_OF + 30, "staged_for_approval"),
+        ("BTC-USD", T0, AS_OF, "duplicate"),
+    ]
+
+
+def test_newer_cutoff_is_evaluated_first_and_other_products_keep_their_slot():
+    older = _envelope(cutoff=T0 - 3600, as_of=T0 - 3600 + 60)
+    batch = [older, _envelope("ETH-USD"), _envelope()]
+    summary = _pass(batch)
+    assert [(p, c, v) for p, c, _, v in _evaluated(summary)] == [
+        ("BTC-USD", T0, "staged_for_approval"),
+        ("ETH-USD", T0, "staged_for_approval"),
+        ("BTC-USD", T0 - 3600, "rejected"),
+    ]
+    assert summary["decisions"][2]["reasons"] == ["evidence_expired"]
+
+
+def test_newest_first_ordering_is_independent_of_input_order():
+    envelopes = [_envelope(as_of=AS_OF + offset) for offset in (0, 10, 20)]
+    parsed = [(raw, validate_envelope(raw)[0]) for raw in envelopes]
+    forward = paper_decision_loop._newest_evidence_first(parsed)
+    backward = paper_decision_loop._newest_evidence_first(parsed[::-1])
+    assert [e.available_at_ts for _, e in forward] == [AS_OF + 20, AS_OF + 10, AS_OF]
+    assert [e.available_at_ts for _, e in backward] == [
+        e.available_at_ts for _, e in forward
+    ]
+
+
+# ── Slice 2A: decision ledger retention ─────────────────────────────────────
+
+DAY = 86400
+
+
+def _old_decision(ts, *, ticket=None, verdict=None, ticket_id=None, owner=OWNER):
+    def evaluator(state):
+        decision = {
+            "mode": "guardian",
+            "verdict": verdict or ("staged_for_approval" if ticket else "rejected"),
+            "reasons": [],
+            "envelope": {},
+        }
+        if ticket is not None:
+            decision["ticket"] = ticket
+        if ticket_id is not None:
+            decision["ticket_id"] = ticket_id
+        return decision
+
+    import uuid
+
+    return store.evaluate_and_record_decision(
+        owner,
+        uuid.uuid4().hex,
+        "BTC-USD",
+        evaluator,
+        now=ts,
+        risk_unit_usd=R_USD,
+    )
+
+
+def _loop_ticket(**extra):
+    return {
+        "product_id": "BTC-USD",
+        "side": "buy",
+        "status": "auto_approved_autonomous",
+        "entry_price": 10.0,
+        "stop_limit_price": 9.0,
+        "base_size": 1.0,
+        "evidence_expires_at_ts": NOW + 3600,
+        **extra,
+    }
+
+
+def test_retention_prunes_old_rows_but_keeps_live_ticket_links():
+    old = NOW - 100 * DAY
+    active = _old_decision(old, ticket=_loop_ticket())
+    replay = _old_decision(old, verdict="duplicate", ticket_id=active["ticket_id"])
+    held = _old_decision(old, ticket=_loop_ticket())
+    store.fill_ticket(OWNER, held["ticket_id"], 10.0, now=NOW - 60)
+    closed = _old_decision(old, ticket=_loop_ticket())
+    store.fill_ticket(OWNER, closed["ticket_id"], 10.0, now=NOW - 60)
+    store.close_position(OWNER, closed["ticket_id"], 11.0, now=NOW - 30)
+    expired = _old_decision(old, ticket=_loop_ticket(evidence_expires_at_ts=old + 3600))
+    rejected = _old_decision(old)
+    recent = _old_decision(NOW - DAY)
+    other_owner = _old_decision(old, owner=OWNER + 1)
+
+    pruned = store.prune_decisions(OWNER, older_than_ts=NOW - 90 * DAY, now=NOW)
+    assert pruned == 3
+    kept = {d["id"] for d in store.list_decisions(OWNER)}
+    assert kept == {active["id"], replay["id"], held["id"], recent["id"]}
+    assert {closed["id"], expired["id"], rejected["id"]}.isdisjoint(kept)
+    # Tickets are never deleted, and other owners are untouched.
+    assert len(store.list_tickets(OWNER)) == 4
+    assert [d["id"] for d in store.list_decisions(OWNER + 1)] == [other_owner["id"]]
+
+
+def test_loop_pass_prunes_with_the_configured_retention():
+    stale = _old_decision(NOW - 40 * DAY)
+    off = _pass([_envelope()], decision_retention_days=0)
+    assert off["pruned_decisions"] is None
+    assert stale["id"] in {d["id"] for d in store.list_decisions(OWNER)}
+    kept = _pass([_envelope()], decision_retention_days=90)
+    assert kept["pruned_decisions"] == 0
+    pruned = _pass([_envelope()], decision_retention_days=30)
+    assert pruned["pruned_decisions"] == 1
+    assert stale["id"] not in {d["id"] for d in store.list_decisions(OWNER)}
+
+
+def test_pruning_failure_is_logged_and_never_breaks_the_pass(monkeypatch):
+    def boom(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store, "prune_decisions", boom)
+    summary = _pass([_envelope()])
+    assert summary["status"] == "ok"
+    assert summary["pruned_decisions"] is None
+    assert summary["verdicts"] == {"staged_for_approval": 1}
