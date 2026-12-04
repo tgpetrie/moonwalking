@@ -13236,6 +13236,13 @@ def _start_paper_loop_feed(env=None, *, start_thread=True):
             logging.error("[PaperLoopFeed] not started: %s", exc)
         return None
     with _PAPER_LOOP_FEED_LOCK:
+        previous = _PAPER_LOOP_FEED
+        if previous is not None and previous.stop_requested:
+            if previous.stopping:
+                # Its worker outlived stop(): no second worker until it exits.
+                logging.warning("[PaperLoopFeed] previous worker still stopping")
+                return None
+            _PAPER_LOOP_FEED = None  # exited: start fresh, with an empty cache
         if _PAPER_LOOP_FEED is None:
             _PAPER_LOOP_FEED = PaperLoopFeed(
                 config.allowlist,
@@ -13248,13 +13255,24 @@ def _start_paper_loop_feed(env=None, *, start_thread=True):
         return _PAPER_LOOP_FEED
 
 
-def _stop_paper_loop_feed():
-    """Stop the worker and drop its cache (tests and shutdown)."""
+def _stop_paper_loop_feed(timeout=5.0):
+    """Stop the worker and drop its cache (tests and shutdown).
+
+    The lock is held until the worker has exited (or ``stop`` timed out), so
+    no caller can start a replacement in between. A worker that outlives the
+    timeout stays registered as stopping; ``_start_paper_loop_feed`` refuses
+    to start another until it has exited. Returns True once nothing runs.
+    """
     global _PAPER_LOOP_FEED
     with _PAPER_LOOP_FEED_LOCK:
-        feed, _PAPER_LOOP_FEED = _PAPER_LOOP_FEED, None
-    if feed is not None:
-        feed.stop()
+        feed = _PAPER_LOOP_FEED
+        if feed is None:
+            return True
+        if feed.stop(timeout):
+            _PAPER_LOOP_FEED = None
+            return True
+        logging.warning("[PaperLoopFeed] worker did not exit within %.1fs", timeout)
+        return False
 
 
 def _maybe_start_paper_loop_feed():

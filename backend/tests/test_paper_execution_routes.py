@@ -700,3 +700,59 @@ def test_route_ignores_a_caller_supplied_order_submitted(client, monkeypatch, ac
     assert ticket["order_submitted"] is False
     for stored in paper_execution_store.list_tickets(1):
         assert stored["order_submitted"] is False
+
+
+def test_legacy_order_submitted_rows_read_and_write_back_false(client):
+    import json
+    import sqlite3
+
+    def raw(ticket_id):
+        with sqlite3.connect(os.environ["MW_PAPER_EXECUTION_DB"]) as conn:
+            row = conn.execute(
+                "SELECT ticket_json FROM paper_execution_tickets WHERE id=?",
+                (ticket_id,),
+            ).fetchone()
+        return json.loads(row[0])
+
+    def make_legacy(ticket_id):
+        # A row written before the paper-only invariant was enforced.
+        ticket = raw(ticket_id)
+        ticket["order_submitted"] = True
+        with sqlite3.connect(os.environ["MW_PAPER_EXECUTION_DB"]) as conn:
+            conn.execute(
+                "UPDATE paper_execution_tickets SET ticket_json=? WHERE id=?",
+                (json.dumps(ticket), ticket_id),
+            )
+        assert raw(ticket_id)["order_submitted"] is True
+
+    def act(action, ticket_id, **extra):
+        response = client.post(
+            "/api/execution-agent/tickets",
+            json={"action": action, "ticket_id": ticket_id, **extra},
+        )
+        assert response.status_code == 200, response.json
+        return response.json["ticket"]
+
+    ids = [
+        client.post(
+            "/api/execution-agent/tickets", json={"action": "stage", "ticket": TICKET}
+        ).json["ticket"]["id"]
+        for _ in range(2)
+    ]
+    for ticket_id in ids:
+        make_legacy(ticket_id)
+    listed = client.get("/api/execution-agent/tickets").json["tickets"]
+    assert {t["id"] for t in listed} == set(ids)
+    assert all(t["order_submitted"] is False for t in listed)
+
+    approve_me, cancel_me = ids
+    assert act("approve", approve_me)["order_submitted"] is False
+    assert raw(approve_me)["order_submitted"] is False
+    make_legacy(approve_me)
+    filled = act("fill", approve_me, fill_price=100)
+    assert filled["status"] == "filled_paper" and filled["order_submitted"] is False
+    assert raw(approve_me)["order_submitted"] is False
+    cancelled = act("cancel", cancel_me)
+    assert cancelled["status"] == "cancelled_paper"
+    assert cancelled["order_submitted"] is False
+    assert raw(cancel_me)["order_submitted"] is False

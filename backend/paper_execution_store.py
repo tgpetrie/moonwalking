@@ -137,6 +137,20 @@ def _migrate_decision_indexes(conn):
         raise
 
 
+def _load_ticket(text):
+    """A stored ticket. Paper only: ``order_submitted`` is always False, even
+    on a legacy row whose JSON says otherwise."""
+    ticket = json.loads(text)
+    ticket["order_submitted"] = False
+    return ticket
+
+
+def _dump_ticket(ticket):
+    """Ticket JSON for storage, with ``order_submitted`` forced False."""
+    ticket["order_submitted"] = False
+    return json.dumps(ticket, allow_nan=False)
+
+
 def _read_mode(conn, owner_id):
     row = conn.execute(
         "SELECT mode FROM paper_execution_modes WHERE owner_id=?", (owner_id,)
@@ -197,7 +211,7 @@ def list_tickets(owner_id, product_id=None):
                 "WHERE owner_id=? ORDER BY created_ts DESC, rowid DESC LIMIT 100",
                 (owner_id,),
             ).fetchall()
-    return [json.loads(row["ticket_json"]) for row in rows]
+    return [_load_ticket(row["ticket_json"]) for row in rows]
 
 
 def stage_ticket(owner_id, ticket):
@@ -217,7 +231,7 @@ def stage_ticket(owner_id, ticket):
                 owner_id,
                 record["product_id"],
                 record["created_ts"],
-                json.dumps(record, allow_nan=False),
+                _dump_ticket(record),
             ),
         )
     return record
@@ -310,7 +324,7 @@ def stage_evaluated_ticket(
                 owner_id,
                 record["product_id"],
                 record["created_ts"],
-                json.dumps(record, allow_nan=False),
+                _dump_ticket(record),
             ),
         )
         return record
@@ -374,7 +388,7 @@ def _expire_stale_reservations(conn, owner_id, now):
         "WHERE t.owner_id=? AND p.ticket_id IS NULL",
         (owner_id,),
     ).fetchall():
-        ticket = json.loads(row[1])
+        ticket = _load_ticket(row[1])
         if ticket.get("status") in _RESERVING_TICKET_STATUSES and ticket_expired(
             ticket, now
         ):
@@ -385,7 +399,7 @@ def _expire_stale_reservations(conn, owner_id, now):
             )
             conn.execute(
                 "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
-                (json.dumps(ticket, allow_nan=False), owner_id, row[0]),
+                (_dump_ticket(ticket), owner_id, row[0]),
             )
             expired.append(row[0])
     return expired
@@ -470,7 +484,7 @@ def _loop_risk_metrics(conn, owner_id, now, risk_unit_usd):
         "WHERE t.owner_id=? AND p.ticket_id IS NULL",
         (owner_id,),
     ):
-        ticket = json.loads(row[0])
+        ticket = _load_ticket(row[0])
         if (
             ticket.get("side") != "buy"
             or ticket.get("status") not in _RESERVING_TICKET_STATUSES
@@ -609,7 +623,7 @@ def evaluate_and_record_decision(
                     owner_id,
                     record["product_id"],
                     record["created_ts"],
-                    json.dumps(record, allow_nan=False),
+                    _dump_ticket(record),
                 ),
             )
             decision["ticket_id"] = record["id"]
@@ -693,7 +707,7 @@ def prune_decisions(owner_id, *, older_than_ts, now=None):
             "WHERE t.owner_id=? AND p.ticket_id IS NULL",
             (owner_id,),
         ):
-            ticket = json.loads(row[1])
+            ticket = _load_ticket(row[1])
             if ticket.get("status") in _LIVE_TICKET_STATUSES and not ticket_expired(
                 ticket, now
             ):
@@ -702,7 +716,7 @@ def prune_decisions(owner_id, *, older_than_ts, now=None):
             "SELECT ticket_json FROM paper_execution_tickets WHERE owner_id=?",
             (owner_id,),
         ):
-            ticket = json.loads(row[0])
+            ticket = _load_ticket(row[0])
             if ticket.get("id") in live_tickets and ticket.get("decision_id"):
                 live_decisions.add(ticket["decision_id"])
         rows = conn.execute(
@@ -761,7 +775,7 @@ def fill_ticket(owner_id, ticket_id, price, *, now=None):
         ).fetchone()
         if row is None:
             raise LookupError("Paper ticket not found")
-        ticket = json.loads(row[0])
+        ticket = _load_ticket(row[0])
         if ticket.get("side") != "buy" or ticket.get("status") not in {
             "approved_paper",
             "auto_approved_autonomous",
@@ -797,7 +811,7 @@ def fill_ticket(owner_id, ticket_id, price, *, now=None):
         ticket["fill_price_source"] = "operator_supplied_paper_fill"
         conn.execute(
             "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
-            (json.dumps(ticket, allow_nan=False), owner_id, ticket_id),
+            (_dump_ticket(ticket), owner_id, ticket_id),
         )
         return ticket
 
@@ -822,7 +836,7 @@ def close_position(owner_id, ticket_id, price, *, now=None):
             "UPDATE paper_execution_positions SET closed_ts=?, exit_price=?, realized_r=? WHERE owner_id=? AND ticket_id=?",
             (closed_ts, price, realized, owner_id, ticket_id),
         )
-        ticket = json.loads(
+        ticket = _load_ticket(
             conn.execute(
                 "SELECT ticket_json FROM paper_execution_tickets WHERE owner_id=? AND id=?",
                 (owner_id, ticket_id),
@@ -837,7 +851,7 @@ def close_position(owner_id, ticket_id, price, *, now=None):
         )
         conn.execute(
             "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
-            (json.dumps(ticket, allow_nan=False), owner_id, ticket_id),
+            (_dump_ticket(ticket), owner_id, ticket_id),
         )
         return ticket
 
@@ -855,7 +869,7 @@ def approve_ticket(owner_id, ticket_id, *, now=None):
         ).fetchone()
         if row is None:
             raise LookupError("Paper ticket not found")
-        ticket = json.loads(row["ticket_json"])
+        ticket = _load_ticket(row["ticket_json"])
         if ticket.get("status") != "staged_for_approval":
             raise ValueError("Only staged tickets can be approved")
         if ticket_expired(ticket, now):
@@ -863,7 +877,7 @@ def approve_ticket(owner_id, ticket_id, *, now=None):
         ticket["status"] = "approved_paper"
         conn.execute(
             "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
-            (json.dumps(ticket, allow_nan=False), owner_id, ticket_id),
+            (_dump_ticket(ticket), owner_id, ticket_id),
         )
     return ticket
 
@@ -878,7 +892,7 @@ def cancel_ticket(owner_id, ticket_id):
         ).fetchone()
         if row is None:
             raise LookupError("Paper ticket not found")
-        ticket = json.loads(row[0])
+        ticket = _load_ticket(row[0])
         if ticket.get("status") not in {
             "staged_for_approval",
             "approved_paper",
@@ -889,6 +903,6 @@ def cancel_ticket(owner_id, ticket_id):
         ticket["status"] = "cancelled_paper"
         conn.execute(
             "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
-            (json.dumps(ticket, allow_nan=False), owner_id, ticket_id),
+            (_dump_ticket(ticket), owner_id, ticket_id),
         )
         return ticket

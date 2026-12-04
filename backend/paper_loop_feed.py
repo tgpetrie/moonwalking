@@ -174,6 +174,7 @@ class PaperLoopFeed:
         self._retries = {product: 0 for product in self.products}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._lifecycle = threading.Lock()
 
     # ── published cache ────────────────────────────────────────────────────
 
@@ -294,7 +295,16 @@ class PaperLoopFeed:
             self._stop.wait(min(max(self.seconds_until_due(), 1.0), IDLE_WAKE_SECONDS))
 
     def start(self) -> "PaperLoopFeed":
-        if self._thread is None or not self._thread.is_alive():
+        """Start the worker unless one is alive.
+
+        A worker that was asked to stop but has not exited yet (a ``stop()``
+        that timed out while it was blocked in a fetch) is never joined by a
+        second one: ``start()`` leaves it alone until it has actually exited.
+        """
+        with self._lifecycle:
+            thread = self._thread
+            if thread is not None and thread.is_alive():
+                return self
             self._stop.clear()
             self._thread = threading.Thread(
                 target=self._run, name="paper-loop-feed", daemon=True
@@ -302,16 +312,37 @@ class PaperLoopFeed:
             self._thread.start()
         return self
 
-    def stop(self, timeout: float = 5.0) -> None:
-        self._stop.set()
-        thread = self._thread
+    def stop(self, timeout: float = 5.0) -> bool:
+        """Ask the worker to exit and wait up to ``timeout``. True once it has.
+
+        If it is still alive afterwards, its handle and the stop request are
+        kept, so ``running`` is False, ``stopping`` is True, and ``start()``
+        will not launch a duplicate.
+        """
+        with self._lifecycle:
+            self._stop.set()
+            thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout)
-        self._thread = None
+        with self._lifecycle:
+            if self._thread is thread and (thread is None or not thread.is_alive()):
+                self._thread = None
+            return self._thread is None or not self._thread.is_alive()
+
+    @property
+    def stop_requested(self) -> bool:
+        return self._stop.is_set()
+
+    @property
+    def stopping(self) -> bool:
+        """Asked to stop, but the worker has not exited yet."""
+        thread = self._thread
+        return self._stop.is_set() and thread is not None and thread.is_alive()
 
     @property
     def running(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
+        thread = self._thread
+        return not self._stop.is_set() and thread is not None and thread.is_alive()
 
 
 def published_inputs(

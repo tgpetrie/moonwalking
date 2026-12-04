@@ -8,6 +8,7 @@ credentials, ``order_submitted`` is False on every decision and ticket.
 
 import math
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -364,6 +365,47 @@ def test_feed_thread_starts_and_stops_cleanly(desk, monkeypatch):
     finally:
         backend_app._stop_paper_loop_feed()
     assert not feed.running and backend_app._PAPER_LOOP_FEED is None
+
+
+def _feed_workers():
+    return [t for t in threading.enumerate() if t.name == "paper-loop-feed"]
+
+
+def test_stop_that_times_out_never_lets_a_second_worker_start(desk, monkeypatch):
+    _enable(monkeypatch)
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked_fetch(product_id, granularity=60, count=70):
+        entered.set()
+        release.wait(10)
+        return None
+
+    monkeypatch.setattr(backend_app, "_fetch_coinbase_candles", blocked_fetch)
+    feed = backend_app._start_paper_loop_feed()
+    try:
+        assert entered.wait(5), "worker never reached the fetch"
+        worker = feed._thread
+        assert _feed_workers() == [worker]
+
+        # The feed on its own: a timed-out stop keeps the live handle.
+        assert feed.stop(timeout=0.1) is False
+        assert feed.stopping and not feed.running and feed._thread is worker
+        assert feed.start() is feed
+        assert feed._thread is worker and _feed_workers() == [worker]
+
+        # Through the app: the global stays registered, nothing new starts.
+        assert backend_app._stop_paper_loop_feed(timeout=0.1) is False
+        assert backend_app._PAPER_LOOP_FEED is feed
+        assert backend_app._start_paper_loop_feed() is None
+        monkeypatch.setattr(backend_app, "_is_test_runtime", lambda: False)
+        backend_app._maybe_start_paper_loop_feed()
+        assert backend_app._PAPER_LOOP_FEED is feed
+        assert feed._thread is worker and _feed_workers() == [worker]
+    finally:
+        release.set()
+    assert backend_app._stop_paper_loop_feed() is True
+    assert backend_app._PAPER_LOOP_FEED is None and not worker.is_alive()
+    assert _feed_workers() == []
 
 
 # ── feed internals ─────────────────────────────────────────────────────────
