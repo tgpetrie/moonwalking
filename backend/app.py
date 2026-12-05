@@ -12678,9 +12678,18 @@ def _run_desk_pass(user, store, names, *, evaluate_alerts=False):
         agents.append(strategist)
 
     alert_engine = _smart_alert_engine() if run_cycle and evaluate_alerts else None
+    # The paper loop's inputs come from its own cache, whether or not the
+    # strategist has a usable cycle scan.
+    try:
+        paper_inputs = _paper_loop_inputs(user, context)
+    except Exception:
+        logging.exception("[CyclePass] paper loop inputs unavailable")
+        paper_inputs = {"status": "error"}
     result = run_once(
         context, store=store, agents=agents, smart_alert_engine=alert_engine
     )
+    if paper_inputs is not None:
+        result["paper_loop_inputs"] = paper_inputs
     autonomy = store.get_autonomy_settings()
     body = {
         **result,
@@ -12890,6 +12899,7 @@ def execution_agent_tickets():
     user, error = _require_portfolio_owner(allow_local_desk=True)
     if error:
         return error
+    import paper_decision_loop
     import paper_execution_store
     from coinbase_execution_agent import CoinbaseExecutionAgent
 
@@ -12954,6 +12964,8 @@ def execution_agent_tickets():
             # A browser-provided flag is not evidence of an actual holding.
             intent.pop("held_position", None)
             intent["position_held"] = False
+            # Paper only: nothing a caller sends can mark a ticket submitted.
+            intent.pop("order_submitted", None)
             mode = paper_execution_store.get_mode(user["id"])
             if (
                 mode == "guardian"
@@ -13023,33 +13035,51 @@ def execution_agent_tickets():
                 intent["rr_planned"] = round((target - entry) / (entry - stop), 2)
             else:
                 intent.pop("rr_planned", None)
+            config = paper_decision_loop.LoopConfig.from_env()
             posture = (
                 _trusted_execution_sentiment(intent["product_id"].split("-")[0])
                 if mode == "autonomous"
                 else None
             )
 
-            def evaluate(risk):
+            def evaluate(risk, current_mode):
+                # ``current_mode`` is read inside the stage's write lock, so a
+                # downgrade that landed after ``mode`` was read still applies.
+                # The posture was only fetched for an autonomous owner; an
+                # upgrade to autonomous meanwhile has none and fails closed.
                 context = {
-                    "mode": mode,
+                    "mode": current_mode,
                     "trade_intents": [intent],
-                    **risk,
-                    "sentiment_posture": posture,
+                    **_paper_risk_context(config, risk),
+                    "sentiment_posture": (
+                        posture if current_mode == "autonomous" else None
+                    ),
                 }
-                return dict(CoinbaseExecutionAgent().run(context)[0].evidence["ticket"])
+                ticket = dict(
+                    CoinbaseExecutionAgent().run(context)[0].evidence["ticket"]
+                )
+                ticket["order_submitted"] = False
+                return _enforce_account_risk(ticket, current_mode, risk, config)
 
             if action == "stage":
                 ticket = paper_execution_store.stage_evaluated_ticket(
-                    user["id"], evaluate
+                    user["id"], evaluate, risk_unit_usd=config.risk_unit_usd
                 )
             else:
-                ticket = evaluate(paper_execution_store.risk_metrics(user["id"]))
+                ticket = evaluate(
+                    paper_execution_store.account_risk_snapshot(
+                        user["id"], risk_unit_usd=config.risk_unit_usd
+                    ),
+                    mode,
+                )
         else:
             raise ValueError(
                 "Action must be preview, stage, approve, fill, close, or cancel."
             )
     except LookupError as exc:
         return jsonify({"error": str(exc)}), 404
+    except paper_decision_loop.LoopConfigError as exc:
+        return jsonify({"error": f"Paper risk settings are invalid: {exc}"}), 503
     except (ValueError, TypeError) as exc:
         return jsonify({"error": str(exc)}), 400
     response = jsonify({"status": "live", "paper": True, "ticket": ticket})
@@ -13057,36 +13087,290 @@ def execution_agent_tickets():
     return response
 
 
-def _trusted_execution_sentiment(symbol):
-    """Require fresh mandatory feeds and structure before autonomous approval."""
-    from catalyst_sentiment import get_service, structure_sentiment_posture
+def _paper_risk_context(config, risk):
+    """Execution-agent context from the shared account-risk snapshot."""
+    return {
+        "open_positions": risk["open_positions"],
+        "daily_realized_r": risk["daily_realized_r"],
+        "max_open_positions": config.max_open_positions,
+        "max_daily_loss_r": config.max_daily_loss_r,
+        "max_order_usd": config.max_order_usd,
+        "min_rr": config.min_rr,
+        "account_equity_usd": config.account_equity_usd,
+        "risk_per_trade_pct": config.risk_per_trade_pct,
+    }
 
-    service = get_service()
-    summary = service.symbol(symbol)
+
+def _enforce_account_risk(ticket, mode, risk, config):
+    """Autonomous buys get the decision loop's worst-case check too.
+
+    ``risk`` is read inside the caller's write transaction when staging, so
+    the candidate's stop risk is weighed against the same reservations the
+    stage will join. Sells are left alone: a protective exit reduces risk.
+    """
+    import paper_decision_loop
+
+    if mode != "autonomous" or ticket.get("side") != "buy":
+        return ticket
+    reasons, detail = paper_decision_loop.account_risk_reasons(ticket, risk, config)
+    ticket["account_risk"] = detail
+    if reasons:
+        ticket["status"] = "blocked_by_circuit_breaker"
+        existing = list(ticket.get("block_reasons") or [])
+        ticket["block_reasons"] = existing + [r for r in reasons if r not in existing]
+    return ticket
+
+
+def _trusted_sentiment_posture(summary, sources, structure):
+    """The trust policy for an autonomous sentiment posture key, or ``None``.
+
+    A negative catalyst always vetoes. Otherwise every mandatory source (all
+    but ``fear_greed`` and ``optional_news:*``) must be ``ok`` and the chart
+    structure must carry 15m, 1h and 4h reads. ``structure`` may be a mapping
+    or a zero-argument callable, which is only called once the feeds pass.
+    """
+    from catalyst_sentiment import structure_sentiment_posture
+
+    summary = summary if isinstance(summary, dict) else {}
     if summary.get("severe_negative") or summary.get("negative_catalyst_risk"):
         return "negative_catalyst_risk"
-    sources = service.source_health()
     required = {
         name: state
-        for name, state in sources.items()
+        for name, state in (sources or {}).items()
         if name != "fear_greed" and not name.startswith("optional_news:")
     }
     if not required or not all(
-        source.get("status") == "ok" for source in required.values()
+        isinstance(source, dict) and source.get("status") == "ok"
+        for source in required.values()
     ):
         return None
-    try:
-        structure = _structure_posture_for(symbol)
-    except (requests.RequestException, ValueError, OSError):
-        logging.warning(
-            "[PaperExecution] structure unavailable for %s", symbol, exc_info=True
-        )
-        return None
-    if not structure or not all(
+    if callable(structure):
+        structure = structure()
+    if not isinstance(structure, dict) or not all(
         (structure.get("reads") or {}).get(tf) for tf in ("15m", "1h", "4h")
     ):
         return None
     return structure_sentiment_posture(summary, structure=structure).get("key")
+
+
+def _mandatory_sentiment_fresh_until(sources):
+    """Earliest ``fresh_until`` across the mandatory sources, or ``None``.
+
+    The same sources the trust policy requires (all but ``fear_greed`` and
+    ``optional_news:*``). ``None`` when any of them has no finite bound.
+    """
+    bounds = []
+    for name, state in (sources or {}).items():
+        if name == "fear_greed" or name.startswith("optional_news:"):
+            continue
+        value = state.get("fresh_until") if isinstance(state, dict) else None
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            return None
+        bounds.append(float(value))
+    return min(bounds) if bounds else None
+
+
+def _trusted_execution_sentiment(symbol):
+    """Require fresh mandatory feeds and structure before autonomous approval."""
+    from catalyst_sentiment import get_service
+
+    service = get_service()
+
+    def structure():
+        try:
+            return _structure_posture_for(symbol)
+        except (requests.RequestException, ValueError, OSError):
+            logging.warning(
+                "[PaperExecution] structure unavailable for %s", symbol, exc_info=True
+            )
+            return None
+
+    return _trusted_sentiment_posture(
+        service.symbol(symbol), service.source_health(), structure
+    )
+
+
+# ─── Paper decision loop live feed (opt-in, paper only) ──────────────────────
+# COINBASE_PAPER_LOOP_ENABLED turns this on; off by default, nothing here runs.
+# The feed reads public candles only and never contacts a Coinbase order or
+# account endpoint.
+
+_PAPER_LOOP_FEED = None
+_PAPER_LOOP_FEED_LOCK = threading.Lock()
+_PAPER_LOOP_FEED_LAST_ERROR = None
+
+
+def _paper_loop_fetch_candles(product_id, granularity, count):
+    return _fetch_coinbase_candles(product_id, granularity=granularity, count=count)
+
+
+def _paper_loop_sentiment_refresh():
+    """Keep the catalyst feeds warm from the feed thread, never a request."""
+    from catalyst_sentiment import get_service
+
+    get_service().refresh_due()
+
+
+def _start_paper_loop_feed(env=None, *, start_thread=True):
+    """Start the allowlist candle worker when the paper loop is enabled.
+
+    Returns the feed, or ``None`` when the loop is off or misconfigured.
+    ``start_thread=False`` builds the feed without its thread (tests drive
+    ``run_due`` themselves).
+    """
+    global _PAPER_LOOP_FEED, _PAPER_LOOP_FEED_LAST_ERROR
+    import paper_decision_loop
+    from paper_loop_feed import PaperLoopFeed
+
+    if not paper_decision_loop.loop_enabled(env):
+        return None
+    try:
+        config = paper_decision_loop.LoopConfig.from_env(env)
+    except paper_decision_loop.LoopConfigError as exc:
+        if str(exc) != _PAPER_LOOP_FEED_LAST_ERROR:  # once, not every request
+            _PAPER_LOOP_FEED_LAST_ERROR = str(exc)
+            logging.error("[PaperLoopFeed] not started: %s", exc)
+        return None
+    with _PAPER_LOOP_FEED_LOCK:
+        previous = _PAPER_LOOP_FEED
+        if previous is not None and previous.stop_requested:
+            if previous.stopping:
+                # Its worker outlived stop(): no second worker until it exits.
+                logging.warning("[PaperLoopFeed] previous worker still stopping")
+                return None
+            _PAPER_LOOP_FEED = None  # exited: start fresh, with an empty cache
+        if _PAPER_LOOP_FEED is None:
+            _PAPER_LOOP_FEED = PaperLoopFeed(
+                config.allowlist,
+                _paper_loop_fetch_candles,
+                closed_filter=_closed_candles,
+                on_cycle=_paper_loop_sentiment_refresh,
+            )
+        if start_thread:
+            _PAPER_LOOP_FEED.start()
+        return _PAPER_LOOP_FEED
+
+
+def _stop_paper_loop_feed(timeout=5.0):
+    """Stop the worker and drop its cache (tests and shutdown).
+
+    The lock is held until the worker has exited (or ``stop`` timed out), so
+    no caller can start a replacement in between. A worker that outlives the
+    timeout stays registered as stopping; ``_start_paper_loop_feed`` refuses
+    to start another until it has exited. Returns True once nothing runs.
+    """
+    global _PAPER_LOOP_FEED
+    with _PAPER_LOOP_FEED_LOCK:
+        feed = _PAPER_LOOP_FEED
+        if feed is None:
+            return True
+        if feed.stop(timeout):
+            _PAPER_LOOP_FEED = None
+            return True
+        logging.warning("[PaperLoopFeed] worker did not exit within %.1fs", timeout)
+        return False
+
+
+def _maybe_start_paper_loop_feed():
+    feed = _PAPER_LOOP_FEED
+    if _is_test_runtime() or (feed is not None and feed.running):
+        return
+    try:
+        _start_paper_loop_feed()
+    except Exception:
+        logging.exception("[PaperLoopFeed] could not start")
+
+
+def _paper_loop_inputs(user, context):
+    """Copy the feed's published evidence and trusted postures into ``context``.
+
+    Only when the loop is enabled and the desk pass runs for the configured
+    loop owner (the signed-in owner's id, or -1 for the local paper desk).
+    Reads caches only: no candle fetch and no sentiment refresh happens here.
+    A cold cache adds nothing, so the loop pass stays ``idle``. A symbol whose
+    posture cannot be trusted is left out, so autonomous mode fails closed.
+    """
+    import paper_decision_loop
+
+    if not paper_decision_loop.loop_enabled():
+        return None
+    try:
+        config = paper_decision_loop.LoopConfig.from_env()
+    except paper_decision_loop.LoopConfigError:
+        return {"status": "invalid_config"}  # the runner reports the details
+    if user.get("id") != config.owner_id:
+        return {"status": "owner_mismatch"}
+    feed = _PAPER_LOOP_FEED
+    if feed is None:
+        return {"status": "feed_not_running"}
+    from catalyst_sentiment import get_service
+    from paper_loop_feed import published_inputs
+    from trade_input_contract import freshness_rejection, validate_envelope
+
+    entries = published_inputs(feed.snapshot(), config.allowlist)
+    if not entries:
+        return {"status": "cold_cache"}
+    service = get_service()
+    try:
+        sources = service.source_health()
+    except Exception:
+        sources = {}
+    now = time.time()
+    evidence, postures = [], {}
+    for product, entry in entries:
+        envelopes = entry.get("trade_evidence") or {}
+        evidence.extend(
+            envelopes[name]
+            for name in ("chart_read", "structure_posture")
+            if isinstance(envelopes.get(name), dict)
+        )
+        structure = None
+        structure_expires = None
+        parsed, _ = validate_envelope(envelopes.get("structure_posture"))
+        if parsed is not None and freshness_rejection(parsed, now) is None:
+            structure = entry.get("structure")
+            structure_expires = parsed.expires_at_ts
+        try:
+            summary = service.cached_symbol(product.split("-")[0])
+        except Exception:
+            summary = None
+        posture = (
+            _trusted_sentiment_posture(summary, sources, structure)
+            if summary is not None
+            else None
+        )
+        sentiment_expires = _mandatory_sentiment_fresh_until(sources)
+        if posture == "negative_catalyst_risk":
+            # A veto blocks staging; it needs no freshness bound.
+            postures[product] = posture
+        elif posture and None not in (structure_expires, sentiment_expires):
+            # The loop re-checks this bound with the clock it reads inside
+            # the ledger's write lock, so a posture that goes stale between
+            # here and the evaluation is withheld there.
+            postures[product] = {
+                "key": posture,
+                "expires_at_ts": min(structure_expires, sentiment_expires),
+            }
+    if evidence:
+        context["trade_evidence"] = [
+            *(context.get("trade_evidence") or []),
+            *evidence,
+        ]
+    if postures:
+        context["sentiment_postures"] = {
+            **(context.get("sentiment_postures") or {}),
+            **postures,
+        }
+    return {
+        "status": "attached",
+        "products": [product for product, _ in entries],
+        "envelopes": len(evidence),
+        "sentiment_postures": sorted(postures),
+    }
 
 
 _ICON_BATCH_SYMBOL_LIMIT = 250
@@ -14713,25 +14997,37 @@ def get_chart_read(symbol):
         tickets = paper_execution_store.list_tickets(user["id"], product_id)
         result["paper_order_ticket"] = tickets[0] if tickets else None
         if not tickets and horizon == "swing":
+            import paper_decision_loop
             from coinbase_execution_agent import CoinbaseExecutionAgent
 
-            mode = paper_execution_store.get_mode(user["id"])
-            observations = CoinbaseExecutionAgent().run(
-                {
-                    "product_id": product_id,
-                    "symbol": sym,
-                    "wave_analysis": result["wave_analysis"],
-                    "mode": mode,
-                    **paper_execution_store.risk_metrics(user["id"]),
-                    "sentiment_posture": (
-                        _trusted_execution_sentiment(sym)
-                        if mode == "autonomous"
-                        else result["catalyst_sentiment"].get("posture")
-                    ),
-                }
-            )
-            if observations:
-                result["paper_order_ticket"] = observations[0].evidence["ticket"]
+            try:
+                config = paper_decision_loop.LoopConfig.from_env()
+            except paper_decision_loop.LoopConfigError:
+                logging.warning("[ChartRead] paper risk settings invalid; no preview")
+                config = None
+            if config is not None:
+                mode = paper_execution_store.get_mode(user["id"])
+                risk = paper_execution_store.account_risk_snapshot(
+                    user["id"], risk_unit_usd=config.risk_unit_usd
+                )
+                observations = CoinbaseExecutionAgent().run(
+                    {
+                        "product_id": product_id,
+                        "symbol": sym,
+                        "wave_analysis": result["wave_analysis"],
+                        "mode": mode,
+                        **_paper_risk_context(config, risk),
+                        "sentiment_posture": (
+                            _trusted_execution_sentiment(sym)
+                            if mode == "autonomous"
+                            else result["catalyst_sentiment"].get("posture")
+                        ),
+                    }
+                )
+                if observations:
+                    result["paper_order_ticket"] = _enforce_account_risk(
+                        dict(observations[0].evidence["ticket"]), mode, risk, config
+                    )
     response = jsonify(result)
     response.headers["Cache-Control"] = "private, no-store"
     return response
@@ -17118,6 +17414,7 @@ def _mw_ensure_background_started():
     _maybe_start_1h_backfill()
     _maybe_start_alert_rules_scanner()
     _maybe_start_owner_portfolio_refresher()
+    _maybe_start_paper_loop_feed()
 
     with _MW_BG_LOCK:
         if _MW_BG_THREAD is not None and _MW_BG_THREAD.is_alive():

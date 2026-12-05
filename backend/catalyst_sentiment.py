@@ -102,9 +102,26 @@ def match_vips(text: str) -> list[dict[str, Any]]:
     matched = []
     for name, handle, tier, weight, category, aliases in VIP_INFLUENCER_GRAPH:
         terms = (name, handle, *aliases)
-        if any(re.search(r"(?<![A-Za-z0-9_])" + re.escape(term) + r"(?![A-Za-z0-9_])", text or "", re.I) for term in terms):
-            matched.append({"name": name, "handle": handle, "tier": tier, "category": category, "weight": weight})
+        if any(
+            re.search(
+                r"(?<![A-Za-z0-9_])" + re.escape(term) + r"(?![A-Za-z0-9_])",
+                text or "",
+                re.I,
+            )
+            for term in terms
+        ):
+            matched.append(
+                {
+                    "name": name,
+                    "handle": handle,
+                    "tier": tier,
+                    "category": category,
+                    "weight": weight,
+                }
+            )
     return matched
+
+
 COINGECKO_TRENDING_URL = "https://api.coingecko.com/api/v3/search/trending"
 COINGECKO_COIN_URL = (
     "https://api.coingecko.com/api/v3/coins/{coin_id}?localization=false&tickers=false"
@@ -190,7 +207,9 @@ def parse_coingecko_trending(payload: Any) -> list[dict[str, Any]]:
             continue
         data = item.get("data") if isinstance(item.get("data"), dict) else {}
         change = data.get("price_change_percentage_24h")
-        change_usd = _num(change.get("usd")) if isinstance(change, dict) else _num(change)
+        change_usd = (
+            _num(change.get("usd")) if isinstance(change, dict) else _num(change)
+        )
         score = item.get("score")
         out.append(
             {
@@ -246,7 +265,11 @@ def parse_telegram_html(page: str, channel: str) -> list[dict[str, Any]]:
                 "id": f"tg:{post_id}" if post_id else f"tg:{channel}:{hash(text)}",
                 "ts": _ts_iso(stamp.group(1)) if stamp else None,
                 "title": text[:280],
-                "url": f"https://t.me/{post_id}" if post_id else f"https://t.me/s/{channel}",
+                "url": (
+                    f"https://t.me/{post_id}"
+                    if post_id
+                    else f"https://t.me/s/{channel}"
+                ),
             }
         )
     return out
@@ -272,7 +295,9 @@ def parse_reddit_atom(document: str, sub: str) -> list[dict[str, Any]]:
         if not title:
             continue
         link = fields.get("link")
-        stamp = fields.get("updated") if "updated" in fields else fields.get("published")
+        stamp = (
+            fields.get("updated") if "updated" in fields else fields.get("published")
+        )
         out.append(
             {
                 "source": "reddit",
@@ -313,8 +338,23 @@ def parse_rss(document: str, outlet: str) -> list[dict[str, Any]]:
 
 
 _EXCHANGES = (
-    "coinbase", "binance", "kraken", "okx", "okex", "bybit", "bitfinex", "bitstamp",
-    "kucoin", "gemini", "htx", "huobi", "gate", "mexc", "bitget", "upbit", "robinhood",
+    "coinbase",
+    "binance",
+    "kraken",
+    "okx",
+    "okex",
+    "bybit",
+    "bitfinex",
+    "bitstamp",
+    "kucoin",
+    "gemini",
+    "htx",
+    "huobi",
+    "gate",
+    "mexc",
+    "bitget",
+    "upbit",
+    "robinhood",
 )
 _WHALE_USD_RE = re.compile(r"\(([\d,]+(?:\.\d+)?)\s*USD\)", re.I)
 _WHALE_ASSET_RE = re.compile(r"#([A-Za-z0-9]{2,12})")
@@ -397,7 +437,9 @@ def classify_catalyst(text: str) -> dict[str, Any]:
     if "etf" in positive and re.search(r"\boutflows?\b", lower):
         positive.remove("etf")
         negative.append("etf_outflow")
-    if "approval" in positive and re.search(r"\b(?:reject|deny|denies|denied|delay)", lower):
+    if "approval" in positive and re.search(
+        r"\b(?:reject|deny|denies|denied|delay)", lower
+    ):
         positive.remove("approval")
         negative.append("approval_denied")
     if positive and negative:
@@ -416,28 +458,100 @@ def classify_catalyst(text: str) -> dict[str, Any]:
 # Tickers that are also everyday words or common abbreviations; they only count
 # when written as a cashtag ($ONE) or hashtag (#ONE).
 AMBIGUOUS_TICKERS = {
-    "A", "AI", "ALL", "AND", "ANY", "APP", "ARE", "BIG", "CAT", "CEO", "DAY", "DOG",
-    "ETF", "FOR", "GAS", "GET", "GO", "HOT", "IT", "KEY", "MAX", "NEW", "NOW", "ONE",
-    "OUT", "PEOPLE", "POL", "RAY", "SEC", "SUN", "THE", "TOP", "TRUMP", "UP", "USA",
-    "USD", "WIN", "YOU", "LOW", "FUN", "BOND", "MOVE", "SAFE", "JUST", "OPEN", "REAL",
+    "A",
+    "AI",
+    "ALL",
+    "AND",
+    "ANY",
+    "APP",
+    "ARE",
+    "BIG",
+    "CAT",
+    "CEO",
+    "DAY",
+    "DOG",
+    "ETF",
+    "FOR",
+    "GAS",
+    "GET",
+    "GO",
+    "HOT",
+    "IT",
+    "KEY",
+    "MAX",
+    "NEW",
+    "NOW",
+    "ONE",
+    "OUT",
+    "PEOPLE",
+    "POL",
+    "RAY",
+    "SEC",
+    "SUN",
+    "THE",
+    "TOP",
+    "TRUMP",
+    "UP",
+    "USA",
+    "USD",
+    "WIN",
+    "YOU",
+    "LOW",
+    "FUN",
+    "BOND",
+    "MOVE",
+    "SAFE",
+    "JUST",
+    "OPEN",
+    "REAL",
 }
 # Names that are also everyday words.
 AMBIGUOUS_NAMES = {"near", "maker", "gas", "one", "polygon zkevm", "stellar", "chain"}
 MAJOR_NAMES: dict[str, tuple[str, ...]] = {
-    "BTC": ("bitcoin",), "ETH": ("ethereum", "ether"), "SOL": ("solana",),
-    "XRP": ("ripple", "xrp"), "ADA": ("cardano",), "DOGE": ("dogecoin",),
-    "AVAX": ("avalanche",), "LINK": ("chainlink",), "DOT": ("polkadot",),
-    "LTC": ("litecoin",), "BCH": ("bitcoin cash",), "XLM": ("stellar lumens",),
-    "UNI": ("uniswap",), "AAVE": ("aave",), "ATOM": ("cosmos",), "HBAR": ("hedera",),
-    "SUI": ("sui network",), "APT": ("aptos",), "ARB": ("arbitrum",),
-    "OP": ("optimism",), "INJ": ("injective",), "TIA": ("celestia",),
-    "SHIB": ("shiba inu",), "PEPE": ("pepe",), "BONK": ("bonk",), "WIF": ("dogwifhat",),
-    "HYPE": ("hyperliquid",), "ENA": ("ethena",), "TAO": ("bittensor",),
-    "FET": ("fetch.ai",), "RENDER": ("render network",), "FIL": ("filecoin",),
-    "ICP": ("internet computer",), "ALGO": ("algorand",), "ZEC": ("zcash",),
-    "ONDO": ("ondo",), "JUP": ("jupiter",), "PENGU": ("pudgy penguins",),
-    "ASTER": ("aster",), "SEI": ("sei network",), "KAS": ("kaspa",), "TON": ("toncoin",),
-    "USDT": ("tether",), "USDC": ("usd coin",),
+    "BTC": ("bitcoin",),
+    "ETH": ("ethereum", "ether"),
+    "SOL": ("solana",),
+    "XRP": ("ripple", "xrp"),
+    "ADA": ("cardano",),
+    "DOGE": ("dogecoin",),
+    "AVAX": ("avalanche",),
+    "LINK": ("chainlink",),
+    "DOT": ("polkadot",),
+    "LTC": ("litecoin",),
+    "BCH": ("bitcoin cash",),
+    "XLM": ("stellar lumens",),
+    "UNI": ("uniswap",),
+    "AAVE": ("aave",),
+    "ATOM": ("cosmos",),
+    "HBAR": ("hedera",),
+    "SUI": ("sui network",),
+    "APT": ("aptos",),
+    "ARB": ("arbitrum",),
+    "OP": ("optimism",),
+    "INJ": ("injective",),
+    "TIA": ("celestia",),
+    "SHIB": ("shiba inu",),
+    "PEPE": ("pepe",),
+    "BONK": ("bonk",),
+    "WIF": ("dogwifhat",),
+    "HYPE": ("hyperliquid",),
+    "ENA": ("ethena",),
+    "TAO": ("bittensor",),
+    "FET": ("fetch.ai",),
+    "RENDER": ("render network",),
+    "FIL": ("filecoin",),
+    "ICP": ("internet computer",),
+    "ALGO": ("algorand",),
+    "ZEC": ("zcash",),
+    "ONDO": ("ondo",),
+    "JUP": ("jupiter",),
+    "PENGU": ("pudgy penguins",),
+    "ASTER": ("aster",),
+    "SEI": ("sei network",),
+    "KAS": ("kaspa",),
+    "TON": ("toncoin",),
+    "USDT": ("tether",),
+    "USDC": ("usd coin",),
 }
 
 
@@ -523,14 +637,26 @@ def summarize_symbol(
             continue
         text = f"{item.get('title') or ''} {item.get('summary') or ''}"
         hits = match_symbols(text, universe)
-        whale = parse_whale_alert(item.get("title") or "") if item.get("outlet") == "whale_alert_io" else None
+        whale = (
+            parse_whale_alert(item.get("title") or "")
+            if item.get("outlet") == "whale_alert_io"
+            else None
+        )
         if whale and whale["asset"] == sym:
             hits.add(sym)
         if sym not in hits:
             continue
         tags = classify_catalyst(text)
         vips = match_vips(text)
-        mentions.append({**item, "tags": tags, "vip_mentions": vips, "sentiment_weight": max((v["weight"] for v in vips), default=1.0), "whale": whale if whale and whale["asset"] == sym else None})
+        mentions.append(
+            {
+                **item,
+                "tags": tags,
+                "vip_mentions": vips,
+                "sentiment_weight": max((v["weight"] for v in vips), default=1.0),
+                "whale": whale if whale and whale["asset"] == sym else None,
+            }
+        )
     mentions.sort(key=lambda m: m["ts"], reverse=True)
 
     by_source: dict[str, int] = {}
@@ -545,14 +671,22 @@ def summarize_symbol(
 
     positive = [m for m in mentions if m["tags"]["tone"] == "positive"]
     negative = [m for m in mentions if m["tags"]["tone"] == "negative"]
-    severe = sorted({t for m in negative for t in m["tags"]["negative"] if t in SEVERE_NEGATIVE})
-    vip_mentions = list({v["handle"]: v for m in mentions for v in m["vip_mentions"]}.values())
+    severe = sorted(
+        {t for m in negative for t in m["tags"]["negative"] if t in SEVERE_NEGATIVE}
+    )
+    vip_mentions = list(
+        {v["handle"]: v for m in mentions for v in m["vip_mentions"]}.values()
+    )
     cross_tier = {v["tier"] for v in vip_mentions} == {1, 2}
     bonus = 1.5 if cross_tier else 1.0
     weighted_positive = sum(m["sentiment_weight"] for m in positive) * bonus
     weighted_negative = sum(m["sentiment_weight"] for m in negative) * bonus
     security_mention = any(v["category"] == "security_sleuth" for v in vip_mentions)
-    if severe or security_mention or (negative and weighted_negative > weighted_positive):
+    if (
+        severe
+        or security_mention
+        or (negative and weighted_negative > weighted_positive)
+    ):
         catalyst_tone = "negative"
     elif positive and weighted_positive > weighted_negative:
         catalyst_tone = "positive"
@@ -570,7 +704,11 @@ def summarize_symbol(
     score += 2 if len(mentions) >= 8 else 1 if len(mentions) >= 3 else 0
     if velocity is not None and velocity >= 2.0 and recent >= 3:
         score += 1
-    hype = "high" if score >= 4 else "elevated" if score >= 2 else "normal" if score >= 1 else "quiet"
+    hype = (
+        "high"
+        if score >= 4
+        else "elevated" if score >= 2 else "normal" if score >= 1 else "quiet"
+    )
 
     whales = [m["whale"] for m in mentions if m.get("whale")]
     catalysts = [
@@ -609,7 +747,15 @@ def summarize_symbol(
         "whale_flows": whales[:5],
         "catalysts": catalysts,
         "recent_mentions": [
-            {"title": m["title"], "source": m["source"], "outlet": m.get("outlet"), "url": m.get("url"), "ts": m["ts"], "vip_mentions": m["vip_mentions"], "sentiment_weight": m["sentiment_weight"]}
+            {
+                "title": m["title"],
+                "source": m["source"],
+                "outlet": m.get("outlet"),
+                "url": m.get("url"),
+                "ts": m["ts"],
+                "vip_mentions": m["vip_mentions"],
+                "sentiment_weight": m["sentiment_weight"],
+            }
             for m in mentions[:5]
         ],
         "votes": votes,
@@ -645,29 +791,56 @@ def structure_sentiment_posture(
     """
     reads = _reads(structure)
     radar = (structure or {}).get("posture") if isinstance(structure, dict) else None
-    trend_4h = (structure or {}).get("trend_4h") if isinstance(structure, dict) else None
+    trend_4h = (
+        (structure or {}).get("trend_4h") if isinstance(structure, dict) else None
+    )
     hype = summary.get("hype") or "quiet"
     loud = hype in ("elevated", "high")
-    funding = (positioning or {}).get("funding_bias") if isinstance(positioning, dict) else None
+    funding = (
+        (positioning or {}).get("funding_bias")
+        if isinstance(positioning, dict)
+        else None
+    )
 
     def state(tf: str) -> tuple[str, str, str]:
         r = reads.get(tf) or {}
         return (str(r.get("active_pattern")), str(r.get("status")), str(r.get("bias")))
 
-    extended = [tf for tf in ("4h", "1h", "15m") if state(tf) == ("impulse_complete", "complete", "bullish")]
+    extended = [
+        tf
+        for tf in ("4h", "1h", "15m")
+        if state(tf) == ("impulse_complete", "complete", "bullish")
+    ]
     one_hour = state("1h")
     dip_or_reclaim = (
-        (one_hour[0] == "abc_in_progress" and one_hour[1] == "in_c_zone" and one_hour[2] == "bullish")
-        or (one_hour[0] == "abc_complete" and one_hour[1] == "confirmed" and one_hour[2] == "bullish")
-        or (isinstance(radar, dict) and radar.get("key") in ("reclaiming_zone", "bounce_in_uptrend"))
+        (
+            one_hour[0] == "abc_in_progress"
+            and one_hour[1] == "in_c_zone"
+            and one_hour[2] == "bullish"
+        )
+        or (
+            one_hour[0] == "abc_complete"
+            and one_hour[1] == "confirmed"
+            and one_hour[2] == "bullish"
+        )
+        or (
+            isinstance(radar, dict)
+            and radar.get("key") in ("reclaiming_zone", "bounce_in_uptrend")
+        )
     )
     constructive = (
-        (isinstance(radar, dict) and radar.get("tone") == "constructive")
-        or (one_hour[2] == "bullish" and one_hour[0] in ("abc_in_progress", "abc_complete", "impulse_in_progress"))
+        isinstance(radar, dict) and radar.get("tone") == "constructive"
+    ) or (
+        one_hour[2] == "bullish"
+        and one_hour[0] in ("abc_in_progress", "abc_complete", "impulse_in_progress")
     )
 
     if summary.get("severe_negative") or summary.get("negative_catalyst_risk"):
-        tag = summary["severe_negative"][0].replace("_", " ") if summary.get("severe_negative") else "security researcher mentioned"
+        tag = (
+            summary["severe_negative"][0].replace("_", " ")
+            if summary.get("severe_negative")
+            else "security researcher mentioned"
+        )
         return {
             "key": "negative_catalyst_risk",
             "tone": "risk",
@@ -684,7 +857,11 @@ def structure_sentiment_posture(
         return {
             "key": "crowded_euphoria_top",
             "tone": "risk",
-            "label": "Crowded euphoria at extended top" if extended else "Crowded euphoria · longs crowded",
+            "label": (
+                "Crowded euphoria at extended top"
+                if extended
+                else "Crowded euphoria · longs crowded"
+            ),
             "short_label": "Crowded euphoria",
             "detail": (
                 f"Chatter is {hype} while {' and '.join(why)}. In our Oct 13 to Nov 12 "
@@ -742,8 +919,14 @@ class CatalystSentimentAgent:
 
     def run(self, context: dict | None) -> list:
         context = context or {}
-        summaries = context.get("catalyst_sentiments") or [context.get("catalyst_sentiment")]
-        return [finding for summary in summaries for finding in self._read_symbol(context, summary)]
+        summaries = context.get("catalyst_sentiments") or [
+            context.get("catalyst_sentiment")
+        ]
+        return [
+            finding
+            for summary in summaries
+            for finding in self._read_symbol(context, summary)
+        ]
 
     def _read_symbol(self, context, summary):
         if not isinstance(summary, dict) or not summary.get("symbol"):
@@ -767,7 +950,10 @@ class CatalystSentimentAgent:
                 symbol=str(summary["symbol"]),
                 severity="warning" if posture["tone"] == "risk" else "info",
                 summary=f"{summary['symbol']}: {posture['label']}. {posture['detail']}",
-                evidence={"posture": posture, "catalysts": summary.get("catalysts", [])},
+                evidence={
+                    "posture": posture,
+                    "catalysts": summary.get("catalysts", []),
+                },
                 source={"surface": "catalyst_sentiment"},
             )
         ]
@@ -814,7 +1000,9 @@ class CatalystSentimentService:
     @staticmethod
     def _default_get(url: str) -> tuple[int | None, str]:
         try:
-            resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=HTTP_TIMEOUT_S)
+            resp = requests.get(
+                url, headers={"User-Agent": USER_AGENT}, timeout=HTTP_TIMEOUT_S
+            )
             return resp.status_code, resp.text
         except Exception as exc:  # network trouble is a status, not a crash
             logger.debug("[CatalystSentiment] GET %s failed: %s", url, exc)
@@ -825,8 +1013,16 @@ class CatalystSentimentService:
         import json
 
         specs: dict[str, tuple[str, str, Callable[[str], Any]]] = {
-            "trending": ("trending", COINGECKO_TRENDING_URL, lambda t: parse_coingecko_trending(json.loads(t))),
-            "fear_greed": ("fear_greed", FEAR_GREED_URL, lambda t: parse_fear_greed(json.loads(t))),
+            "trending": (
+                "trending",
+                COINGECKO_TRENDING_URL,
+                lambda t: parse_coingecko_trending(json.loads(t)),
+            ),
+            "fear_greed": (
+                "fear_greed",
+                FEAR_GREED_URL,
+                lambda t: parse_fear_greed(json.loads(t)),
+            ),
         }
         for channel in TELEGRAM_CHANNELS:
             specs[f"telegram:{channel}"] = (
@@ -843,10 +1039,16 @@ class CatalystSentimentService:
         for outlet, url in NEWS_FEEDS.items():
             specs[f"news:{outlet}"] = ("news", url, lambda t, o=outlet: parse_rss(t, o))
         for outlet, url in OPTIONAL_NEWS_FEEDS.items():
-            specs[f"optional_news:{outlet}"] = ("news", url, lambda t, o=outlet: parse_rss(t, o))
+            specs[f"optional_news:{outlet}"] = (
+                "news",
+                url,
+                lambda t, o=outlet: parse_rss(t, o),
+            )
         return specs
 
-    def _refresh(self, name: str, kind: str, url: str, parse: Callable[[str], Any]) -> None:
+    def _refresh(
+        self, name: str, kind: str, url: str, parse: Callable[[str], Any]
+    ) -> None:
         try:
             status, text = self._http_get(url)
         except requests.RequestException as exc:
@@ -871,7 +1073,9 @@ class CatalystSentimentService:
             limited = status == 429
             feed.status = "rate_limited" if limited else "unavailable"
             feed.error = f"HTTP {status}" if status else "no response"
-            feed.next_ok_at = now + (RATE_LIMIT_BACKOFF_S if limited else FAILURE_BACKOFF_S)
+            feed.next_ok_at = now + (
+                RATE_LIMIT_BACKOFF_S if limited else FAILURE_BACKOFF_S
+            )
 
     def refresh_due(self) -> None:
         """Start a refresh for every feed that is due. Never waits for the network
@@ -903,22 +1107,45 @@ class CatalystSentimentService:
         with self._lock:
             out = []
             for name, feed in self._feeds.items():
-                if name.startswith(prefix) and feed.status == "ok" and self._clock() < feed.next_ok_at and isinstance(feed.items, list):
+                if (
+                    name.startswith(prefix)
+                    and feed.status == "ok"
+                    and self._clock() < feed.next_ok_at
+                    and isinstance(feed.items, list)
+                ):
                     out.extend(feed.items)
             return out
 
     def _value(self, name: str) -> Any:
         with self._lock:
             feed = self._feeds.get(name)
-            return feed.items if feed and feed.status == "ok" and self._clock() < feed.next_ok_at else None
+            return (
+                feed.items
+                if feed and feed.status == "ok" and self._clock() < feed.next_ok_at
+                else None
+            )
 
     def source_health(self) -> dict[str, dict[str, Any]]:
         with self._lock:
             return {
                 name: {
-                    "status": "stale" if feed.status == "ok" and self._clock() >= feed.next_ok_at else feed.status,
+                    "status": (
+                        "stale"
+                        if feed.status == "ok" and self._clock() >= feed.next_ok_at
+                        else feed.status
+                    ),
                     "fetched_at": feed.fetched_at or None,
-                    "items": len(feed.items) if isinstance(feed.items, list) else (1 if feed.items else 0),
+                    # When an ``ok`` feed turns stale (its TTL ends).
+                    "fresh_until": (
+                        feed.next_ok_at
+                        if feed.status == "ok" and feed.next_ok_at
+                        else None
+                    ),
+                    "items": (
+                        len(feed.items)
+                        if isinstance(feed.items, list)
+                        else (1 if feed.items else 0)
+                    ),
                     "error": feed.error,
                 }
                 for name, feed in sorted(self._feeds.items())
@@ -941,13 +1168,19 @@ class CatalystSentimentService:
             if coin_id:
                 import json
 
-                status, text = self._http_get(COINGECKO_COIN_URL.format(coin_id=coin_id))
+                status, text = self._http_get(
+                    COINGECKO_COIN_URL.format(coin_id=coin_id)
+                )
                 if status == 200 and text:
                     data = json.loads(text)
                     up = _num(data.get("sentiment_votes_up_percentage"))
                     down = _num(data.get("sentiment_votes_down_percentage"))
                     if up is not None and down is not None:
-                        result = {"up_pct": round(up, 1), "down_pct": round(down, 1), "coin_id": coin_id}
+                        result = {
+                            "up_pct": round(up, 1),
+                            "down_pct": round(down, 1),
+                            "coin_id": coin_id,
+                        }
         except Exception as exc:
             logger.debug("[CatalystSentiment] votes for %s failed: %s", sym, exc)
         self._votes[sym] = (now, result)
@@ -955,15 +1188,41 @@ class CatalystSentimentService:
 
     def all_items(self) -> list[dict[str, Any]]:
         seen, out = set(), []
-        for item in self._items("telegram:") + self._items("reddit:") + self._items("news:") + self._items("optional_news:"):
+        for item in (
+            self._items("telegram:")
+            + self._items("reddit:")
+            + self._items("news:")
+            + self._items("optional_news:")
+        ):
             if item.get("id") in seen:
                 continue
             seen.add(item.get("id"))
             out.append(item)
         return out
 
-    def symbol(self, symbol: str, *, extra_symbols: Iterable[str] = (), with_votes: bool = False) -> dict[str, Any]:
+    def symbol(
+        self,
+        symbol: str,
+        *,
+        extra_symbols: Iterable[str] = (),
+        with_votes: bool = False,
+    ) -> dict[str, Any]:
         self.refresh_due()
+        return self._summarize(
+            symbol, extra_symbols, self.votes(symbol) if with_votes else None
+        )
+
+    def cached_symbol(
+        self, symbol: str, *, extra_symbols: Iterable[str] = ()
+    ) -> dict[str, Any]:
+        """``symbol()`` from what is already cached: never starts a refresh,
+        never waits on the network. Feeds past their TTL drop out, so a cold or
+        stale cache gives an empty read that ``source_health`` reports as such."""
+        return self._summarize(symbol, extra_symbols, None)
+
+    def _summarize(
+        self, symbol: str, extra_symbols: Iterable[str], votes: Any
+    ) -> dict[str, Any]:
         trending = self._value("trending") or []
         universe = build_universe([symbol, *extra_symbols], trending)
         return summarize_symbol(
@@ -972,27 +1231,47 @@ class CatalystSentimentService:
             universe=universe,
             trending=trending,
             fear_greed=self._value("fear_greed"),
-            votes=self.votes(symbol) if with_votes else None,
+            votes=votes,
             now=self._clock(),
         )
 
-    def overview(self, symbols: Iterable[str] = (), *, limit: int = 12) -> dict[str, Any]:
+    def overview(
+        self, symbols: Iterable[str] = (), *, limit: int = 12
+    ) -> dict[str, Any]:
         """Global mood, trending list and the newest catalysts across the universe."""
         self.refresh_due()
         trending = self._value("trending") or []
         universe = build_universe(symbols, trending)
         now = self._clock()
         latest = []
-        for item in sorted(self.all_items(), key=lambda i: i.get("ts") or 0, reverse=True):
+        for item in sorted(
+            self.all_items(), key=lambda i: i.get("ts") or 0, reverse=True
+        ):
             if item.get("ts") is None or now - item["ts"] > WINDOW_S:
                 continue
-            tags = classify_catalyst(f"{item.get('title') or ''} {item.get('summary') or ''}")
+            tags = classify_catalyst(
+                f"{item.get('title') or ''} {item.get('summary') or ''}"
+            )
             if tags["tone"] == "none":
                 continue
-            hits = sorted(match_symbols(f"{item.get('title') or ''} {item.get('summary') or ''}", universe))
+            hits = sorted(
+                match_symbols(
+                    f"{item.get('title') or ''} {item.get('summary') or ''}", universe
+                )
+            )
             if not hits:
                 continue
-            latest.append({**{k: item.get(k) for k in ("title", "source", "outlet", "url", "ts")}, "symbols": hits, "tone": tags["tone"], "tags": tags["positive"] + tags["negative"]})
+            latest.append(
+                {
+                    **{
+                        k: item.get(k)
+                        for k in ("title", "source", "outlet", "url", "ts")
+                    },
+                    "symbols": hits,
+                    "tone": tags["tone"],
+                    "tags": tags["positive"] + tags["negative"],
+                }
+            )
             if len(latest) >= limit:
                 break
         return {

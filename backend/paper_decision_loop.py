@@ -29,7 +29,12 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 import hashlib
+import json
+import logging
+import math
 import os
+import re
+import time
 from typing import Any
 import uuid
 
@@ -48,6 +53,7 @@ from coinbase_execution_agent import (
 )
 from trade_input_contract import (
     PRODUCER_CHART_READER,
+    PRODUCER_CHART_STRUCTURE,
     SETUP_1H_WAVE_C_RECLAIM,
     TradeEvidenceEnvelope,
     canonical_setup_wave,
@@ -59,6 +65,7 @@ from trade_input_contract import (
 LOOP_VERSION = "paper-decision-loop-v1"
 DEFAULT_ALLOWLIST = ("BTC-USD", "ETH-USD", "SOL-USD")
 DEFAULT_COOLDOWN_SECONDS = 4 * 3600
+DEFAULT_DECISION_RETENTION_DAYS = 90
 LOCAL_DESK_OWNER_ID = -1  # matches app._LOCAL_DESK_OWNER_ID
 
 _TRUE = {"1", "true", "yes", "on"}
@@ -72,11 +79,84 @@ def _env_flag(env: Mapping[str, str], name: str) -> bool:
     return str(env.get(name) or "").strip().lower() in _TRUE
 
 
-def _env_number(env: Mapping[str, str], name: str, default: float) -> float:
+class LoopConfigError(ValueError):
+    """A paper loop setting in the environment is malformed or out of range."""
+
+
+def _env_raw(env: Mapping[str, str], name: str) -> str | None:
+    """The stripped value, or ``None`` when the variable is unset or blank."""
     raw = env.get(name)
-    if raw is None or not str(raw).strip():
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    return text or None
+
+
+def _parse_float(name: str, text: str) -> float:
+    try:
+        value = float(text)
+    except (TypeError, ValueError, OverflowError):
+        raise LoopConfigError(f"{name} must be a number, got {text[:40]!r}") from None
+    if not math.isfinite(value):
+        raise LoopConfigError(f"{name} must be finite, got {text[:40]!r}")
+    return value
+
+
+def _parse_int(name: str, text: str) -> int:
+    # Exact integers only: "2.5", "2.0", "1e3" and "0x2" are all refused.
+    if not re.fullmatch(r"[+-]?[0-9]{1,18}", text):
+        raise LoopConfigError(f"{name} must be a whole number, got {text[:40]!r}")
+    return int(text)
+
+
+def _env_positive_float(env: Mapping[str, str], name: str, default: float) -> float:
+    text = _env_raw(env, name)
+    if text is None:
         return default
-    return float(raw)
+    value = _parse_float(name, text)
+    if value <= 0:
+        raise LoopConfigError(f"{name} must be greater than 0, got {text[:40]!r}")
+    return value
+
+
+def _env_optional_positive_float(env: Mapping[str, str], name: str) -> float | None:
+    text = _env_raw(env, name)
+    if text is None:
+        return None
+    return _env_positive_float(env, name, 0.0)
+
+
+def _env_non_negative_float(env: Mapping[str, str], name: str, default: float) -> float:
+    text = _env_raw(env, name)
+    if text is None:
+        return default
+    value = _parse_float(name, text)
+    if value < 0:
+        raise LoopConfigError(f"{name} must be 0 or more, got {text[:40]!r}")
+    return value
+
+
+def _env_int(env: Mapping[str, str], name: str, default: int, *, minimum: int) -> int:
+    text = _env_raw(env, name)
+    if text is None:
+        return default
+    value = _parse_int(name, text)
+    if value < minimum:
+        raise LoopConfigError(f"{name} must be at least {minimum}, got {text[:40]!r}")
+    return value
+
+
+def _env_owner_id(env: Mapping[str, str], name: str) -> int:
+    text = _env_raw(env, name)
+    if text is None:
+        return LOCAL_DESK_OWNER_ID
+    value = _parse_int(name, text)
+    if value != LOCAL_DESK_OWNER_ID and value <= 0:
+        raise LoopConfigError(
+            f"{name} must be {LOCAL_DESK_OWNER_ID} (local paper desk) or a "
+            f"positive account id, got {text[:40]!r}"
+        )
+    return value
 
 
 def loop_enabled(env: Mapping[str, str] | None = None) -> bool:
@@ -97,6 +177,13 @@ class LoopConfig:
     account_equity_usd: float = DEFAULT_ACCOUNT_EQUITY_USD
     risk_per_trade_pct: float = DEFAULT_RISK_PER_TRADE_PCT
     owner_id: int = LOCAL_DESK_OWNER_ID
+    # None keeps one combined worst-case cap: today's realized loss plus all
+    # open and reserved stop risk plus the candidate within max_daily_loss_r.
+    # When set, realized loss is capped by max_daily_loss_r and concurrent
+    # open + reserved + candidate stop risk by this, separately.
+    max_open_risk_r: float | None = None
+    # Ledger rows older than this are pruned (0 keeps everything).
+    decision_retention_days: int = DEFAULT_DECISION_RETENTION_DAYS
 
     @property
     def risk_unit_usd(self) -> float:
@@ -104,6 +191,11 @@ class LoopConfig:
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "LoopConfig":
+        """Settings from ``COINBASE_PAPER_LOOP_*``; unset or blank means default.
+
+        Raises ``LoopConfigError`` for a malformed, non-finite or out-of-range
+        value, before any config is built, so a typo can never loosen a cap.
+        """
         env = os.environ if env is None else env
         allow = env.get("COINBASE_PAPER_LOOP_ALLOWLIST")
         allowlist = (
@@ -112,40 +204,59 @@ class LoopConfig:
             else DEFAULT_ALLOWLIST
         )
         mode = (env.get("COINBASE_PAPER_LOOP_MODE") or "").strip().lower() or None
+        if mode is not None and mode not in VALID_MODES:
+            # Refused here, before any ledger write; evaluate_envelope still
+            # rejects an invalid ceiling for configs built directly.
+            raise LoopConfigError(
+                f"COINBASE_PAPER_LOOP_MODE must be one of {', '.join(VALID_MODES)}, "
+                f"got {mode[:40]!r}"
+            )
+        prefix = "COINBASE_PAPER_LOOP_"
+        values = {
+            "cooldown_seconds": _env_non_negative_float(
+                env, prefix + "COOLDOWN_SECONDS", DEFAULT_COOLDOWN_SECONDS
+            ),
+            "max_open_positions": _env_int(
+                env,
+                prefix + "MAX_OPEN_POSITIONS",
+                DEFAULT_MAX_OPEN_POSITIONS,
+                minimum=1,
+            ),
+            "max_daily_loss_r": _env_positive_float(
+                env, prefix + "MAX_DAILY_LOSS_R", DEFAULT_MAX_DAILY_LOSS_R
+            ),
+            "max_order_usd": _env_positive_float(
+                env, prefix + "MAX_ORDER_USD", DEFAULT_MAX_ORDER_USD
+            ),
+            "min_rr": _env_positive_float(env, prefix + "MIN_RR", DEFAULT_MIN_RR),
+            "account_equity_usd": _env_positive_float(
+                env, prefix + "ACCOUNT_EQUITY_USD", DEFAULT_ACCOUNT_EQUITY_USD
+            ),
+            "risk_per_trade_pct": _env_positive_float(
+                env, prefix + "RISK_PER_TRADE_PCT", DEFAULT_RISK_PER_TRADE_PCT
+            ),
+            "owner_id": _env_owner_id(env, prefix + "OWNER_ID"),
+            "max_open_risk_r": _env_optional_positive_float(
+                env, prefix + "MAX_OPEN_RISK_R"
+            ),
+            "decision_retention_days": _env_int(
+                env,
+                "COINBASE_PAPER_DECISION_RETENTION_DAYS",
+                DEFAULT_DECISION_RETENTION_DAYS,
+                minimum=0,
+            ),
+        }
+        account_r = values["account_equity_usd"] * values["risk_per_trade_pct"] / 100.0
+        if not (math.isfinite(account_r) and account_r > 0):
+            raise LoopConfigError(
+                "COINBASE_PAPER_LOOP_ACCOUNT_EQUITY_USD x RISK_PER_TRADE_PCT / 100 "
+                "must give a positive finite account R"
+            )
         return cls(
             mode=mode,
-            kill_switch=_env_flag(env, "COINBASE_PAPER_LOOP_KILL_SWITCH"),
+            kill_switch=_env_flag(env, prefix + "KILL_SWITCH"),
             allowlist=allowlist,
-            cooldown_seconds=_env_number(
-                env, "COINBASE_PAPER_LOOP_COOLDOWN_SECONDS", DEFAULT_COOLDOWN_SECONDS
-            ),
-            max_open_positions=int(
-                _env_number(
-                    env,
-                    "COINBASE_PAPER_LOOP_MAX_OPEN_POSITIONS",
-                    DEFAULT_MAX_OPEN_POSITIONS,
-                )
-            ),
-            max_daily_loss_r=_env_number(
-                env, "COINBASE_PAPER_LOOP_MAX_DAILY_LOSS_R", DEFAULT_MAX_DAILY_LOSS_R
-            ),
-            max_order_usd=_env_number(
-                env, "COINBASE_PAPER_LOOP_MAX_ORDER_USD", DEFAULT_MAX_ORDER_USD
-            ),
-            min_rr=_env_number(env, "COINBASE_PAPER_LOOP_MIN_RR", DEFAULT_MIN_RR),
-            account_equity_usd=_env_number(
-                env,
-                "COINBASE_PAPER_LOOP_ACCOUNT_EQUITY_USD",
-                DEFAULT_ACCOUNT_EQUITY_USD,
-            ),
-            risk_per_trade_pct=_env_number(
-                env,
-                "COINBASE_PAPER_LOOP_RISK_PER_TRADE_PCT",
-                DEFAULT_RISK_PER_TRADE_PCT,
-            ),
-            owner_id=int(
-                _env_number(env, "COINBASE_PAPER_LOOP_OWNER_ID", LOCAL_DESK_OWNER_ID)
-            ),
+            **values,
         )
 
 
@@ -305,21 +416,56 @@ def _ticket_stop_risk_usd(ticket: Mapping[str, Any]) -> float:
     return max(stated, computed)
 
 
+def account_risk_reasons(
+    ticket: Mapping[str, Any], metrics: Mapping[str, Any], config: LoopConfig
+) -> tuple[list[str], dict[str, Any]]:
+    """Loss and exposure caps for a new buy, in one account R.
+
+    ``metrics`` is ``paper_execution_store.account_risk_snapshot`` (or the
+    same figures read inside the caller's write transaction). By default a
+    single worst case applies: today's realized P&L minus every open and
+    reserved stop risk minus the candidate's stop risk must stay within
+    ``max_daily_loss_r``. With ``max_open_risk_r`` set, the realized loss and
+    the concurrent stop risk are capped separately.
+    """
+    unit = config.risk_unit_usd
+    candidate_usd = _ticket_stop_risk_usd(ticket)
+    candidate_r = candidate_usd / unit
+    realized_r = metrics["daily_realized_usd"] / unit
+    exposure_usd = metrics["open_risk_usd"] + candidate_usd
+    exposure_r = exposure_usd / unit
+    worst_case_usd = metrics["daily_realized_usd"] - exposure_usd
+    worst_case_r = worst_case_usd / unit
+    reasons: list[str] = []
+    if config.max_open_risk_r is None:
+        if worst_case_r < -config.max_daily_loss_r - 1e-9:
+            reasons.append("daily_loss_cap_r_exceeded")
+    else:
+        if realized_r <= -config.max_daily_loss_r + 1e-9:
+            reasons.append("daily_loss_cap_r_exceeded")
+        if exposure_r > config.max_open_risk_r + 1e-9:
+            reasons.append("max_open_risk_r_exceeded")
+    detail = {
+        "candidate_risk_usd": round(candidate_usd, 8),
+        "candidate_risk_r": round(candidate_r, 4),
+        "open_and_candidate_risk_r": round(exposure_r, 4),
+        "worst_case_daily_usd": round(worst_case_usd, 8),
+        "worst_case_daily_r": round(worst_case_r, 4),
+        "max_daily_loss_r": config.max_daily_loss_r,
+        "max_open_risk_r": config.max_open_risk_r,
+    }
+    return reasons, detail
+
+
 def _risk_reasons(
     ticket: Mapping[str, Any], metrics: Mapping[str, Any], config: LoopConfig
 ) -> tuple[list[str], dict[str, Any]]:
     """Account-level limits. Every R here is one ``config.risk_unit_usd``."""
     reasons: list[str] = []
-    candidate_usd = _ticket_stop_risk_usd(ticket)
-    candidate_r = candidate_usd / config.risk_unit_usd
-    worst_case_usd = (
-        metrics["daily_realized_usd"] - metrics["open_risk_usd"] - candidate_usd
-    )
-    worst_case_r = worst_case_usd / config.risk_unit_usd
     if metrics["open_positions"] >= config.max_open_positions:
         reasons.append("max_open_positions_reached")
-    if worst_case_r < -config.max_daily_loss_r - 1e-9:
-        reasons.append("daily_loss_cap_r_exceeded")
+    account_reasons, account_detail = account_risk_reasons(ticket, metrics, config)
+    reasons.extend(account_reasons)
     notional = ticket.get("notional_usd")
     if not isinstance(notional, (int, float)) or notional <= 0:
         reasons.append("order_notional_unavailable")
@@ -333,13 +479,43 @@ def _risk_reasons(
         reasons.append("minimum_reward_risk_not_met")
     detail = {
         **metrics,
-        "candidate_risk_usd": round(candidate_usd, 8),
-        "candidate_risk_r": round(candidate_r, 4),
-        "worst_case_daily_usd": round(worst_case_usd, 8),
-        "worst_case_daily_r": round(worst_case_r, 4),
+        **account_detail,
         "rr_exact": float(rr) if rr is not None else None,
     }
     return reasons, detail
+
+
+def posture_at(
+    sentiment_posture: Any,
+    context: Iterable[TradeEvidenceEnvelope],
+    now: float,
+) -> str | None:
+    """The sentiment posture key still usable at ``now``, or ``None``.
+
+    ``now`` is the clock read inside the ledger's write lock. A posture given
+    as ``{"key": ..., "expires_at_ts": ...}`` is withheld once that bound has
+    passed (or when the bound is missing or malformed). Any posture, plain
+    string included, is withheld while the symbol's ``chart_structure``
+    context is no longer fresh at ``now``: the posture was judged against
+    that structure. ``None`` makes autonomous mode fail closed
+    (``circuit_breaker:sentiment_posture_unavailable``).
+    """
+    if isinstance(sentiment_posture, Mapping):
+        key = sentiment_posture.get("key")
+        expires = _safe_ts(sentiment_posture.get("expires_at_ts"))
+        if expires is None or expires <= now:
+            return None
+    else:
+        key = sentiment_posture
+    if not isinstance(key, str) or not key.strip():
+        return None
+    for env in context:
+        if (
+            env.producer == PRODUCER_CHART_STRUCTURE
+            and freshness_rejection(env, now) is not None
+        ):
+            return None
+    return key
 
 
 def evaluate_envelope(
@@ -398,7 +574,14 @@ def evaluate_envelope(
             return reject(stale)
         if product_id not in config.allowlist:
             return reject("symbol_not_allowlisted")
-        prior = state.get("prior")
+        # A staged decision always ends this key. An advisory preview ends it
+        # for advisory replays only: guardian or autonomous re-runs every
+        # current gate on the fresh evidence and stages at most once, and the
+        # preview stays in the ledger as the audit trail.
+        prior = state.get("prior_staged")
+        preview = state.get("prior_preview")
+        if prior is None and preview is not None and mode == "advisory":
+            prior = preview
         if prior:
             return _decision(
                 mode,
@@ -409,6 +592,7 @@ def evaluate_envelope(
                 prior_verdict=prior.get("verdict"),
                 ticket_id=prior.get("ticket_id"),
             )
+        upgrade = {"upgraded_from_decision_id": preview.get("id")} if preview else {}
         last = state.get("last_action_ts")
         if (
             config.cooldown_seconds > 0
@@ -439,7 +623,9 @@ def evaluate_envelope(
             "open_positions": state["metrics"]["open_positions"],
             # Account R, the same unit as the loop's own daily loss cap.
             "daily_realized_r": state["metrics"]["daily_realized_r"],
-            "sentiment_posture": sentiment_posture,
+            # Judged against the in-lock clock, not the one the inputs were
+            # gathered with.
+            "sentiment_posture": posture_at(sentiment_posture, context, now),
             "max_open_positions": config.max_open_positions,
             "max_daily_loss_r": config.max_daily_loss_r,
             "max_order_usd": config.max_order_usd,
@@ -489,6 +675,7 @@ def evaluate_envelope(
             context=context_rows,
             risk=risk,
             ticket=classified,
+            **upgrade,
         )
 
     return store.evaluate_and_record_decision(
@@ -532,6 +719,68 @@ def _record_evaluation_error(
         )
 
 
+def _envelope_fingerprint(envelope: TradeEvidenceEnvelope) -> str:
+    try:
+        text = json.dumps(envelope.to_dict(), sort_keys=True, default=str)
+    except (TypeError, ValueError, RecursionError):
+        text = repr((envelope.producer, envelope.product_id))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _newest_evidence_first(
+    parsed: list[tuple[Any, TradeEvidenceEnvelope | None]],
+) -> list[tuple[Any, TradeEvidenceEnvelope | None]]:
+    """Order each product's actionable envelopes newest ``evidence_cutoff_ts`` first.
+
+    Older evidence listed earlier in a batch must not stage first and then
+    hold fresher evidence back through the cooldown. Envelopes for other
+    products, and invalid or non-actionable ones, keep their positions. Ties
+    break on availability, expiry, then a content hash, so the order never
+    depends on how the caller happened to list them.
+    """
+
+    def rank(item):
+        envelope = item[1]
+
+        def newest(value):
+            return -value if value is not None else math.inf
+
+        return (
+            newest(envelope.evidence_cutoff_ts),
+            newest(envelope.available_at_ts),
+            newest(envelope.expires_at_ts),
+            _envelope_fingerprint(envelope),
+        )
+
+    slots: dict[str, list[int]] = {}
+    for index, (_, envelope) in enumerate(parsed):
+        if envelope is not None and envelope.role == "actionable":
+            slots.setdefault(envelope.product_id, []).append(index)
+    ordered = list(parsed)
+    for indexes in slots.values():
+        if len(indexes) > 1:
+            items = sorted((parsed[i] for i in indexes), key=rank)
+            for index, item in zip(indexes, items):
+                ordered[index] = item
+    return ordered
+
+
+def _prune_ledger(config: LoopConfig, now: float | None, store: Any) -> int | None:
+    """Drop ledger rows older than the retention window; never raises."""
+    days = config.decision_retention_days
+    prune = getattr(store, "prune_decisions", None)
+    if not days or prune is None:
+        return None
+    try:
+        clock = time.time() if now is None else now
+        return prune(config.owner_id, older_than_ts=clock - days * 86400, now=now)
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "[PaperLoop] decision ledger pruning failed", exc_info=True
+        )
+        return None
+
+
 def run_paper_decision_pass(
     envelopes: Iterable[Any],
     *,
@@ -567,7 +816,7 @@ def run_paper_decision_pass(
 
     postures = sentiment_postures if isinstance(sentiment_postures, Mapping) else {}
     decisions = []
-    for raw, envelope in parsed:
+    for raw, envelope in _newest_evidence_first(parsed):
         try:
             product = envelope.product_id if envelope else None
             symbol = product.split("-")[0] if product else None
@@ -584,6 +833,7 @@ def run_paper_decision_pass(
                 raw, exc, config=config, now=now, store=store
             )
         decisions.append(decision)
+    pruned = _prune_ledger(config, now, store)
     counts: dict[str, int] = {}
     for decision in decisions:
         counts[decision["verdict"]] = counts.get(decision["verdict"], 0) + 1
@@ -599,6 +849,7 @@ def run_paper_decision_pass(
             d["ticket_id"] for d in decisions if d.get("ticket") and d.get("ticket_id")
         ],
         "context_envelopes": sum(len(v) for v in context_by_product.values()),
+        "pruned_decisions": pruned,
         "decisions": decisions,
         "order_submitted": False,
         "paper": True,
@@ -607,8 +858,11 @@ def run_paper_decision_pass(
 
 __all__ = [
     "DEFAULT_ALLOWLIST",
+    "DEFAULT_DECISION_RETENTION_DAYS",
     "LOOP_VERSION",
     "LoopConfig",
+    "LoopConfigError",
+    "account_risk_reasons",
     "evaluate_envelope",
     "idempotency_key",
     "loop_enabled",
