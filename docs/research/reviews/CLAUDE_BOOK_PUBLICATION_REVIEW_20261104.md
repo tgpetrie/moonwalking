@@ -2,7 +2,7 @@
 
 Assignment: [CLAUDE_CLOUD_BOOK_REVIEW_20261104.md](../../ai/CLAUDE_CLOUD_BOOK_REVIEW_20261104.md).
 Cloud session, own branch `claude/instant-book-publication-review-20261104`.
-**Pending Codex review; not merged.** Codex's `codex/instant-radar-20261028` is still authoritative.
+**Status (updated 2026-12-08): merged to main on 2026-11-04 as `5ff6a8fb`.** The text below is the original review.
 
 - **Inspected:** tip `3ad47b362a0255f09d3eeb5a322143517df10672`. It contains checkpoint `7671e58`.
 - **Unchanged since `8c51878`:** `instant_book.py` `d5ee7119…`, `instant_publication.py` `db1c7ede…`,
