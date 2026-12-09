@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useHybridLive as useHybridLiveNamed } from "../hooks/useHybridLive";
 import { useDataFeed } from "../hooks/useDataFeed";
+import { useReorderCadence } from "../hooks/useReorderCadence.js";
 import { TableSkeletonRows } from "./TableSkeletonRows";
 import { TokenRowUnified } from "./TokenRowUnified";
 import { normalizeTableRow } from "../lib/adapters";
@@ -40,68 +41,7 @@ const sortByPct3mLosersThenSymbol = (a, b) => {
   return aSym.localeCompare(bSym);
 };
 
-function useReorderCadence(rows, sortFn, ms = REORDER_COMMIT_MS_3M) {
-  const latestRowsRef = useRef(rows);
-  const timerRef = useRef(null);
-  const prevLenRef = useRef(Array.isArray(rows) ? rows.length : 0);
-  const [displayOrder, setDisplayOrder] = useState(() => {
-    const list = Array.isArray(rows) ? [...rows] : [];
-    list.sort(sortFn);
-    return list.map(getRowIdentity).filter(Boolean);
-  });
-
-  const rowsById = useMemo(() => {
-    const map = new Map();
-    (Array.isArray(rows) ? rows : []).forEach((row) => {
-      const id = getRowIdentity(row);
-      if (!id || map.has(id)) return;
-      map.set(id, row);
-    });
-    return map;
-  }, [rows]);
-
-  latestRowsRef.current = Array.isArray(rows) ? rows : [];
-
-  useEffect(() => {
-    const nextRows = Array.isArray(rows) ? rows : [];
-    const nextLen = nextRows.length;
-    const prevLen = prevLenRef.current;
-    prevLenRef.current = nextLen;
-
-    const commit = () => {
-      const snapshot = Array.isArray(latestRowsRef.current) ? latestRowsRef.current : [];
-      const sorted = [...snapshot];
-      sorted.sort(sortFn);
-      setDisplayOrder(sorted.map(getRowIdentity).filter(Boolean));
-    };
-
-    if (nextLen !== prevLen) {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      commit();
-      return;
-    }
-
-    if (timerRef.current) return;
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      commit();
-    }, ms);
-  }, [rows, sortFn, ms]);
-
-  useEffect(() => () => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-  }, []);
-
-  return useMemo(
-    () => displayOrder.map((id) => rowsById.get(id)).filter(Boolean),
-    [displayOrder, rowsById]
-  );
-}
-
-export default function LosersTable3Min({ tokens: tokensProp, loading: loadingProp, warming3m = false, onInfo, onToggleWatchlist, watchlist = [] }) {
+export default function LosersTable3Min({ tokens: tokensProp, loading: loadingProp, frozen = false, warming3m = false, onInfo, onToggleWatchlist, watchlist = [] }) {
   const { has, add, remove } = useWatchlist();
   const { getActiveAlert, getRecentAlerts } = useDataFeed();
   const lastValueRef = useRef(new Map());
@@ -161,7 +101,7 @@ export default function LosersTable3Min({ tokens: tokensProp, loading: loadingPr
         .sort((a, b) => Number(a.change_3m) - Number(b.change_3m)),
     [mapped]
   );
-  const orderedRows = useReorderCadence(filtered, sortByPct3mLosersThenSymbol, REORDER_COMMIT_MS_3M);
+  const orderedRows = useReorderCadence(filtered, sortByPct3mLosersThenSymbol, REORDER_COMMIT_MS_3M, getRowIdentity, frozen);
   const visible = useMemo(
     () => (expanded ? orderedRows.slice(0, MAX_EXPANDED) : orderedRows.slice(0, MAX_BASE)),
     [orderedRows, expanded]
@@ -237,7 +177,8 @@ export default function LosersTable3Min({ tokens: tokensProp, loading: loadingPr
     });
   }, [visible, rankMoveById]);
 
-  const hasData = filtered.length > 0;
+  const hasData = (frozen ? orderedRows.length : filtered.length) > 0;
+  const count = frozen ? orderedRows.length : mapped.length;
 
   const isStarred = (symbol) => {
     if (!symbol) return false;
@@ -339,12 +280,12 @@ export default function LosersTable3Min({ tokens: tokensProp, loading: loadingPr
         </div>
       </div>
 
-      {mapped.length > MAX_BASE && (
+      {count > MAX_BASE && (
         <div className="panel-footer">
           <button className="btn-show-more" onClick={() => setExpanded((s) => !s)}>
             {expanded
               ? "Show less"
-              : `Show more (${Math.min(mapped.length, MAX_EXPANDED) - MAX_BASE} more)`}
+              : `Show more (${Math.min(count, MAX_EXPANDED) - MAX_BASE} more)`}
           </button>
         </div>
       )}
