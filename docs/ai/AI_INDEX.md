@@ -102,4 +102,6 @@ bash scripts/smoke_check.sh
 bash scripts/smoke_sentiment_proxy.sh BTC
 ```
 
-Do not commit or push unless Tom explicitly asks.
+Commit and push only to your own branch (or your turn on a shared feature
+branch). Changes reach `main` only through a pull request. See the
+"Working with other AIs" section of `AGENTS.md`.
