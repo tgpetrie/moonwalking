@@ -217,6 +217,14 @@ describe("DashboardShell industry pulse", () => {
     expect(screen.getByTestId("gainers-rows")).toHaveAttribute("data-frozen", "false");
     expect(screen.getByTestId("losers-rows")).toHaveAttribute("data-frozen", "true");
 
+    // A reconnect can pass through warming before a new board is published.
+    mockDashboard.overrides.warming3m = true;
+    rerender(<DashboardShell />);
+    expect(panels[1]).toHaveAttribute("data-freshness", "warming");
+    expect(screen.getByTestId("gainers-rows")).toHaveAttribute("data-frozen", "false");
+    expect(screen.getByTestId("losers-rows")).toHaveAttribute("data-frozen", "true");
+
+    mockDashboard.overrides.warming3m = false;
     mockDashboard.overrides.threeMinPublishedAt = { gainers: now, losers: now - 37_000 };
     rerender(<DashboardShell />);
     expect(panels[1]).toHaveAttribute("data-freshness", "delayed");

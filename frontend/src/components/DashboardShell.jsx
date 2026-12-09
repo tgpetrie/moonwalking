@@ -252,8 +252,13 @@ function LiveRankingRail({ items = [], onInfo, onExpand }) {
   );
 }
 
-function isBoardFrozen(status) {
-  return status === "stale" || status === "offline";
+function useBoardOrderFrozen(status) {
+  const [wasFrozen, setWasFrozen] = useState(false);
+  // Connecting and warming don't confirm that a frozen board has recovered.
+  const frozen = status === "stale" || status === "offline"
+    || (wasFrozen && status !== "live" && status !== "delayed");
+  if (frozen !== wasFrozen) setWasFrozen(frozen);
+  return frozen;
 }
 
 function BoardEvidenceLine({ summary }) {
@@ -308,6 +313,9 @@ export default function DashboardShell({ onInfo }) {
     gainers3m: deriveFreshness({ ...boardInputs.gainers3m, nowMs }).status,
     losers3m: deriveFreshness({ ...boardInputs.losers3m, nowMs }).status,
   };
+  const ignitionFrozen = useBoardOrderFrozen(boardState.ignition);
+  const gainers3mFrozen = useBoardOrderFrozen(boardState.gainers3m);
+  const losers3mFrozen = useBoardOrderFrozen(boardState.losers3m);
   const boardStats = boardOutcomes?.boards || {};
   const { items: watchlistItems, toggle: toggleWatchlist, isAuthenticated } = useWatchlist();
   const [sentimentSymbol, setSentimentSymbol] = useState(null);
@@ -559,7 +567,7 @@ export default function DashboardShell({ onInfo }) {
                           </div>
                           <GainersTable1Min
                             tokens={gainers1m}
-                            frozen={isBoardFrozen(boardState.ignition)}
+                            frozen={ignitionFrozen}
                             loading={uiLoading}
                             onInfo={onInfoProp}
                             onToggleWatchlist={handleToggleWatchlist}
@@ -584,7 +592,7 @@ export default function DashboardShell({ onInfo }) {
                             </div>
                             <GainersTable3Min
                               tokens={gainers3m}
-                              frozen={isBoardFrozen(boardState.gainers3m)}
+                              frozen={gainers3mFrozen}
                               loading={uiLoading}
                               warming3m={warming3m}
                               onInfo={onInfoProp}
@@ -606,7 +614,7 @@ export default function DashboardShell({ onInfo }) {
                             </div>
                             <LosersTable3Min
                               tokens={losers3m}
-                              frozen={isBoardFrozen(boardState.losers3m)}
+                              frozen={losers3mFrozen}
                               loading={uiLoading}
                               warming3m={warming3m}
                               onInfo={onInfoProp}
