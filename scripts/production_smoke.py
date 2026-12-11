@@ -1,6 +1,6 @@
-"""Check the running Railway service through its public domains, without credentials.
+"""Check the running service through its public domains, without credentials.
 
-This verifies current availability, not which Git commit Railway deployed.
+This verifies current availability, not which Git commit is running.
 """
 
 import json
@@ -34,10 +34,9 @@ def probe(base):
 
 if __name__ == "__main__":
     origins = (
-        "https://bhabit-mooners-production.up.railway.app",
         "https://bhabit.net",
         "https://www.bhabit.net",
     )
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(probe, origins))
-    print("Running service is healthy. Confirm its commit in Railway before accepting a release.")
+    print("Running service is healthy. Confirm its commit on the host before accepting a release.")
