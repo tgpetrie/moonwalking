@@ -59,9 +59,15 @@ vi.mock("./alerts/useHoldingSymbols.js", () => ({ default: () => HELD }));
 vi.mock("./AlertsDock.jsx", () => ({ default: () => null }));
 vi.mock("./AskBhabitPanel.jsx", () => ({ default: () => null }));
 vi.mock("./BoardWrapper.jsx", () => ({ default: ({ children }) => children }));
-vi.mock("./GainersTable1Min.jsx", () => ({ default: () => null }));
-vi.mock("./GainersTable3Min.jsx", () => ({ default: () => null }));
-vi.mock("./LosersTable3Min.jsx", () => ({ default: () => null }));
+vi.mock("./GainersTable1Min.jsx", () => ({
+  default: ({ frozen }) => <div data-testid="ignition-rows" data-frozen={frozen} />,
+}));
+vi.mock("./GainersTable3Min.jsx", () => ({
+  default: ({ frozen }) => <div data-testid="gainers-rows" data-frozen={frozen} />,
+}));
+vi.mock("./LosersTable3Min.jsx", () => ({
+  default: ({ frozen }) => <div data-testid="losers-rows" data-frozen={frozen} />,
+}));
 vi.mock("./WatchlistPanel.jsx", () => ({ default: () => null }));
 vi.mock("./LiveLeaderboard.jsx", () => ({ default: () => null }));
 vi.mock("../mvp/AgentsPage.jsx", () => ({ default: () => <div>Mission Control deck</div> }));
@@ -178,6 +184,9 @@ describe("DashboardShell industry pulse", () => {
     const { container } = render(<DashboardShell />);
     expect(container.querySelector(".bh-status-pill")).toHaveTextContent("OFFLINE");
     expect(container.querySelectorAll('.bh-panel[data-freshness="offline"]')).toHaveLength(3);
+    for (const id of ["ignition-rows", "gainers-rows", "losers-rows"]) {
+      expect(screen.getByTestId(id)).toHaveAttribute("data-frozen", "true");
+    }
     mockDashboard.overrides = {};
   });
 
@@ -200,10 +209,26 @@ describe("DashboardShell industry pulse", () => {
       losers3m: [{ symbol: "ADA", price: 1 }],
       threeMinPublishedAt: { gainers: now, losers: now - 50_000 },
     };
-    const { container } = render(<DashboardShell />);
+    const { container, rerender } = render(<DashboardShell />);
     const panels = container.querySelectorAll(".bh-3m-grid .bh-panel");
     expect(panels[0]).toHaveAttribute("data-freshness", "live");
     expect(panels[1]).toHaveAttribute("data-freshness", "stale");
+    expect(screen.getByTestId("ignition-rows")).toHaveAttribute("data-frozen", "false");
+    expect(screen.getByTestId("gainers-rows")).toHaveAttribute("data-frozen", "false");
+    expect(screen.getByTestId("losers-rows")).toHaveAttribute("data-frozen", "true");
+
+    // A reconnect can pass through warming before a new board is published.
+    mockDashboard.overrides.warming3m = true;
+    rerender(<DashboardShell />);
+    expect(panels[1]).toHaveAttribute("data-freshness", "warming");
+    expect(screen.getByTestId("gainers-rows")).toHaveAttribute("data-frozen", "false");
+    expect(screen.getByTestId("losers-rows")).toHaveAttribute("data-frozen", "true");
+
+    mockDashboard.overrides.warming3m = false;
+    mockDashboard.overrides.threeMinPublishedAt = { gainers: now, losers: now - 37_000 };
+    rerender(<DashboardShell />);
+    expect(panels[1]).toHaveAttribute("data-freshness", "delayed");
+    expect(screen.getByTestId("losers-rows")).toHaveAttribute("data-frozen", "false");
     mockDashboard.overrides = {};
   });
 
