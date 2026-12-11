@@ -72,4 +72,42 @@ describe.each([
     rerender(<Table tokens={fresh} frozen={false} />);
     expect(displayedRows()).toEqual([`ARB ${5 * direction} 30`]);
   });
+
+  it("shows the first rows when they arrive already stale, then holds them", () => {
+    const { rerender } = render(<Table tokens={[]} frozen />);
+    rerender(<Table tokens={[row("SOL", 4 * direction, 10), row("LINK", 2 * direction, 20)]} frozen />);
+    expect(displayedRows()).toEqual([`SOL ${4 * direction} 10`, `LINK ${2 * direction} 20`]);
+
+    rerender(<Table tokens={[row("ARB", 9 * direction, 30)]} frozen />);
+    waitForCadence();
+    expect(displayedRows()).toEqual([`SOL ${4 * direction} 10`, `LINK ${2 * direction} 20`]);
+  });
+
+  it("shows replacement rows at once on thaw when the row count is unchanged", () => {
+    const { rerender } = render(<Table tokens={[row("SOL", 4 * direction, 10)]} />);
+    const next = [row("ARB", 5 * direction, 30)];
+    rerender(<Table tokens={next} frozen />);
+    rerender(<Table tokens={next} frozen={false} />);
+    expect(displayedRows()).toEqual([`ARB ${5 * direction} 30`]);
+  });
+
+  it("restores the held order after the table is remounted while frozen", () => {
+    const orderMemory = { current: null };
+    const initial = [row("SOL", 4 * direction, 10), row("LINK", 2 * direction, 20)];
+    const first = render(<Table tokens={initial} orderMemory={orderMemory} />);
+    first.unmount();
+    render(<Table tokens={[row("ARB", 9 * direction, 30)]} frozen orderMemory={orderMemory} />);
+    expect(displayedRows()).toEqual([`SOL ${4 * direction} 10`, `LINK ${2 * direction} 20`]);
+  });
+});
+
+describe("1M ignition expansion while frozen", () => {
+  afterEach(cleanup);
+
+  it("keeps Show more for retained rows when the stale input shrinks", () => {
+    const many = Array.from({ length: 12 }, (_, i) => row(`C${i}`, 20 - i, i + 1));
+    const { rerender } = render(<GainersTable1Min tokens={many} />);
+    rerender(<GainersTable1Min tokens={[many[0]]} frozen />);
+    expect(screen.getByRole("button", { name: "Show more (4 more)" })).toBeTruthy();
+  });
 });

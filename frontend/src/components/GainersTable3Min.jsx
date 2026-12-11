@@ -40,7 +40,7 @@ const sortByPct3mThenSymbol = (a, b) => {
   return aSym.localeCompare(bSym);
 };
 
-const GainersTable3Min = ({ tokens: tokensProp, loading: loadingProp, frozen = false, warming3m = false, onInfo, onToggleWatchlist, watchlist = [] }) => {
+const GainersTable3Min = ({ tokens: tokensProp, loading: loadingProp, frozen = false, orderMemory, warming3m = false, onInfo, onToggleWatchlist, watchlist = [] }) => {
   // Support both prop-based (new centralized approach) and hook-based (legacy) usage
   const { data, isLoading: hookLoading, getActiveAlert, getRecentAlerts } = useDataFeed();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -90,7 +90,7 @@ const GainersTable3Min = ({ tokens: tokensProp, loading: loadingProp, frozen = f
       .sort((a, b) => b._pct - a._pct);
   }, [data, tokensProp]);
 
-  const orderedRows = useReorderCadence(gainers3m, sortByPct3mThenSymbol, REORDER_COMMIT_MS_3M, getRowIdentity, frozen);
+  const orderedRows = useReorderCadence(gainers3m, sortByPct3mThenSymbol, REORDER_COMMIT_MS_3M, getRowIdentity, frozen, orderMemory);
   const visibleRows = isExpanded ? orderedRows.slice(0, MAX_EXPANDED) : orderedRows.slice(0, MAX_BASE);
   // Chart-structure context for the rows on screen. Display only.
   const structurePostures = useStructurePosture(visibleRows.map((row) => row?.symbol ?? row?.product_id));

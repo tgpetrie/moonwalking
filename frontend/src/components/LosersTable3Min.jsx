@@ -41,7 +41,7 @@ const sortByPct3mLosersThenSymbol = (a, b) => {
   return aSym.localeCompare(bSym);
 };
 
-export default function LosersTable3Min({ tokens: tokensProp, loading: loadingProp, frozen = false, warming3m = false, onInfo, onToggleWatchlist, watchlist = [] }) {
+export default function LosersTable3Min({ tokens: tokensProp, loading: loadingProp, frozen = false, orderMemory, warming3m = false, onInfo, onToggleWatchlist, watchlist = [] }) {
   const { has, add, remove } = useWatchlist();
   const { getActiveAlert, getRecentAlerts } = useDataFeed();
   const lastValueRef = useRef(new Map());
@@ -101,7 +101,7 @@ export default function LosersTable3Min({ tokens: tokensProp, loading: loadingPr
         .sort((a, b) => Number(a.change_3m) - Number(b.change_3m)),
     [mapped]
   );
-  const orderedRows = useReorderCadence(filtered, sortByPct3mLosersThenSymbol, REORDER_COMMIT_MS_3M, getRowIdentity, frozen);
+  const orderedRows = useReorderCadence(filtered, sortByPct3mLosersThenSymbol, REORDER_COMMIT_MS_3M, getRowIdentity, frozen, orderMemory);
   const visible = useMemo(
     () => (expanded ? orderedRows.slice(0, MAX_EXPANDED) : orderedRows.slice(0, MAX_BASE)),
     [orderedRows, expanded]

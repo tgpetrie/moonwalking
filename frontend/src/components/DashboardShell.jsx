@@ -313,6 +313,10 @@ export default function DashboardShell({ onInfo }) {
     gainers3m: deriveFreshness({ ...boardInputs.gainers3m, nowMs }).status,
     losers3m: deriveFreshness({ ...boardInputs.losers3m, nowMs }).status,
   };
+  // Held here so a frozen board keeps its order across workspace views.
+  const ignitionOrder = useRef(null);
+  const gainers3mOrder = useRef(null);
+  const losers3mOrder = useRef(null);
   const ignitionFrozen = useBoardOrderFrozen(boardState.ignition);
   const gainers3mFrozen = useBoardOrderFrozen(boardState.gainers3m);
   const losers3mFrozen = useBoardOrderFrozen(boardState.losers3m);
@@ -568,6 +572,7 @@ export default function DashboardShell({ onInfo }) {
                           <GainersTable1Min
                             tokens={gainers1m}
                             frozen={ignitionFrozen}
+                            orderMemory={ignitionOrder}
                             loading={uiLoading}
                             onInfo={onInfoProp}
                             onToggleWatchlist={handleToggleWatchlist}
@@ -593,6 +598,7 @@ export default function DashboardShell({ onInfo }) {
                             <GainersTable3Min
                               tokens={gainers3m}
                               frozen={gainers3mFrozen}
+                              orderMemory={gainers3mOrder}
                               loading={uiLoading}
                               warming3m={warming3m}
                               onInfo={onInfoProp}
@@ -615,6 +621,7 @@ export default function DashboardShell({ onInfo }) {
                             <LosersTable3Min
                               tokens={losers3m}
                               frozen={losers3mFrozen}
+                              orderMemory={losers3mOrder}
                               loading={uiLoading}
                               warming3m={warming3m}
                               onInfo={onInfoProp}

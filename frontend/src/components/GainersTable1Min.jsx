@@ -129,7 +129,7 @@ const priceOf = (row) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-export default function GainersTable1Min({ tokens: tokensProp, loading: loadingProp, frozen = false, onInfo, onToggleWatchlist, watchlist = [] }) {
+export default function GainersTable1Min({ tokens: tokensProp, loading: loadingProp, frozen = false, orderMemory, onInfo, onToggleWatchlist, watchlist = [] }) {
   // Support both prop-based (new centralized approach) and hook-based (legacy) usage
   const { data, isLoading: hookLoading, getActiveAlert, getRecentAlerts } = useDataFeed();
 
@@ -221,7 +221,8 @@ export default function GainersTable1Min({ tokens: tokensProp, loading: loadingP
   );
   const maxVisible = expanded ? MAX_VISIBLE_EXPANDED : MAX_VISIBLE_COLLAPSED;
 
-  const orderedRows = useReorderCadence(filteredRows, sortByPct1mThenSymbol, COMMIT_MS, getRowIdentity, frozen);
+  const orderedRows = useReorderCadence(filteredRows, sortByPct1mThenSymbol, COMMIT_MS, getRowIdentity, frozen, orderMemory);
+  const rowCount = frozen ? orderedRows.length : filteredRows.length;
   const displayRows = useMemo(() => orderedRows.slice(0, maxVisible), [orderedRows, maxVisible]);
   const displayOrderSignature = useMemo(
     () => displayRows.map((row) => getRowIdentity(row) || "").join("|"),
@@ -523,12 +524,12 @@ export default function GainersTable1Min({ tokens: tokensProp, loading: loadingP
           </div>
         )}
       </div>
-      {filteredRows.length > MAX_VISIBLE_COLLAPSED && (
+      {rowCount > MAX_VISIBLE_COLLAPSED && (
         <div className="panel-footer">
           <button className="btn-show-more" onClick={() => setExpanded((s) => !s)}>
             {expanded
               ? "Show less"
-              : `Show more (${Math.min(filteredRows.length, MAX_VISIBLE_EXPANDED) - MAX_VISIBLE_COLLAPSED} more)`}
+              : `Show more (${Math.min(rowCount, MAX_VISIBLE_EXPANDED) - MAX_VISIBLE_COLLAPSED} more)`}
           </button>
         </div>
       )}
