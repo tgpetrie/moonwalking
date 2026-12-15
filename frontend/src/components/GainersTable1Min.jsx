@@ -2,6 +2,7 @@ import { useMemo, useState, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { motion, AnimatePresence } from "framer-motion";
 import { useDataFeed } from "../hooks/useDataFeed";
+import { useReorderCadence } from "../hooks/useReorderCadence.js";
 import { postureFor, useStructurePosture } from "../hooks/useStructurePosture.js";
 import { TokenRowUnified } from "./TokenRowUnified";
 import { baselineOrNull } from "../utils/num.js";
@@ -128,74 +129,7 @@ const priceOf = (row) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-function useReorderCadence(rows, sortFn, ms = 420) {
-  const latestRowsRef = useRef(rows);
-  const timerRef = useRef(null);
-  const prevLenRef = useRef(Array.isArray(rows) ? rows.length : 0);
-  const [displayOrder, setDisplayOrder] = useState(() => {
-    const list = Array.isArray(rows) ? [...rows] : [];
-    list.sort(sortFn);
-    return list.map(getRowIdentity).filter(Boolean);
-  });
-
-  const rowsById = useMemo(() => {
-    const map = new Map();
-    (Array.isArray(rows) ? rows : []).forEach((row) => {
-      const id = getRowIdentity(row);
-      if (!id) return;
-      if (!map.has(id)) map.set(id, row);
-    });
-    return map;
-  }, [rows]);
-
-  // Always keep the latest snapshot available for the cadence commit.
-  latestRowsRef.current = Array.isArray(rows) ? rows : [];
-
-  useEffect(() => {
-    const nextRows = Array.isArray(rows) ? rows : [];
-    const nextLen = nextRows.length;
-    const prevLen = prevLenRef.current;
-    prevLenRef.current = nextLen;
-
-    const commit = () => {
-      const snapshot = Array.isArray(latestRowsRef.current) ? latestRowsRef.current : [];
-      const sorted = [...snapshot];
-      sorted.sort(sortFn);
-      setDisplayOrder(sorted.map(getRowIdentity).filter(Boolean));
-    };
-
-    // If membership changes (enter/exit), commit immediately so new coins appear quickly.
-    if (nextLen !== prevLen) {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      commit();
-      return;
-    }
-
-    if (timerRef.current) return;
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      commit();
-    }, ms);
-  }, [rows, sortFn, ms]);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-    };
-  }, []);
-
-  return useMemo(
-    () => displayOrder.map((id) => rowsById.get(id)).filter(Boolean),
-    [displayOrder, rowsById]
-  );
-}
-export default function GainersTable1Min({ tokens: tokensProp, loading: loadingProp, onInfo, onToggleWatchlist, watchlist = [] }) {
+export default function GainersTable1Min({ tokens: tokensProp, loading: loadingProp, frozen = false, orderMemory, onInfo, onToggleWatchlist, watchlist = [] }) {
   // Support both prop-based (new centralized approach) and hook-based (legacy) usage
   const { data, isLoading: hookLoading, getActiveAlert, getRecentAlerts } = useDataFeed();
 
@@ -287,7 +221,8 @@ export default function GainersTable1Min({ tokens: tokensProp, loading: loadingP
   );
   const maxVisible = expanded ? MAX_VISIBLE_EXPANDED : MAX_VISIBLE_COLLAPSED;
 
-  const orderedRows = useReorderCadence(filteredRows, sortByPct1mThenSymbol, COMMIT_MS);
+  const orderedRows = useReorderCadence(filteredRows, sortByPct1mThenSymbol, COMMIT_MS, getRowIdentity, frozen, orderMemory);
+  const rowCount = frozen ? orderedRows.length : filteredRows.length;
   const displayRows = useMemo(() => orderedRows.slice(0, maxVisible), [orderedRows, maxVisible]);
   const displayOrderSignature = useMemo(
     () => displayRows.map((row) => getRowIdentity(row) || "").join("|"),
@@ -589,12 +524,12 @@ export default function GainersTable1Min({ tokens: tokensProp, loading: loadingP
           </div>
         )}
       </div>
-      {filteredRows.length > MAX_VISIBLE_COLLAPSED && (
+      {rowCount > MAX_VISIBLE_COLLAPSED && (
         <div className="panel-footer">
           <button className="btn-show-more" onClick={() => setExpanded((s) => !s)}>
             {expanded
               ? "Show less"
-              : `Show more (${Math.min(filteredRows.length, MAX_VISIBLE_EXPANDED) - MAX_VISIBLE_COLLAPSED} more)`}
+              : `Show more (${Math.min(rowCount, MAX_VISIBLE_EXPANDED) - MAX_VISIBLE_COLLAPSED} more)`}
           </button>
         </div>
       )}

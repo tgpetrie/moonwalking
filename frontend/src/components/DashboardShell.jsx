@@ -252,6 +252,15 @@ function LiveRankingRail({ items = [], onInfo, onExpand }) {
   );
 }
 
+function useBoardOrderFrozen(status) {
+  const [wasFrozen, setWasFrozen] = useState(false);
+  // Connecting and warming don't confirm that a frozen board has recovered.
+  const frozen = status === "stale" || status === "offline"
+    || (wasFrozen && status !== "live" && status !== "delayed");
+  if (frozen !== wasFrozen) setWasFrozen(frozen);
+  return frozen;
+}
+
 function BoardEvidenceLine({ summary }) {
   const sampleSize = Number(summary?.sample_size || 0);
   if (!summary || summary?.status !== "measured") {
@@ -285,9 +294,9 @@ export default function DashboardShell({ onInfo }) {
   const BANNER_SPEED = 36;
   // Use centralized data hook with loading states
   const { gainers1m, gainers3m, losers3m, bannerVolume1h, bannerPrice1h, alerts, loading, error, lastUpdated, fatal, coverage, warming, warming3m, staleSeconds, partial, lastGoodTs, alertsMeta, liveRankings, boardOutcomes, lastFetchTs, threeMinPublishedAt } = useDashboardData();
-  // Only the state word per board is stored here; each FreshnessStamp owns its 1s tick,
-  // so rows never re-render from the clock.
-  const [boardFreshness, setBoardFreshness] = useState({ ignition: null, gainers3m: null, losers3m: null });
+  // Stamps own the clock and report status changes, so rows don't re-render on every tick.
+  const [, setFreshnessRevision] = useState(0);
+  const onFreshnessChange = useCallback(() => setFreshnessRevision((revision) => revision + 1), []);
   // With cached rows and no fetch yet this session, age the outage from the cached
   // last-good time so the boards can still reach Offline.
   const fetchMs = Number.isFinite(lastFetchTs) ? lastFetchTs : toEpochMs(lastGoodTs);
@@ -296,16 +305,21 @@ export default function DashboardShell({ onInfo }) {
     gainers3m: { cadence: "3m", hasData: (gainers3m?.length || 0) > 0, loading, warming: warming || warming3m, sourceAgeSeconds: staleSeconds ?? 0, lastSuccessMs: threeMinPublishedAt?.gainers ?? null, lastFetchMs: fetchMs },
     losers3m: { cadence: "3m", hasData: (losers3m?.length || 0) > 0, loading, warming: warming || warming3m, sourceAgeSeconds: staleSeconds ?? 0, lastSuccessMs: threeMinPublishedAt?.losers ?? null, lastFetchMs: fetchMs },
   };
-  // Until a stamp reports (its effect runs after the first paint), derive the state
-  // here so the first render never reads LIVE or drops data-freshness.
+  // Use the same data snapshot for the rows and their freshness so a stale
+  // publish can't reorder the board before the stamp reports the change.
+  const nowMs = Date.now();
   const boardState = {
-    ignition: boardFreshness.ignition ?? deriveFreshness(boardInputs.ignition).status,
-    gainers3m: boardFreshness.gainers3m ?? deriveFreshness(boardInputs.gainers3m).status,
-    losers3m: boardFreshness.losers3m ?? deriveFreshness(boardInputs.losers3m).status,
+    ignition: deriveFreshness({ ...boardInputs.ignition, nowMs }).status,
+    gainers3m: deriveFreshness({ ...boardInputs.gainers3m, nowMs }).status,
+    losers3m: deriveFreshness({ ...boardInputs.losers3m, nowMs }).status,
   };
-  const onIgnitionFreshness = useCallback((s) => setBoardFreshness((p) => (p.ignition === s ? p : { ...p, ignition: s })), []);
-  const onGainers3mFreshness = useCallback((s) => setBoardFreshness((p) => (p.gainers3m === s ? p : { ...p, gainers3m: s })), []);
-  const onLosers3mFreshness = useCallback((s) => setBoardFreshness((p) => (p.losers3m === s ? p : { ...p, losers3m: s })), []);
+  // Held here so a frozen board keeps its order across workspace views.
+  const ignitionOrder = useRef(null);
+  const gainers3mOrder = useRef(null);
+  const losers3mOrder = useRef(null);
+  const ignitionFrozen = useBoardOrderFrozen(boardState.ignition);
+  const gainers3mFrozen = useBoardOrderFrozen(boardState.gainers3m);
+  const losers3mFrozen = useBoardOrderFrozen(boardState.losers3m);
   const boardStats = boardOutcomes?.boards || {};
   const { items: watchlistItems, toggle: toggleWatchlist, isAuthenticated } = useWatchlist();
   const [sentimentSymbol, setSentimentSymbol] = useState(null);
@@ -550,13 +564,15 @@ export default function DashboardShell({ onInfo }) {
                             <div className="board-section-title board-section-title--center">IGNITION (1M)</div>
                             <FreshnessStamp
                               {...boardInputs.ignition}
-                              onStatusChange={onIgnitionFreshness}
+                              onStatusChange={onFreshnessChange}
                               className="board-section-freshness"
                             />
                             <BoardEvidenceLine summary={boardStats.ignition_1m} />
                           </div>
                           <GainersTable1Min
                             tokens={gainers1m}
+                            frozen={ignitionFrozen}
+                            orderMemory={ignitionOrder}
                             loading={uiLoading}
                             onInfo={onInfoProp}
                             onToggleWatchlist={handleToggleWatchlist}
@@ -574,13 +590,15 @@ export default function DashboardShell({ onInfo }) {
                               <div className="board-section-title board-section-title--center">CONFIRMATION · GAINERS (3M)</div>
                               <FreshnessStamp
                                 {...boardInputs.gainers3m}
-                                onStatusChange={onGainers3mFreshness}
+                                onStatusChange={onFreshnessChange}
                                 className="board-section-freshness"
                               />
                               <BoardEvidenceLine summary={boardStats.confirmation_3m_up} />
                             </div>
                             <GainersTable3Min
                               tokens={gainers3m}
+                              frozen={gainers3mFrozen}
+                              orderMemory={gainers3mOrder}
                               loading={uiLoading}
                               warming3m={warming3m}
                               onInfo={onInfoProp}
@@ -595,13 +613,15 @@ export default function DashboardShell({ onInfo }) {
                               <div className="board-section-title board-section-title--center">CONFIRMATION · LOSERS (3M)</div>
                               <FreshnessStamp
                                 {...boardInputs.losers3m}
-                                onStatusChange={onLosers3mFreshness}
+                                onStatusChange={onFreshnessChange}
                                 className="board-section-freshness"
                               />
                               <BoardEvidenceLine summary={boardStats.confirmation_3m_down} />
                             </div>
                             <LosersTable3Min
                               tokens={losers3m}
+                              frozen={losers3mFrozen}
+                              orderMemory={losers3mOrder}
                               loading={uiLoading}
                               warming3m={warming3m}
                               onInfo={onInfoProp}

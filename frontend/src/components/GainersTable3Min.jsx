@@ -1,6 +1,7 @@
 import { useMemo, useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useDataFeed } from "../hooks/useDataFeed";
+import { useReorderCadence } from "../hooks/useReorderCadence.js";
 import { useHybridLive as useHybridLiveNamed } from "../hooks/useHybridLive";
 import { TokenRowUnified } from "./TokenRowUnified";
 import { TableSkeletonRows } from "./TableSkeletonRows";
@@ -39,68 +40,7 @@ const sortByPct3mThenSymbol = (a, b) => {
   return aSym.localeCompare(bSym);
 };
 
-function useReorderCadence(rows, sortFn, ms = REORDER_COMMIT_MS_3M) {
-  const latestRowsRef = useRef(rows);
-  const timerRef = useRef(null);
-  const prevLenRef = useRef(Array.isArray(rows) ? rows.length : 0);
-  const [displayOrder, setDisplayOrder] = useState(() => {
-    const list = Array.isArray(rows) ? [...rows] : [];
-    list.sort(sortFn);
-    return list.map(getRowIdentity).filter(Boolean);
-  });
-
-  const rowsById = useMemo(() => {
-    const map = new Map();
-    (Array.isArray(rows) ? rows : []).forEach((row) => {
-      const id = getRowIdentity(row);
-      if (!id || map.has(id)) return;
-      map.set(id, row);
-    });
-    return map;
-  }, [rows]);
-
-  latestRowsRef.current = Array.isArray(rows) ? rows : [];
-
-  useEffect(() => {
-    const nextRows = Array.isArray(rows) ? rows : [];
-    const nextLen = nextRows.length;
-    const prevLen = prevLenRef.current;
-    prevLenRef.current = nextLen;
-
-    const commit = () => {
-      const snapshot = Array.isArray(latestRowsRef.current) ? latestRowsRef.current : [];
-      const sorted = [...snapshot];
-      sorted.sort(sortFn);
-      setDisplayOrder(sorted.map(getRowIdentity).filter(Boolean));
-    };
-
-    if (nextLen !== prevLen) {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      commit();
-      return;
-    }
-
-    if (timerRef.current) return;
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      commit();
-    }, ms);
-  }, [rows, sortFn, ms]);
-
-  useEffect(() => () => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-  }, []);
-
-  return useMemo(
-    () => displayOrder.map((id) => rowsById.get(id)).filter(Boolean),
-    [displayOrder, rowsById]
-  );
-}
-
-const GainersTable3Min = ({ tokens: tokensProp, loading: loadingProp, warming3m = false, onInfo, onToggleWatchlist, watchlist = [] }) => {
+const GainersTable3Min = ({ tokens: tokensProp, loading: loadingProp, frozen = false, orderMemory, warming3m = false, onInfo, onToggleWatchlist, watchlist = [] }) => {
   // Support both prop-based (new centralized approach) and hook-based (legacy) usage
   const { data, isLoading: hookLoading, getActiveAlert, getRecentAlerts } = useDataFeed();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -150,7 +90,7 @@ const GainersTable3Min = ({ tokens: tokensProp, loading: loadingProp, warming3m 
       .sort((a, b) => b._pct - a._pct);
   }, [data, tokensProp]);
 
-  const orderedRows = useReorderCadence(gainers3m, sortByPct3mThenSymbol, REORDER_COMMIT_MS_3M);
+  const orderedRows = useReorderCadence(gainers3m, sortByPct3mThenSymbol, REORDER_COMMIT_MS_3M, getRowIdentity, frozen, orderMemory);
   const visibleRows = isExpanded ? orderedRows.slice(0, MAX_EXPANDED) : orderedRows.slice(0, MAX_BASE);
   // Chart-structure context for the rows on screen. Display only.
   const structurePostures = useStructurePosture(visibleRows.map((row) => row?.symbol ?? row?.product_id));
@@ -224,7 +164,7 @@ const GainersTable3Min = ({ tokens: tokensProp, loading: loadingProp, warming3m 
       return { row, priceChanged, pctChanged, rankDelta: key ? rankMoveById?.[key] ?? 0 : 0 };
     });
   }, [visibleRows, rankMoveById]);
-  const count = gainers3m.length;
+  const count = frozen ? orderedRows.length : gainers3m.length;
   const hasData = count > 0;
 
   // Loading skeleton state
