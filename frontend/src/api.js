@@ -285,6 +285,9 @@ export const rejectAgentProposal = (id) =>
 
 export const fetchAgentAutonomy = () => ownerRequest("/api/agents/autonomy");
 
+/** GET /api/paper-loop/summary: decisions, paper positions and net results. Read only. */
+export const fetchPaperLoopSummary = () => ownerRequest("/api/paper-loop/summary");
+
 /**
  * POST /api/agents/run-cycle-pass → { status: "ok" | "skipped", reason,
  * proposals, compounding_summary, cycle_scan }. Runs the Cycle Strategist and

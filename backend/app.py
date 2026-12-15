@@ -13275,14 +13275,140 @@ def _stop_paper_loop_feed(timeout=5.0):
         return False
 
 
+_PAPER_LOOP_TICK_SECONDS = 60.0
+_PAPER_LOOP_TICKER = None
+_PAPER_LOOP_TICKER_LOCK = threading.Lock()
+_PAPER_LOOP_TICK_LAST = None
+_PAPER_LOOP_LAST_EVIDENCE = None
+
+
+def _paper_loop_tick(env=None, now=None):
+    """One unattended pass: decide on the feed's evidence, then fill and close.
+
+    Paper only. Uses the configured loop owner, so it needs no request or
+    login. A cold feed or a failed step is reported in the result and logged;
+    it never raises.
+    """
+    import paper_broker
+    import paper_decision_loop
+    from agents.runner import run_paper_loop_pass
+
+    env = os.environ if env is None else env
+    if not paper_decision_loop.loop_enabled(env):
+        return None
+    try:
+        config = paper_decision_loop.LoopConfig.from_env(env)
+    except paper_decision_loop.LoopConfigError:
+        return {"status": "invalid_config"}
+    global _PAPER_LOOP_LAST_EVIDENCE
+    result = {"order_submitted": False}
+    context = {}
+    try:
+        result["inputs"] = _paper_loop_inputs({"id": config.owner_id}, context)
+        # The feed publishes once per candle close. Deciding again on the same
+        # evidence would only log duplicates every minute.
+        evidence = tuple(
+            sorted(
+                (
+                    str(item.get("product_id")),
+                    str(item.get("producer")),
+                    str(item.get("evidence_cutoff_ts")),
+                )
+                for item in context.get("trade_evidence") or []
+                if isinstance(item, dict)
+            )
+        )
+        if evidence and evidence == _PAPER_LOOP_LAST_EVIDENCE:
+            result["decisions"] = {"status": "unchanged", "order_submitted": False}
+        else:
+            result["decisions"] = run_paper_loop_pass(context, env=env)
+            _PAPER_LOOP_LAST_EVIDENCE = evidence or None
+    except Exception:
+        logging.exception("[PaperLoop] decision pass failed")
+        result["decisions"] = {"status": "error"}
+    try:
+        result["broker"] = paper_broker.run_broker_pass(
+            config.owner_id,
+            _paper_loop_fetch_candles,
+            closed_filter=_closed_candles,
+            now=now,
+        )
+    except Exception:
+        logging.exception("[PaperLoop] broker pass failed")
+        result["broker"] = {"status": "error"}
+    return result
+
+
+def _paper_loop_ticker_run(stop):
+    global _PAPER_LOOP_TICK_LAST
+    while not stop.wait(_PAPER_LOOP_TICK_SECONDS):
+        try:
+            outcome = _paper_loop_tick()
+            if outcome is not None:
+                _PAPER_LOOP_TICK_LAST = {"at": time.time(), **outcome}
+        except Exception:
+            logging.exception("[PaperLoop] tick failed")
+
+
+def _maybe_start_paper_loop_ticker():
+    """Run the paper loop on a timer while it is enabled (off by default)."""
+    global _PAPER_LOOP_TICKER
+    import paper_decision_loop
+
+    if _is_test_runtime() or not paper_decision_loop.loop_enabled():
+        return
+    with _PAPER_LOOP_TICKER_LOCK:
+        if _PAPER_LOOP_TICKER is not None and _PAPER_LOOP_TICKER[0].is_alive():
+            return
+        stop = threading.Event()
+        thread = threading.Thread(
+            target=_paper_loop_ticker_run,
+            args=(stop,),
+            name="paper-loop-ticker",
+            daemon=True,
+        )
+        _PAPER_LOOP_TICKER = (thread, stop)
+        thread.start()
+
+
 def _maybe_start_paper_loop_feed():
     feed = _PAPER_LOOP_FEED
     if _is_test_runtime() or (feed is not None and feed.running):
+        _maybe_start_paper_loop_ticker()
         return
     try:
         _start_paper_loop_feed()
+        _maybe_start_paper_loop_ticker()
     except Exception:
         logging.exception("[PaperLoopFeed] could not start")
+
+
+@app.get("/api/paper-loop/summary")
+def paper_loop_summary():
+    """Read-only: the paper loop's recent decisions, positions and net results."""
+    user, error = _require_portfolio_owner(allow_local_desk=True)
+    if error:
+        return error
+    import paper_broker
+    import paper_decision_loop
+    import paper_execution_store
+
+    limit = min(max(request.args.get("limit", default=50, type=int) or 50, 1), 200)
+    enabled = paper_decision_loop.loop_enabled()
+    body = {
+        "status": "live",
+        "paper": True,
+        "order_submitted": False,
+        "enabled": enabled,
+        "mode": paper_execution_store.get_mode(user["id"]),
+        "kill_switch": paper_execution_store.get_loop_kill_switch(user["id"]),
+        "feed_running": bool(_PAPER_LOOP_FEED is not None and _PAPER_LOOP_FEED.running),
+        "last_tick": _PAPER_LOOP_TICK_LAST,
+        "performance": paper_broker.performance_summary(user["id"]),
+        "positions": paper_execution_store.list_positions(user["id"], limit=limit),
+        "decisions": paper_execution_store.list_decisions(user["id"], limit=limit),
+    }
+    return _private_json(body)
 
 
 def _paper_loop_inputs(user, context):

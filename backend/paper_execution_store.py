@@ -89,6 +89,7 @@ def _connect():
             """
         )
         _migrate_decision_indexes(conn)
+        _migrate_fees_column(conn)
         with conn:
             yield conn
     finally:
@@ -106,6 +107,23 @@ _DECISION_INDEXES = {
         "verdict IN ('staged_for_approval', 'auto_approved_paper')"
     ),
 }
+
+
+def _migrate_fees_column(conn):
+    """Add the paper fees column to ledgers created before it existed."""
+    columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(paper_execution_positions)")
+    }
+    if "fees_usd" in columns:
+        return
+    try:
+        conn.execute(
+            "ALTER TABLE paper_execution_positions "
+            "ADD COLUMN fees_usd REAL NOT NULL DEFAULT 0"
+        )
+        conn.commit()
+    except sqlite3.OperationalError:
+        conn.rollback()  # another connection added it first
 
 
 def _migrate_decision_indexes(conn):
@@ -288,6 +306,18 @@ def list_open_positions(owner_id):
         }
         for row in rows
     ]
+
+
+def list_positions(owner_id, *, limit=500):
+    """All paper positions, newest first, open and closed, with fees and net R."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT ticket_id, product_id, quantity, entry_price, risk_usd, opened_ts, "
+            "closed_ts, exit_price, realized_r, fees_usd FROM paper_execution_positions "
+            "WHERE owner_id=? ORDER BY opened_ts DESC, ticket_id LIMIT ?",
+            (owner_id, int(limit)),
+        ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def stage_evaluated_ticket(
@@ -494,7 +524,7 @@ def _loop_risk_metrics(conn, owner_id, now, risk_unit_usd):
         open_count += 1
         open_risk_usd += _reserved_risk_usd(ticket, risk_unit_usd)
     realized_usd = conn.execute(
-        "SELECT COALESCE(SUM((exit_price - entry_price) * quantity), 0) "
+        "SELECT COALESCE(SUM((exit_price - entry_price) * quantity - fees_usd), 0) "
         "FROM paper_execution_positions "
         "WHERE owner_id=? AND closed_ts>=? AND closed_ts<?",
         (owner_id, day_start, day_start + 86400),
@@ -763,8 +793,29 @@ def _positive_number(value, name):
     return float(value)
 
 
-def fill_ticket(owner_id, ticket_id, price, *, now=None):
+def _fee_number(value, name):
+    if value is None:
+        return 0.0
+    number = _finite(value)
+    if number is None or number < 0:
+        raise ValueError(f"{name} must be a finite number of zero or more")
+    return number
+
+
+def fill_ticket(
+    owner_id,
+    ticket_id,
+    price,
+    *,
+    now=None,
+    fee_usd=0.0,
+    price_source="operator_supplied_paper_fill",
+    details=None,
+):
+    """Fill an approved buy ticket. ``fee_usd`` is the entry fee, counted
+    against the trade's realized R; ``details`` are recorded on the ticket."""
     price = _positive_number(price, "fill_price")
+    fee_usd = _fee_number(fee_usd, "fee_usd")
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         # Read the clock only once the write lock is ours (see approve_ticket).
@@ -794,7 +845,7 @@ def fill_ticket(owner_id, ticket_id, price, *, now=None):
             )
         filled_ts = int(now)
         conn.execute(
-            "INSERT INTO paper_execution_positions(ticket_id,owner_id,product_id,quantity,entry_price,risk_usd,opened_ts) VALUES(?,?,?,?,?,?,?)",
+            "INSERT INTO paper_execution_positions(ticket_id,owner_id,product_id,quantity,entry_price,risk_usd,opened_ts,fees_usd) VALUES(?,?,?,?,?,?,?,?)",
             (
                 ticket_id,
                 owner_id,
@@ -803,12 +854,15 @@ def fill_ticket(owner_id, ticket_id, price, *, now=None):
                 price,
                 quantity * (price - stop),
                 filled_ts,
+                fee_usd,
             ),
         )
         ticket["status"] = "filled_paper"
         ticket["fill_price"] = price
         ticket["filled_ts"] = filled_ts
-        ticket["fill_price_source"] = "operator_supplied_paper_fill"
+        ticket["entry_fee_usd"] = fee_usd
+        ticket["fill_price_source"] = price_source
+        ticket.update(details or {})
         conn.execute(
             "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
             (_dump_ticket(ticket), owner_id, ticket_id),
@@ -816,8 +870,20 @@ def fill_ticket(owner_id, ticket_id, price, *, now=None):
         return ticket
 
 
-def close_position(owner_id, ticket_id, price, *, now=None):
+def close_position(
+    owner_id,
+    ticket_id,
+    price,
+    *,
+    now=None,
+    fee_usd=0.0,
+    price_source="operator_supplied_paper_fill",
+    details=None,
+):
+    """Close a position. ``fee_usd`` is the exit fee; realized R is net of it
+    and of the entry fee recorded when the ticket was filled."""
     price = _positive_number(price, "exit_price")
+    fee_usd = _fee_number(fee_usd, "fee_usd")
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         # Read after the lock, so closed_ts lands in the UTC day it closed in.
@@ -830,11 +896,14 @@ def close_position(owner_id, ticket_id, price, *, now=None):
             raise LookupError("Paper position not found")
         if row["closed_ts"] is not None:
             raise ValueError("Paper position already closed")
-        realized = (price - row["entry_price"]) * row["quantity"] / row["risk_usd"]
+        total_fees = float(row["fees_usd"] or 0.0) + fee_usd
+        realized = ((price - row["entry_price"]) * row["quantity"] - total_fees) / row[
+            "risk_usd"
+        ]
         closed_ts = int(now)
         conn.execute(
-            "UPDATE paper_execution_positions SET closed_ts=?, exit_price=?, realized_r=? WHERE owner_id=? AND ticket_id=?",
-            (closed_ts, price, realized, owner_id, ticket_id),
+            "UPDATE paper_execution_positions SET closed_ts=?, exit_price=?, realized_r=?, fees_usd=? WHERE owner_id=? AND ticket_id=?",
+            (closed_ts, price, realized, total_fees, owner_id, ticket_id),
         )
         ticket = _load_ticket(
             conn.execute(
@@ -847,8 +916,10 @@ def close_position(owner_id, ticket_id, price, *, now=None):
             exit_price=price,
             realized_r=realized,
             closed_ts=closed_ts,
-            exit_price_source="operator_supplied_paper_fill",
+            fees_usd=total_fees,
+            exit_price_source=price_source,
         )
+        ticket.update(details or {})
         conn.execute(
             "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
             (_dump_ticket(ticket), owner_id, ticket_id),
@@ -875,6 +946,7 @@ def approve_ticket(owner_id, ticket_id, *, now=None):
         if ticket_expired(ticket, now):
             raise ValueError("Paper ticket evidence has expired; it cannot be approved")
         ticket["status"] = "approved_paper"
+        ticket["approved_ts"] = int(now)
         conn.execute(
             "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
             (_dump_ticket(ticket), owner_id, ticket_id),
