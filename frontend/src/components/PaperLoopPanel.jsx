@@ -6,6 +6,7 @@ const VERDICT_LABEL = {
   previewed: "Previewed",
   staged_for_approval: "Staged for approval",
   auto_approved_paper: "Auto-approved (paper)",
+  no_setup: "No setup",
   duplicate: "Duplicate",
   rejected: "Skipped",
   blocked: "Blocked",
