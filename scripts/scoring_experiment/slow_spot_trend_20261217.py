@@ -376,7 +376,9 @@ def simulate(rule, series, signals, period, cost, *, caps=True):
                 reason = (
                     "max_open"
                     if len(held) >= MAX_OPEN
-                    else "daily_2r" if worst < -MAX_DAILY_LOSS_R * R_USD - 1e-9 else None
+                    else (
+                        "daily_2r" if worst < -MAX_DAILY_LOSS_R * R_USD - 1e-9 else None
+                    )
                 )
                 if reason:
                     blocked[reason] = blocked.get(reason, 0) + 1

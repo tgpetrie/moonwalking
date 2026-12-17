@@ -1,10 +1,17 @@
 # Slow long-only spot rules: results, 2026-12-17
 
+**Closed. Don't tune these rules on this data. Any new or adjusted rule needs data after 2026-12-17.**
+
 **No rule passes.** None of the three showed an edge that can be told apart from
 luck, and all three lost money in the 12-month holdout. Nothing here supports
 live trading, or replacing the current paper rule with one of these.
 
 Protocol, committed first: [SLOW_SPOT_TREND_PROTOCOL_20261217.md](SLOW_SPOT_TREND_PROTOCOL_20261217.md).
+**R3's account result was not independently recalculated.** Separately written code
+reproduced every R1 and R2 trade. For R3 (the 4h pullback), only the entry signals
+have an independent check; its trades, net R, profit and drawdown come from the main
+script alone.
+
 Full output: [HISTORICAL.json](results/slow_spot_trend_20261217/HISTORICAL.json),
 [HOLDOUT.json](results/slow_spot_trend_20261217/HOLDOUT.json).
 
@@ -121,10 +128,13 @@ Historical trades opened in sideways quarters lost on average under every rule: 
   panel exactly on 1,752 shared days per coin. The late-2026 fall was confirmed
   against current Kraken prices.
 - **Second calculation:** separately written code reproduced every R1 and R2 trade
-  (73, 53, 2 and 6) with the same dates and net R. R3's signals have an independent
-  test, but its account replay has not been recalculated separately.
-- 30 synthetic tests pass. The formatter Black is not installed in the project
-  environment, so it was not run.
+  (73, 53, 2 and 6) with the same dates and net R. **R3's account result was not
+  independently recalculated**; only its entry signals have a separate test.
+- 30 synthetic tests pass.
+- **Formatting after scoring:** both periods were scored with the script at commit
+  `39c0cda5`, whose hash is in both result files. Black 24.8.0 then added one pair of
+  parentheses. The parsed code is identical, so nothing was rescored, but the current
+  file's hash no longer matches the recorded one.
 
 ## Reproduce
 
