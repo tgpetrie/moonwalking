@@ -95,8 +95,15 @@ class Fetcher:
         self.kwargs = series_kwargs
         self.lag_15m = 0
         self.fail = set()
+        self.test_thread = threading.current_thread()
 
     def __call__(self, product_id, granularity=60, count=70):
+        # Once another test file has started the app's background updaters,
+        # they fetch through this same function from their own pool threads.
+        # Only the test itself and the loop's feed worker are the paper loop.
+        thread = threading.current_thread()
+        if thread is not self.test_thread and thread.name != "paper-loop-feed":
+            return None
         self.calls.append((product_id, granularity, count))
         if granularity in self.fail:
             return None
@@ -384,6 +391,18 @@ def test_disabled_loop_starts_no_worker_and_does_no_extra_work(desk, monkeypatch
     assert "paper_decision_loop" not in body and "paper_loop_inputs" not in body
     assert desk["fetcher"].calls == []
     assert desk["sentiment"].cached == []
+
+
+def test_background_updaters_are_not_counted_as_paper_loop_fetches():
+    fetcher, results = Fetcher(), []
+    updater = threading.Thread(
+        target=lambda: results.append(fetcher("AAA-USD", granularity=60))
+    )
+    updater.start()
+    updater.join(5)
+    assert results == [None] and fetcher.calls == []
+    assert fetcher("BTC-USD", granularity=900)
+    assert fetcher.calls == [("BTC-USD", 900, 70)]
 
 
 def test_misconfigured_loop_starts_no_worker(desk, monkeypatch):
