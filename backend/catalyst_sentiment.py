@@ -445,28 +445,41 @@ _LOOK_BACK = re.compile(
 )
 # Wording that ties the story to now. Any of it keeps the warning.
 _CURRENT = re.compile(
-    r"\b(?:again|today|tonight|yesterday|now|just|breaking|latest|new|another"
-    r"|fresh|ongoing|since|this (?:week|month|year|morning)|hours? ago|days? ago)\b",
+    r"\b(?:again|today|tonight|yesterday|overnight|now|just|breaking|latest|new"
+    r"|another|fresh|ongoing|since|(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+    r"|this (?:week|weekend|month|year|morning|afternoon|evening)"
+    r"|last (?:night|week|weekend|month)"
+    r"|(?:moments?|seconds?|minutes?|hours?|days?|weeks?|months?) ago)\b",
     re.I,
 )
-_YEAR = re.compile(r"(?<![\d$,.])(?:20[0-3]\d)(?![\d,])")
-_SEVERE = "|".join(f"(?:{NEGATIVE_CATALYSTS[tag]})" for tag in sorted(SEVERE_NEGATIVE))
-_SEVERE_RE = re.compile(_SEVERE, re.I)
+# A comma only rules a year out inside a grouped number such as 2019,500.
+_YEAR = re.compile(r"(?<![\d$,.])20[0-3]\d(?!\d|,\d)")
+_SEVERE_RE = re.compile(
+    "|".join(NEGATIVE_CATALYSTS[tag] for tag in sorted(SEVERE_NEGATIVE)), re.I
+)
 _MONTH = (
     r"(?:January|February|March|April|May|June|July|August|September|October"
     r"|November|December)"
 )
-# The severe event itself is what happened back then: "On May 7, 2019, hackers
-# ..." opening a sentence, or "looking back at the 2014 Mt. Gox hack".
-_DATED_EVENT = re.compile(
-    rf"(?:^|[.!?:]\s+|\b20\d\d\s+)(?:On {_MONTH} \d{{1,2}}, |In )(?P<y1>20\d\d), "
-    rf"[^.!?,;:]{{0,40}}?(?i:{_SEVERE})"
-    rf"|(?i:looking back (?:at|on) the )(?P<y2>20\d\d) "
-    rf"[^!?,;:]{{0,30}}?(?i:{_SEVERE})"
+# Only a short name for who it happened to: "Mt. Gox bitcoin", "BTC exchange". Any
+# other wording in between could be about something else that year.
+_NAMES = (
+    r"(?:(?:[A-Z][\w.]*|exchange|bridge|wallet|protocol) ){0,2}(?:(?:bitcoin|crypto) )?"
 )
-# A repeat mention of it: "... stole 7,000 BTC from Binance in 2019". "Founded
-# in 2019" dates something else, so a participle before "in" does not count.
-_THEN_IN_YEAR = re.compile(r"(?:[^.!?,;:]|,(?=\d)){0,60}?(?<!ed) in (20\d\d)\b", re.I)
+# What may stand before a severe word that is dated to the past: a sentence
+# opening "On May 7, 2019, " or "In 2014, ", or "looking back at the 2014 ".
+_DATED_BEFORE = re.compile(
+    rf"(?:(?:^|[.!?:]\s+|\b20\d\d\s+)(?:On {_MONTH} \d{{1,2}}, |In )20\d\d, {_NAMES}"
+    r"(?:(?:was|were|got|filed for|declared) )?"
+    rf"|(?i:\blooking back (?:at|on) the )20\d\d {_NAMES})$"
+)
+# What may follow one: "hack of 2019", or "hackers stole 7,000 BTC from Binance
+# in 2019". "In 2019-style attack" dates nothing.
+_DATED_AFTER = re.compile(
+    r" (?:of|in) 20\d\d(?=\s*(?:$|[.,:;!?]))"
+    r"|(?i: stole )(?:[^.!?,;:]|,(?=\d)){1,30}?(?i: from )"
+    rf"{_NAMES}in 20\d\d(?![-\w])"
+)
 
 
 def is_look_back(text: str, published_ts: float | None) -> bool:
@@ -484,15 +497,12 @@ def is_look_back(text: str, published_ts: float | None) -> bool:
     published = datetime.fromtimestamp(published_ts, timezone.utc).year
     if any(int(year) >= published for year in _YEAR.findall(text)):
         return False
-    dated = list(_DATED_EVENT.finditer(text))
-    years = {match["y1"] or match["y2"] for match in dated}
-    for word in _SEVERE_RE.finditer(text):
-        if any(match.start() <= word.start() < match.end() for match in dated):
-            continue
-        then = _THEN_IN_YEAR.match(text, word.end())
-        if then is None or then[1] not in years:
-            return False
-    return bool(dated)
+    severe = list(_SEVERE_RE.finditer(text))
+    return bool(severe) and all(
+        _DATED_BEFORE.search(text[: word.start()])
+        or _DATED_AFTER.match(text, word.end())
+        for word in severe
+    )
 
 
 def classify_catalyst(text: str) -> dict[str, Any]:
