@@ -13147,11 +13147,11 @@ def _trusted_sentiment_posture(summary, sources, structure):
     """The trust policy for an autonomous sentiment posture key, or ``None``.
 
     A negative catalyst always vetoes. Otherwise every mandatory source (all
-    but ``fear_greed`` and ``optional_news:*``) must be ``ok`` and the chart
+    but ``fear_greed``, ``optional_news:*`` and Reddit) must be ``ok`` and the chart
     structure must carry 15m, 1h and 4h reads. ``structure`` may be a mapping
     or a zero-argument callable, which is only called once the feeds pass.
     """
-    from catalyst_sentiment import structure_sentiment_posture
+    from catalyst_sentiment import is_mandatory_source, structure_sentiment_posture
 
     summary = summary if isinstance(summary, dict) else {}
     if summary.get("severe_negative") or summary.get("negative_catalyst_risk"):
@@ -13159,7 +13159,7 @@ def _trusted_sentiment_posture(summary, sources, structure):
     required = {
         name: state
         for name, state in (sources or {}).items()
-        if name != "fear_greed" and not name.startswith("optional_news:")
+        if is_mandatory_source(name)
     }
     if not required or not all(
         isinstance(source, dict) and source.get("status") == "ok"
@@ -13178,12 +13178,14 @@ def _trusted_sentiment_posture(summary, sources, structure):
 def _mandatory_sentiment_fresh_until(sources):
     """Earliest ``fresh_until`` across the mandatory sources, or ``None``.
 
-    The same sources the trust policy requires (all but ``fear_greed`` and
-    ``optional_news:*``). ``None`` when any of them has no finite bound.
+    The same sources the trust policy requires (``is_mandatory_source``).
+    ``None`` when any of them has no finite bound.
     """
+    from catalyst_sentiment import is_mandatory_source
+
     bounds = []
     for name, state in (sources or {}).items():
-        if name == "fear_greed" or name.startswith("optional_news:"):
+        if not is_mandatory_source(name):
             continue
         value = state.get("fresh_until") if isinstance(state, dict) else None
         if (
@@ -13224,6 +13226,7 @@ def _trusted_execution_sentiment(symbol):
 _PAPER_LOOP_FEED = None
 _PAPER_LOOP_FEED_LOCK = threading.Lock()
 _PAPER_LOOP_FEED_LAST_ERROR = None
+_PAPER_LOOP_SENTIMENT_LEAD_SECONDS = 75.0
 
 
 def _paper_loop_fetch_candles(product_id, granularity, count):
@@ -13238,7 +13241,9 @@ def _paper_loop_sentiment_refresh():
     """Keep the catalyst feeds warm from the feed thread, never a request."""
     from catalyst_sentiment import get_service
 
-    get_service().refresh_due()
+    # The feed thread wakes at least once a minute, so renew anything that would
+    # go stale before the next wake. Otherwise one lapsed feed blocks the loop.
+    get_service().refresh_due(lead_s=_PAPER_LOOP_SENTIMENT_LEAD_SECONDS)
 
 
 def _start_paper_loop_feed(env=None, *, start_thread=True):
@@ -15168,15 +15173,17 @@ def get_chart_read(symbol):
             result["macro_industry_regime"] = regime
 
     try:
-        from catalyst_sentiment import get_service, structure_sentiment_posture
+        from catalyst_sentiment import (
+            get_service,
+            is_mandatory_source,
+            structure_sentiment_posture,
+        )
 
         service = get_service()
         summary = service.symbol(sym)
         sources = service.source_health()
         relevant = {
-            name: state
-            for name, state in sources.items()
-            if name != "fear_greed" and not name.startswith("optional_news:")
+            name: state for name, state in sources.items() if is_mandatory_source(name)
         }
         fresh = any(source.get("status") == "ok" for source in relevant.values())
         complete = bool(relevant) and all(

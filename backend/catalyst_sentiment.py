@@ -1,12 +1,15 @@
-"""Zero-key social and catalyst sentiment, mapped to the coin universe.
+"""Social and catalyst sentiment, mapped to the coin universe.
 
-Every source here is public and needs no API key or login:
+Every source here is public and needs no API key or login, except Reddit:
 
 - CoinGecko ``/search/trending`` (global trending list, 24h change) and, per
   coin on request, the crowd vote split from ``/coins/<id>``.
 - Telegram public channel web previews (``https://t.me/s/<channel>``).
-- Reddit ``.rss`` Atom feeds for a few subreddits.
 - CoinTelegraph and Decrypt RSS.
+- Reddit's newest posts in a few subreddits, through its official API. Reddit
+  ended public feeds on 2026-11-13, so this needs an already approved app's
+  ``REDDIT_CLIENT_ID`` and ``REDDIT_CLIENT_SECRET``. Optional: without them, or
+  when Reddit closes the API (announced for March 2027), nothing else stops.
 - The alternative.me Fear & Greed index.
 
 Fetching is polite and never blocks a request for long: each feed has its own
@@ -25,6 +28,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import html
 import logging
+import os
 import re
 import threading
 import time
@@ -37,10 +41,11 @@ __all__ = [
     "TELEGRAM_CHANNELS",
     "REDDIT_SUBS",
     "NEWS_FEEDS",
+    "is_mandatory_source",
+    "parse_reddit_listing",
     "parse_coingecko_trending",
     "parse_fear_greed",
     "parse_telegram_html",
-    "parse_reddit_atom",
     "parse_rss",
     "parse_whale_alert",
     "classify_catalyst",
@@ -56,13 +61,15 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-# A descriptive client name rather than a browser string: Reddit asks automated
-# readers to identify themselves, and nothing here needs to look like a person.
+# A descriptive client name rather than a browser string: nothing here needs to
+# look like a person.
 USER_AGENT = "moonwalking-catalyst-reader/1.0 (read-only public feeds)"
 HTTP_TIMEOUT_S = 6
 
 TELEGRAM_CHANNELS = ("WatcherGuru", "whale_alert_io", "unfolded", "wublockchainenglish")
 REDDIT_SUBS = ("CryptoCurrency", "solana", "Bitcoin", "altcoin")
+REDDIT_API = "https://oauth.reddit.com"
+REDDIT_TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
 NEWS_FEEDS = {
     "cointelegraph": "https://cointelegraph.com/rss",
     "decrypt": "https://decrypt.co/feed",
@@ -275,37 +282,39 @@ def parse_telegram_html(page: str, channel: str) -> list[dict[str, Any]]:
     return out
 
 
-def parse_reddit_atom(document: str, sub: str) -> list[dict[str, Any]]:
-    """Post titles from a Reddit ``.rss`` Atom feed. Moderator threads are skipped."""
-    root = ElementTree.fromstring(document, forbid_dtd=True, forbid_entities=True)
+def is_mandatory_source(name: str) -> bool:
+    """Whether autonomous paper trading must wait for this source to be ``ok``.
+
+    Reddit is optional: access depends on the owner's credentials and Reddit's
+    policy, and one dead mandatory source blocks every trade.
+    """
+    return name != "fear_greed" and not name.startswith(("optional_news:", "reddit"))
+
+
+def reddit_credentials() -> tuple[str, str] | None:
+    """The owner's approved Reddit app, or ``None`` when it is not set up."""
+    client_id = (os.environ.get("REDDIT_CLIENT_ID") or "").strip()
+    secret = (os.environ.get("REDDIT_CLIENT_SECRET") or "").strip()
+    return (client_id, secret) if client_id and secret else None
+
+
+def parse_reddit_listing(payload: Any, sub: str) -> list[dict[str, Any]]:
+    """Post titles from a Reddit API listing. Moderator threads are skipped."""
     out = []
-    for entry in root:
-        if _local(entry.tag) != "entry":
+    for child in payload["data"]["children"]:
+        post = child.get("data") or {}
+        title = _clean(post.get("title") or "")
+        if not title or post.get("author") == "AutoModerator":
             continue
-        fields = {_local(child.tag): child for child in entry}
-        author = fields.get("author")
-        name = ""
-        if author is not None:
-            for child in author:
-                if _local(child.tag) == "name":
-                    name = child.text or ""
-        if name.endswith("AutoModerator"):
-            continue
-        title = _clean(fields["title"].text if "title" in fields else "")
-        if not title:
-            continue
-        link = fields.get("link")
-        stamp = (
-            fields.get("updated") if "updated" in fields else fields.get("published")
-        )
+        link = post.get("permalink")
         out.append(
             {
                 "source": "reddit",
                 "outlet": f"r/{sub}",
-                "id": f"reddit:{(fields['id'].text if 'id' in fields else title)}",
-                "ts": _ts_iso(stamp.text if stamp is not None else None),
+                "id": f"reddit:{post.get('name') or title}",
+                "ts": _num(post.get("created_utc")),
                 "title": title[:280],
-                "url": link.get("href") if link is not None else None,
+                "url": f"https://www.reddit.com{link}" if link else None,
             }
         )
     return out
@@ -426,6 +435,35 @@ NEGATIVE_CATALYSTS = {
 SEVERE_NEGATIVE = {"hack", "exploit", "delist", "drain", "rug_pull", "bankruptcy"}
 _POS = {k: re.compile(v, re.I) for k, v in POSITIVE_CATALYSTS.items()}
 _NEG = {k: re.compile(v, re.I) for k, v in NEGATIVE_CATALYSTS.items()}
+
+
+# Wording that marks a story as a look back rather than news.
+_LOOK_BACK = re.compile(
+    r"\byears? (?:later|ago)\b|\banniversary\b|\blooking back\b"
+    r"|\bretrospective\b|\bon this day\b|\bthe history of\b",
+    re.I,
+)
+# Wording that ties the story to now. Any of it keeps the warning.
+_CURRENT = re.compile(
+    r"\b(?:again|today|tonight|yesterday|now|just|breaking|latest|new|another"
+    r"|fresh|ongoing|since|this (?:week|month|year|morning)|hours? ago|days? ago)\b",
+    re.I,
+)
+_YEAR = re.compile(r"(?<![\d$,.])(?:20[0-3]\d)(?![\d,])")
+
+
+def is_look_back(text: str, published_ts: float | None) -> bool:
+    """Whether a headline only retells an event from an earlier year.
+
+    Strict on purpose, because it lifts a trading veto: the text must use
+    look-back wording, name at least one year, name no year that is not over,
+    and carry nothing that ties it to the present. Anything doubtful is news.
+    """
+    if published_ts is None or not _LOOK_BACK.search(text or ""):
+        return False
+    years = [int(year) for year in _YEAR.findall(text)]
+    published = datetime.fromtimestamp(published_ts, timezone.utc).year
+    return bool(years) and max(years) < published and not _CURRENT.search(text)
 
 
 def classify_catalyst(text: str) -> dict[str, Any]:
@@ -652,6 +690,7 @@ def summarize_symbol(
             {
                 **item,
                 "tags": tags,
+                "look_back": is_look_back(text, ts),
                 "vip_mentions": vips,
                 "sentiment_weight": max((v["weight"] for v in vips), default=1.0),
                 "whale": whale if whale and whale["asset"] == sym else None,
@@ -672,7 +711,13 @@ def summarize_symbol(
     positive = [m for m in mentions if m["tags"]["tone"] == "positive"]
     negative = [m for m in mentions if m["tags"]["tone"] == "negative"]
     severe = sorted(
-        {t for m in negative for t in m["tags"]["negative"] if t in SEVERE_NEGATIVE}
+        {
+            t
+            for m in negative
+            if not m["look_back"]
+            for t in m["tags"]["negative"]
+            if t in SEVERE_NEGATIVE
+        }
     )
     vip_mentions = list(
         {v["handle"]: v for m in mentions for v in m["vip_mentions"]}.values()
@@ -996,13 +1041,54 @@ class CatalystSentimentService:
         self._lock = threading.Lock()
         self._feeds: dict[str, _Feed] = {}
         self._votes: dict[str, tuple[float, dict[str, Any] | None]] = {}
+        self._reddit_lock = threading.Lock()
+        self._reddit_token: tuple[str, float] | None = None
 
-    @staticmethod
-    def _default_get(url: str) -> tuple[int | None, str]:
-        try:
-            resp = requests.get(
-                url, headers={"User-Agent": USER_AGENT}, timeout=HTTP_TIMEOUT_S
+    def _reddit_bearer(self) -> str | None:
+        """An app-only token for Reddit's API, cached until shortly before expiry."""
+        with self._reddit_lock:
+            now = self._clock()
+            if self._reddit_token and now < self._reddit_token[1]:
+                return self._reddit_token[0]
+            credentials = reddit_credentials()
+            if credentials is None:
+                return None
+            resp = requests.post(
+                REDDIT_TOKEN_URL,
+                auth=credentials,
+                data={"grant_type": "client_credentials"},
+                headers={"User-Agent": USER_AGENT},
+                timeout=HTTP_TIMEOUT_S,
             )
+            if resp.status_code != 200:
+                logger.warning(
+                    "[CatalystSentiment] Reddit login refused: HTTP %s",
+                    resp.status_code,
+                )
+                return None
+            body = resp.json()
+            token = body["access_token"]
+            self._reddit_token = (token, now + float(body["expires_in"]) - 60)
+            return token
+
+    def _default_get(self, url: str) -> tuple[int | None, str]:
+        try:
+            headers = {"User-Agent": USER_AGENT}
+            if url.startswith(REDDIT_API + "/"):
+                token = self._reddit_bearer()
+                if token is None:
+                    return 401, ""
+                headers["Authorization"] = f"Bearer {token}"
+            # A redirect must never carry the Reddit token to another address.
+            resp = requests.get(
+                url,
+                headers=headers,
+                timeout=HTTP_TIMEOUT_S,
+                allow_redirects="Authorization" not in headers,
+            )
+            if resp.status_code == 401 and "Authorization" in headers:
+                with self._reddit_lock:
+                    self._reddit_token = None  # log in again on the next try
             return resp.status_code, resp.text
         except Exception as exc:  # network trouble is a status, not a crash
             logger.debug("[CatalystSentiment] GET %s failed: %s", url, exc)
@@ -1030,12 +1116,13 @@ class CatalystSentimentService:
                 f"https://t.me/s/{channel}",
                 lambda t, c=channel: parse_telegram_html(t, c),
             )
-        for sub in REDDIT_SUBS:
-            specs[f"reddit:{sub}"] = (
-                "reddit",
-                f"https://www.reddit.com/r/{sub}/new/.rss",
-                lambda t, s=sub: parse_reddit_atom(t, s),
-            )
+        if reddit_credentials():
+            for sub in REDDIT_SUBS:
+                specs[f"reddit:{sub}"] = (
+                    "reddit",
+                    f"{REDDIT_API}/r/{sub}/new?limit=25&raw_json=1",
+                    lambda t, s=sub: parse_reddit_listing(json.loads(t), s),
+                )
         for outlet, url in NEWS_FEEDS.items():
             specs[f"news:{outlet}"] = ("news", url, lambda t, o=outlet: parse_rss(t, o))
         for outlet, url in OPTIONAL_NEWS_FEEDS.items():
@@ -1077,16 +1164,22 @@ class CatalystSentimentService:
                 RATE_LIMIT_BACKOFF_S if limited else FAILURE_BACKOFF_S
             )
 
-    def refresh_due(self) -> None:
+    def refresh_due(self, *, lead_s: float = 0.0) -> None:
         """Start a refresh for every feed that is due. Never waits for the network
-        except, briefly, on the very first call."""
+        except, briefly, on the very first call.
+
+        ``lead_s`` renews a healthy feed that many seconds before its TTL ends,
+        so a caller on a fixed cycle never leaves a gap where it reads as stale.
+        Failed feeds still wait out their whole backoff.
+        """
         threads = []
         now = self._clock()
         first_load = False
         for name, (kind, url, parse) in self._feed_specs().items():
             with self._lock:
                 feed = self._feeds.setdefault(name, _Feed())
-                if feed.refreshing or now < feed.next_ok_at:
+                lead = lead_s if feed.status == "ok" else 0.0
+                if feed.refreshing or now < feed.next_ok_at - lead:
                     continue
                 first_load = first_load or feed.items is None
                 feed.refreshing = True
@@ -1127,7 +1220,7 @@ class CatalystSentimentService:
 
     def source_health(self) -> dict[str, dict[str, Any]]:
         with self._lock:
-            return {
+            health = {
                 name: {
                     "status": (
                         "stale"
@@ -1150,6 +1243,16 @@ class CatalystSentimentService:
                 }
                 for name, feed in sorted(self._feeds.items())
             }
+        if health and not reddit_credentials():
+            # Say so instead of silently dropping the source.
+            health["reddit"] = {
+                "status": "not_configured",
+                "fetched_at": None,
+                "fresh_until": None,
+                "items": 0,
+                "error": "Reddit ended public feeds; an approved API app is needed",
+            }
+        return health
 
     def votes(self, symbol: str) -> dict[str, Any] | None:
         """CoinGecko crowd vote split for one coin, cached. Never raises."""

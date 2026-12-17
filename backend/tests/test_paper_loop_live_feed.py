@@ -117,6 +117,9 @@ class CachedSentiment:
                 "news:outlet": {"status": "ok", "fresh_until": time.time() + 240},
                 "fear_greed": {"status": "unavailable"},
                 "optional_news:blog": {"status": "unavailable"},
+                # Dead since 2026-11-13; it must not block autonomous paper trades.
+                "reddit:Bitcoin": {"status": "unavailable"},
+                "reddit": {"status": "not_configured", "fresh_until": None},
             }
         )
         self.cached = []
@@ -131,8 +134,8 @@ class CachedSentiment:
     def source_health(self):
         return self.sources
 
-    def refresh_due(self):
-        pass
+    def refresh_due(self, *, lead_s=0.0):
+        self.lead_s = lead_s
 
 
 @pytest.fixture
@@ -193,6 +196,12 @@ def _run_pass(desk):
 
 
 # ── end to end through the desk pass ───────────────────────────────────────
+
+
+def test_feed_cycle_renews_sentiment_before_the_next_wake():
+    from paper_loop_feed import IDLE_WAKE_SECONDS
+
+    assert backend_app._PAPER_LOOP_SENTIMENT_LEAD_SECONDS > IDLE_WAKE_SECONDS
 
 
 def test_guardian_desk_pass_stages_from_the_cached_feed_without_a_cycle_scan(
