@@ -27,7 +27,7 @@ const REASON_LABEL = {
   "setup:entry_not_above_stop": "entry is not above the stop",
   "setup:target_not_above_entry": "target is not above entry",
   "circuit_breaker:sentiment_posture_unavailable": "sentiment check unavailable",
-  "circuit_breaker:sentiment_posture_blocked": "blocked by negative news",
+  "circuit_breaker:sentiment_posture_blocked": "blocked by the sentiment reading",
   symbol_cooldown_active: "coin is in its cooldown",
   max_open_positions_reached: "open position limit reached",
   daily_loss_cap_r_exceeded: "daily loss cap reached",
@@ -39,6 +39,7 @@ const REASON_LABEL = {
   freshness_bound_missing: "source expiry unknown",
   expired_before_decision: "reading expired before the decision",
   not_supplied: "not supplied",
+  reading_unusable: "reading could not be used",
 };
 
 // "source:news:outlet:stale" reads as "news:outlet stale". Unknown codes show as they are.

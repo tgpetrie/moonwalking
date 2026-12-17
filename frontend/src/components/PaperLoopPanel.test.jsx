@@ -90,7 +90,7 @@ describe("PaperLoopPanel", () => {
     render(<PaperLoopPanel />);
     expect(await screen.findByText("1h bias is not bullish, price is not in the C zone")).toBeTruthy();
     expect(screen.getByText("Unavailable: news:outlet stale")).toBeTruthy();
-    expect(screen.getByText("blocked by negative news")).toBeTruthy();
+    expect(screen.getByText("blocked by the sentiment reading")).toBeTruthy();
     expect(screen.getByText(/negative catalyst risk: SOL bridge hacked/)).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
   });

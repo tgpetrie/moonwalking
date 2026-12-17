@@ -854,6 +854,38 @@ def test_every_decision_keeps_the_sentiment_reading_it_was_judged_against(
     monkeypatch.setattr(paper_decision_loop, "_build_ticket", explode)
     failed = run("quiet", {"sources": {"news:a": "ok"}})
     assert failed["sources"] == {"news:a": "ok"}
+    assert failed["posture_used"] == "quiet" and failed["withheld_because"] == []
+
+
+def test_a_rejected_envelope_keeps_the_reading_for_the_product_it_names():
+    bad = {**_envelope(), "evidence_cutoff_ts": "not-a-time"}
+    for product, sources in (("btc-usd", {"news:a": "ok"}), (None, None), (7, None)):
+        decision = _only(
+            run_paper_decision_pass(
+                [{**bad, "product_id": product}],
+                config=_config(),
+                now=NOW,
+                sentiment_postures={"BTC-USD": "quiet"},
+                sentiment_snapshots={"BTC-USD": {"sources": {"news:a": "ok"}}},
+            )
+        )
+        assert decision["verdict"] == "rejected" and not decision.get("ticket")
+        assert decision["sentiment"].get("sources") == sources
+
+
+def test_an_unusable_sentiment_reading_still_leaves_an_error_row():
+    decision = _only(
+        run_paper_decision_pass(
+            [_envelope()],
+            config=_config(),
+            now=NOW,
+            sentiment_postures={"BTC-USD": "quiet"},
+            sentiment_snapshots={"BTC-USD": {"withheld_because": 5}},
+        )
+    )
+    assert decision["reasons"] == ["evaluation_error:TypeError"]
+    assert decision["sentiment"]["withheld_because"] == ["reading_unusable"]
+    assert store.list_decisions(OWNER)[0]["reasons"] == decision["reasons"]
 
 
 def test_an_evaluation_that_raises_is_logged_and_the_batch_continues(monkeypatch):

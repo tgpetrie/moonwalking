@@ -741,12 +741,22 @@ def _record_evaluation_error(
     config: LoopConfig,
     now: float | None,
     store: Any,
+    context: Iterable[TradeEvidenceEnvelope] = (),
+    sentiment_posture: Any = None,
     sentiment_snapshot: Any = None,
 ) -> dict[str, Any]:
     """Log an evaluation that raised, so the rest of the batch still runs."""
     reason = f"evaluation_error:{type(exc).__name__}"
     summary: dict[str, Any] = {}
-    sentiment = dict(sentiment_snapshot or {}, posture_used=None)
+
+    def sentiment_at(state: Mapping[str, Any]) -> dict[str, Any]:
+        try:
+            return _sentiment_record(
+                sentiment_snapshot, sentiment_posture, context, state["now"]
+            )
+        except Exception:  # the sentiment reading may be what raised
+            return {"posture_used": None, "withheld_because": ["reading_unusable"]}
+
     try:
         summary = _envelope_summary(None, raw)
         return store.evaluate_and_record_decision(
@@ -758,7 +768,7 @@ def _record_evaluation_error(
                 "rejected",
                 [reason],
                 summary,
-                sentiment=sentiment,
+                sentiment=sentiment_at(state),
             ),
             now=now,
             risk_unit_usd=config.risk_unit_usd,
@@ -771,6 +781,21 @@ def _record_evaluation_error(
             summary,
             recorded=False,
         )
+
+
+def _audit_product(raw: Any, envelope: TradeEvidenceEnvelope | None) -> str | None:
+    """The product whose sentiment reading belongs on this decision's record.
+
+    A rejected envelope can still name its product. That name only finds the
+    reading to store: an envelope that failed validation is never traded.
+    """
+    if envelope is not None:
+        return envelope.product_id
+    try:
+        value = raw.get("product_id") if isinstance(raw, Mapping) else None
+    except Exception:  # a hostile mapping must not stop the batch
+        return None
+    return (value.strip().upper() or None) if isinstance(value, str) else None
 
 
 def _envelope_fingerprint(envelope: TradeEvidenceEnvelope) -> str:
@@ -874,17 +899,20 @@ def run_paper_decision_pass(
     snapshots = sentiment_snapshots if isinstance(sentiment_snapshots, Mapping) else {}
     decisions = []
     for raw, envelope in _newest_evidence_first(parsed):
-        product = envelope.product_id if envelope else None
+        product = _audit_product(raw, envelope)
         symbol = product.split("-")[0] if product else None
+        reading = {
+            "context": context_by_product.get(product, ()) if product else (),
+            "sentiment_posture": postures.get(product) or postures.get(symbol),
+            "sentiment_snapshot": snapshots.get(product),
+        }
         try:
             decision = evaluate_envelope(
                 raw,
                 config=config,
                 now=now,
                 store=store,
-                context=context_by_product.get(product, ()) if product else (),
-                sentiment_posture=postures.get(product) or postures.get(symbol),
-                sentiment_snapshot=snapshots.get(product),
+                **reading,
             )
         except Exception as exc:
             decision = _record_evaluation_error(
@@ -893,7 +921,7 @@ def run_paper_decision_pass(
                 config=config,
                 now=now,
                 store=store,
-                sentiment_snapshot=snapshots.get(product),
+                **reading,
             )
         decisions.append(decision)
     pruned = _prune_ledger(config, now, store)
