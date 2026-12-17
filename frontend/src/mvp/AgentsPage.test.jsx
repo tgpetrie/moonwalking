@@ -497,7 +497,7 @@ describe("AgentsPage", () => {
       fireEvent.click(toggle);
       const manual = screen.getByLabelText("Flight manual and settings guide");
       expect(within(manual).getByText("Downside BTC Beta Heat")).toBeInTheDocument();
-      expect(within(manual).getByText(/60 bps fee plus 10 bps slippage/)).toBeInTheDocument();
+      expect(within(manual).getByText(/30 bps fee plus 10 bps slippage/)).toBeInTheDocument();
       expect(within(manual).getByRole("table")).toHaveTextContent("Gravity Assist");
       fireEvent.click(screen.getByRole("button", { name: "Hide Flight Manual & Settings Guide" }));
       expect(screen.queryByLabelText("Flight manual and settings guide")).not.toBeInTheDocument();

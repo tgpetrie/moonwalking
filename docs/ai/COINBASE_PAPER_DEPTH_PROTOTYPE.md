@@ -80,7 +80,7 @@ stays 1**, so no caller changes behaviour until it asks for depth.
 ### Depth collector (`scripts/coinbase_paper_depth_collect.py`)
 
 Credential-free as before. `--exit-fee-bps` is now optional: without it the
-tape takes the strategist's configured paper fee (`MW_CYCLE_FEE_BPS`, 60 bps
+tape takes the strategist's configured paper fee (`MW_CYCLE_FEE_BPS`, 30 bps
 by default), and every tape records `fee_source` (`declared` or
 `configured_default`). `build_spec()` builds the tape header for tests and the
 CLI.

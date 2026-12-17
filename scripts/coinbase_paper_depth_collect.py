@@ -119,7 +119,7 @@ def build_spec(
     """The synthetic depth tape header, before any quotes are recorded.
 
     With no declared fee, the exit fee is the strategist's configured paper
-    fee (``MW_CYCLE_FEE_BPS``, 60 bps by default), and the tape says so.
+    fee (``MW_CYCLE_FEE_BPS``, 30 bps by default), and the tape says so.
     """
     if not 1 <= levels <= MAX_LEVELS:
         raise ValueError(f"levels must be between 1 and {MAX_LEVELS}")

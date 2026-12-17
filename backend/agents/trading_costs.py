@@ -20,9 +20,17 @@ def cost_model(fee_bps=0.0, slippage_bps=0.0, *, source="explicit_paper_assumpti
     return {"fee_bps": rates[0], "slippage_bps": rates[1], "source": source}
 
 
+# Coinbase Advanced US taker fee at the Advanced 2 tier ($50K of spot volume in
+# 30 days), the account tier Tom chose to model on 2026-12-17. Published guides
+# give 25 or 30 bps for it; this is the higher one until it is read off the
+# account's own fee page. The tier lapses in slow months: Advanced 1 is 75 bps
+# and the entry tier 90. Set MW_CYCLE_FEE_BPS to model another rate.
+DEFAULT_FEE_BPS = "30"
+
+
 def configured_cost_model():
     return cost_model(
-        os.environ.get("MW_CYCLE_FEE_BPS", "60"),
+        os.environ.get("MW_CYCLE_FEE_BPS", DEFAULT_FEE_BPS),
         os.environ.get("MW_CYCLE_SLIPPAGE_BPS", "10"),
     )
 
