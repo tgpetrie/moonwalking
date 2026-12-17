@@ -450,20 +450,49 @@ _CURRENT = re.compile(
     re.I,
 )
 _YEAR = re.compile(r"(?<![\d$,.])(?:20[0-3]\d)(?![\d,])")
+_SEVERE = "|".join(f"(?:{NEGATIVE_CATALYSTS[tag]})" for tag in sorted(SEVERE_NEGATIVE))
+_SEVERE_RE = re.compile(_SEVERE, re.I)
+_MONTH = (
+    r"(?:January|February|March|April|May|June|July|August|September|October"
+    r"|November|December)"
+)
+# The severe event itself is what happened back then: "On May 7, 2019, hackers
+# ..." opening a sentence, or "looking back at the 2014 Mt. Gox hack".
+_DATED_EVENT = re.compile(
+    rf"(?:^|[.!?:]\s+|\b20\d\d\s+)(?:On {_MONTH} \d{{1,2}}, |In )(?P<y1>20\d\d), "
+    rf"[^.!?,;:]{{0,40}}?(?i:{_SEVERE})"
+    rf"|(?i:looking back (?:at|on) the )(?P<y2>20\d\d) "
+    rf"[^!?,;:]{{0,30}}?(?i:{_SEVERE})"
+)
+# A repeat mention of it: "... stole 7,000 BTC from Binance in 2019". "Founded
+# in 2019" dates something else, so a participle before "in" does not count.
+_THEN_IN_YEAR = re.compile(r"(?:[^.!?,;:]|,(?=\d)){0,60}?(?<!ed) in (20\d\d)\b", re.I)
 
 
 def is_look_back(text: str, published_ts: float | None) -> bool:
-    """Whether a headline only retells an event from an earlier year.
+    """Whether a headline's severe events all happened in an earlier year.
 
-    Strict on purpose, because it lifts a trading veto: the text must use
-    look-back wording, name at least one year, name no year that is not over,
-    and carry nothing that ties it to the present. Anything doubtful is news.
+    Strict on purpose, because it lifts a trading veto. The text must use
+    look-back wording, name no year that is not over, and carry nothing that
+    ties it to the present. On top of that, every severe word must itself be
+    dated to the past: an old date elsewhere in the headline (an anniversary, a
+    founding year) proves nothing about the event. Anything doubtful is news.
     """
-    if published_ts is None or not _LOOK_BACK.search(text or ""):
+    text = text or ""
+    if published_ts is None or not _LOOK_BACK.search(text) or _CURRENT.search(text):
         return False
-    years = [int(year) for year in _YEAR.findall(text)]
     published = datetime.fromtimestamp(published_ts, timezone.utc).year
-    return bool(years) and max(years) < published and not _CURRENT.search(text)
+    if any(int(year) >= published for year in _YEAR.findall(text)):
+        return False
+    dated = list(_DATED_EVENT.finditer(text))
+    years = {match["y1"] or match["y2"] for match in dated}
+    for word in _SEVERE_RE.finditer(text):
+        if any(match.start() <= word.start() < match.end() for match in dated):
+            continue
+        then = _THEN_IN_YEAR.match(text, word.end())
+        if then is None or then[1] not in years:
+            return False
+    return bool(dated)
 
 
 def classify_catalyst(text: str) -> dict[str, Any]:

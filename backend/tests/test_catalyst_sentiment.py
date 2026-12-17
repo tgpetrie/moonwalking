@@ -327,6 +327,20 @@ DEC_2026 = 1797471785.0
         ("Exchange hacked in 2019 loses BTC in another hack, seven years later", True),
         ("Bitcoin wallet drained in 2026 hack, years later than first thought", True),
         ("Bitcoin hack victims repaid, seven years later", True),
+        # An old date that belongs to something else proves nothing.
+        ("BTC exchange declares bankruptcy on anniversary of its 2019 launch", True),
+        ("On anniversary of 2019 launch BTC exchange declares bankruptcy", True),
+        ("Founded in 2019, BTC exchange files for bankruptcy years later", True),
+        ("BTC exchange founded in 2019 hacked, seven years later", True),
+        ("Looking back at its 2019 launch, BTC exchange declares bankruptcy", True),
+        ("How hackers drained a bitcoin wallet from 2013, years later", True),
+        # One old event does not excuse a second one.
+        (
+            "In 2019, hackers stole 7,000 BTC. Seven years later the exchange "
+            "declares bankruptcy",
+            True,
+        ),
+        ("In 2019, hackers stole 7,000 BTC. Years later, what we learned", False),
     ],
 )
 def test_only_a_clear_look_back_escapes_the_severe_veto(title, vetoes):
