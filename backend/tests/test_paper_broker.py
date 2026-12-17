@@ -174,3 +174,82 @@ def test_an_existing_ledger_gains_the_fees_column(monkeypatch, tmp_path):
     conn.close()
     monkeypatch.setenv("MW_PAPER_EXECUTION_DB", str(path))
     assert store.list_positions(1)[0]["fees_usd"] == 0
+
+
+# ── review fixes ────────────────────────────────────────────────────────────
+
+
+def test_an_old_open_position_is_still_managed_behind_100_newer_tickets():
+    old = stage()
+    run([bar(0, 99.0, 101.0, 100.0)])
+    for _ in range(105):
+        stage(status="cancelled_paper")
+    out = run([bar(0, 99.0, 101.0, 100.0), bar(1, 90.0, 99.0, 98.0)])
+    assert out["closed"] == [{"ticket_id": old["id"], "reason": "stop"}]
+
+
+def test_an_old_pending_ticket_still_fills_behind_100_newer_tickets():
+    old = stage()
+    for _ in range(105):
+        stage(status="cancelled_paper")
+    assert run([bar(0, 99.0, 101.0, 100.0)])["filled"] == [old["id"]]
+
+
+@pytest.mark.parametrize("opened", [94.0, 93.95])
+def test_slippage_cannot_lift_a_stop_gap_open_into_a_fill(opened):
+    stage()
+    assert opened * 1.001 > 94.0
+    assert run([bar(0, 93.0, 99.0, opened)])["filled"] == []
+
+
+def test_a_stop_hit_during_long_downtime_is_found_by_fetching_more_history():
+    ticket = stage()
+    run([bar(0, 99.0, 101.0, 100.0)])
+    bars = [bar(i, 99.0, 101.0, 100.0) for i in range(400)]
+    bars[5] = bar(5, 93.0, 99.0, 98.0)
+    asked = []
+
+    def fetch(_product, _step, count):
+        asked.append(count)
+        return list(reversed(bars))[:count]
+
+    out = paper_broker.run_broker_pass(OWNER, fetch, now=BASE + 900 * 400, cost=COST)
+    assert asked[0] > 300
+    assert out["closed"] == [{"ticket_id": ticket["id"], "reason": "stop"}]
+    assert store.list_positions(OWNER)[0]["closed_ts"] == BASE + 900 * 6
+
+
+def test_a_history_gap_is_reported_and_never_closes_at_a_later_price():
+    stage()
+    run([bar(0, 99.0, 101.0, 100.0)])
+    recent = [bar(i, 80.0, 90.0, 85.0) for i in range(10, 13)]  # 1..9 missing
+    out = run(recent)
+    assert out["history_gaps"] == ["BTC-USD"] and out["closed"] == []
+    assert store.list_positions(OWNER)[0]["closed_ts"] is None
+
+
+def test_checked_candles_are_not_fetched_again():
+    stage()
+    run([bar(i, 99.0, 101.0, 100.0) for i in range(3)])
+    assert store.list_tickets(OWNER)[0]["broker_checked_bar_ts"] == BASE + 1800
+    # History before the last checked candle is no longer needed.
+    out = run([bar(3, 93.0, 99.0, 98.0)])
+    assert out["history_gaps"] == [] and len(out["closed"]) == 1
+
+
+def test_an_approval_with_no_recorded_time_is_never_filled():
+    ticket = stage(status="approved_paper")
+    out = run([bar(0, 99.0, 101.0, 100.0)])
+    assert out["filled"] == []
+    assert out["skipped"] == [
+        {"ticket_id": ticket["id"], "reason": "approval_time_unknown"}
+    ]
+
+
+def test_totals_cover_every_position_and_open_entry_fees():
+    for _ in range(503):
+        stage()
+    run([bar(0, 99.0, 101.0, 100.0)])
+    summary = paper_broker.performance_summary(OWNER)
+    assert summary["open_positions"] == 503
+    assert summary["fees_usd"] == pytest.approx(503 * 0.6)

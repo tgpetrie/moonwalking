@@ -115,3 +115,108 @@ def test_tick_does_not_decide_twice_on_unchanged_evidence(monkeypatch, tmp_path)
     envelope["evidence_cutoff_ts"] = 1800
     assert backend_app._paper_loop_tick(now=BASE)["decisions"] == {"status": "ok"}
     assert len(calls) == 2
+
+
+# ── review fixes ────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def loop(monkeypatch, tmp_path):
+    """The loop switched on, with fixed evidence and a scriptable pass."""
+    import paper_broker
+
+    monkeypatch.setenv("MW_PAPER_EXECUTION_DB", str(tmp_path / "paper.sqlite"))
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_ENABLED", "1")
+    monkeypatch.setattr(backend_app, "_PAPER_LOOP_LAST_EVIDENCE", None)
+    monkeypatch.setattr(
+        backend_app,
+        "_PAPER_LOOP_ATTEMPTS",
+        {"evidence": None, "deferred": 0, "failed": 0},
+    )
+
+    def inputs(_user, context):
+        context["trade_evidence"] = [
+            {"product_id": "BTC-USD", "producer": "x", "evidence_cutoff_ts": 900}
+        ]
+
+    state = {"order": [], "broker": {}, "outcomes": [{"status": "ok"}]}
+
+    def broker(*_a, **_k):
+        state["order"].append("broker")
+        return state["broker"]
+
+    def decide(_context, env=None):
+        state["order"].append("decide")
+        outcomes = state["outcomes"]
+        return outcomes.pop(0) if len(outcomes) > 1 else outcomes[0]
+
+    monkeypatch.setattr(backend_app, "_paper_loop_inputs", inputs)
+    monkeypatch.setattr(paper_broker, "run_broker_pass", broker)
+    monkeypatch.setattr("agents.runner.run_paper_loop_pass", decide)
+    return state
+
+
+def statuses(count):
+    return [backend_app._paper_loop_tick()["decisions"]["status"] for _ in range(count)]
+
+
+def test_fills_and_exits_run_before_new_decisions(loop):
+    statuses(1)
+    assert loop["order"] == ["broker", "decide"]
+
+
+@pytest.mark.parametrize(
+    "bad", [{"status": "error"}, {"status": "ok", "evaluation_errors": 1}]
+)
+def test_a_failed_decision_is_retried_on_the_same_evidence(loop, bad):
+    loop["outcomes"] = [bad, {"status": "ok"}]
+    assert statuses(3) == [bad["status"], "ok", "unchanged"]
+    assert loop["order"].count("decide") == 2
+
+
+def test_retries_are_bounded(loop):
+    loop["outcomes"] = [{"status": "error"}]
+    assert statuses(5) == ["error"] * 3 + ["unchanged"] * 2
+
+
+def test_decisions_wait_for_the_broker_but_not_forever(loop):
+    loop["broker"] = {"no_candles": ["BTC-USD"]}
+    assert statuses(5) == ["deferred"] * 3 + ["ok", "unchanged"]
+
+
+def test_the_timer_starts_even_when_the_feed_cannot(monkeypatch):
+    started = []
+    monkeypatch.setattr(backend_app, "_PAPER_LOOP_FEED", None)
+    monkeypatch.setattr(backend_app, "_is_test_runtime", lambda: False)
+
+    def boom():
+        raise RuntimeError("feed")
+
+    monkeypatch.setattr(backend_app, "_start_paper_loop_feed", boom)
+    monkeypatch.setattr(
+        backend_app, "_maybe_start_paper_loop_ticker", lambda: started.append(1)
+    )
+    backend_app._maybe_start_paper_loop_feed()
+    assert started == [1]
+
+
+def test_summary_shows_the_signed_in_owner_the_local_loops_ledger(client, monkeypatch):
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_ENABLED", "1")
+    monkeypatch.delenv("COINBASE_PAPER_LOOP_OWNER_ID", raising=False)
+    store.set_mode(-1, "autonomous")
+    assert client.get("/api/paper-loop/summary").get_json()["mode"] == "autonomous"
+    # Another account's ledger is never substituted.
+    store.set_mode(99, "guardian")
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_OWNER_ID", "99")
+    assert client.get("/api/paper-loop/summary").get_json()["mode"] == "advisory"
+
+
+def test_long_history_requests_are_paged(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        backend_app,
+        "_fetch_coinbase_candle_history",
+        lambda product, step, pages: calls.append((product, step, pages)) or [],
+    )
+    backend_app._paper_loop_fetch_candles("BTC-USD", 900, 601)
+    assert calls == [("BTC-USD", 900, 3)]

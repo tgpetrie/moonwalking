@@ -13205,6 +13205,10 @@ _PAPER_LOOP_FEED_LAST_ERROR = None
 
 
 def _paper_loop_fetch_candles(product_id, granularity, count):
+    if count > 300:  # catching up after downtime: page back through history
+        return _fetch_coinbase_candle_history(
+            product_id, granularity, pages=math.ceil(count / 300)
+        )
     return _fetch_coinbase_candles(product_id, granularity=granularity, count=count)
 
 
@@ -13280,10 +13284,65 @@ _PAPER_LOOP_TICKER = None
 _PAPER_LOOP_TICKER_LOCK = threading.Lock()
 _PAPER_LOOP_TICK_LAST = None
 _PAPER_LOOP_LAST_EVIDENCE = None
+# How often one set of evidence may be put off (broker not up to date) or
+# retried (an evaluation failed) before the loop moves on.
+_PAPER_LOOP_MAX_ATTEMPTS = 3
+_PAPER_LOOP_ATTEMPTS = {"evidence": None, "deferred": 0, "failed": 0}
+
+
+def _paper_loop_decide(context, env, broker):
+    """Run the decision pass once per new evidence, with bounded retries."""
+    global _PAPER_LOOP_LAST_EVIDENCE, _PAPER_LOOP_ATTEMPTS
+    from agents.runner import run_paper_loop_pass
+
+    # The feed publishes once per candle close. Deciding again on the same
+    # evidence would only log duplicates every minute.
+    evidence = tuple(
+        sorted(
+            (
+                str(item.get("product_id")),
+                str(item.get("producer")),
+                str(item.get("evidence_cutoff_ts")),
+            )
+            for item in context.get("trade_evidence") or []
+            if isinstance(item, dict)
+        )
+    )
+    if evidence and evidence == _PAPER_LOOP_LAST_EVIDENCE:
+        return {"status": "unchanged", "order_submitted": False}
+    if _PAPER_LOOP_ATTEMPTS["evidence"] != evidence:
+        _PAPER_LOOP_ATTEMPTS = {"evidence": evidence, "deferred": 0, "failed": 0}
+    attempts = _PAPER_LOOP_ATTEMPTS
+    # Deciding before fills and exits are known would size new trades against
+    # stale risk, so wait for the broker. Bounded, so one dead product cannot
+    # stop the loop: an unresolved position still counts as open risk.
+    behind = (
+        any(broker.get(key) for key in ("no_candles", "history_gaps", "errors"))
+        or broker.get("status") == "error"
+    )
+    if evidence and behind and attempts["deferred"] < _PAPER_LOOP_MAX_ATTEMPTS:
+        attempts["deferred"] += 1
+        return {
+            "status": "deferred",
+            "reason": "broker_not_current",
+            "order_submitted": False,
+        }
+    try:
+        outcome = run_paper_loop_pass(context, env=env)
+    except Exception:
+        logging.exception("[PaperLoop] decision pass failed")
+        outcome = {"status": "error"}
+    outcome = outcome or {"status": "idle"}
+    if outcome.get("status") == "error" or outcome.get("evaluation_errors"):
+        attempts["failed"] += 1
+        if attempts["failed"] < _PAPER_LOOP_MAX_ATTEMPTS:
+            return outcome  # not marked as done: the next tick tries again
+    _PAPER_LOOP_LAST_EVIDENCE = evidence or None
+    return outcome
 
 
 def _paper_loop_tick(env=None, now=None):
-    """One unattended pass: decide on the feed's evidence, then fill and close.
+    """One unattended pass: fill and close first, then decide on new evidence.
 
     Paper only. Uses the configured loop owner, so it needs no request or
     login. A cold feed or a failed step is reported in the result and logged;
@@ -13291,7 +13350,6 @@ def _paper_loop_tick(env=None, now=None):
     """
     import paper_broker
     import paper_decision_loop
-    from agents.runner import run_paper_loop_pass
 
     env = os.environ if env is None else env
     if not paper_decision_loop.loop_enabled(env):
@@ -13300,32 +13358,7 @@ def _paper_loop_tick(env=None, now=None):
         config = paper_decision_loop.LoopConfig.from_env(env)
     except paper_decision_loop.LoopConfigError:
         return {"status": "invalid_config"}
-    global _PAPER_LOOP_LAST_EVIDENCE
     result = {"order_submitted": False}
-    context = {}
-    try:
-        result["inputs"] = _paper_loop_inputs({"id": config.owner_id}, context)
-        # The feed publishes once per candle close. Deciding again on the same
-        # evidence would only log duplicates every minute.
-        evidence = tuple(
-            sorted(
-                (
-                    str(item.get("product_id")),
-                    str(item.get("producer")),
-                    str(item.get("evidence_cutoff_ts")),
-                )
-                for item in context.get("trade_evidence") or []
-                if isinstance(item, dict)
-            )
-        )
-        if evidence and evidence == _PAPER_LOOP_LAST_EVIDENCE:
-            result["decisions"] = {"status": "unchanged", "order_submitted": False}
-        else:
-            result["decisions"] = run_paper_loop_pass(context, env=env)
-            _PAPER_LOOP_LAST_EVIDENCE = evidence or None
-    except Exception:
-        logging.exception("[PaperLoop] decision pass failed")
-        result["decisions"] = {"status": "error"}
     try:
         result["broker"] = paper_broker.run_broker_pass(
             config.owner_id,
@@ -13336,6 +13369,13 @@ def _paper_loop_tick(env=None, now=None):
     except Exception:
         logging.exception("[PaperLoop] broker pass failed")
         result["broker"] = {"status": "error"}
+    context = {}
+    try:
+        result["inputs"] = _paper_loop_inputs({"id": config.owner_id}, context)
+        result["decisions"] = _paper_loop_decide(context, env, result["broker"])
+    except Exception:
+        logging.exception("[PaperLoop] decision pass failed")
+        result["decisions"] = {"status": "error"}
     return result
 
 
@@ -13378,9 +13418,13 @@ def _maybe_start_paper_loop_feed():
         return
     try:
         _start_paper_loop_feed()
-        _maybe_start_paper_loop_ticker()
     except Exception:
         logging.exception("[PaperLoopFeed] could not start")
+    try:
+        # Independent of the feed: open paper positions still need managing.
+        _maybe_start_paper_loop_ticker()
+    except Exception:
+        logging.exception("[PaperLoop] timer could not start")
 
 
 @app.get("/api/paper-loop/summary")
@@ -13395,18 +13439,29 @@ def paper_loop_summary():
 
     limit = min(max(request.args.get("limit", default=50, type=int) or 50, 1), 200)
     enabled = paper_decision_loop.loop_enabled()
+    owner_id = user["id"]
+    if enabled:
+        # The unattended loop writes to the local desk's ledger unless an
+        # owner id is configured. Show the signed-in owner that ledger, not
+        # their own empty one. Another account's ledger is never shown.
+        try:
+            loop_owner = paper_decision_loop.LoopConfig.from_env().owner_id
+        except paper_decision_loop.LoopConfigError:
+            loop_owner = owner_id
+        if loop_owner == _LOCAL_DESK_OWNER_ID:
+            owner_id = loop_owner
     body = {
         "status": "live",
         "paper": True,
         "order_submitted": False,
         "enabled": enabled,
-        "mode": paper_execution_store.get_mode(user["id"]),
-        "kill_switch": paper_execution_store.get_loop_kill_switch(user["id"]),
+        "mode": paper_execution_store.get_mode(owner_id),
+        "kill_switch": paper_execution_store.get_loop_kill_switch(owner_id),
         "feed_running": bool(_PAPER_LOOP_FEED is not None and _PAPER_LOOP_FEED.running),
         "last_tick": _PAPER_LOOP_TICK_LAST,
-        "performance": paper_broker.performance_summary(user["id"]),
-        "positions": paper_execution_store.list_positions(user["id"], limit=limit),
-        "decisions": paper_execution_store.list_decisions(user["id"], limit=limit),
+        "performance": paper_broker.performance_summary(owner_id),
+        "positions": paper_execution_store.list_positions(owner_id, limit=limit),
+        "decisions": paper_execution_store.list_decisions(owner_id, limit=limit),
     }
     return _private_json(body)
 

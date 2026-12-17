@@ -850,6 +850,11 @@ def run_paper_decision_pass(
         ],
         "context_envelopes": sum(len(v) for v in context_by_product.values()),
         "pruned_decisions": pruned,
+        # Evaluations that raised: the caller may retry the same evidence.
+        "evaluation_errors": sum(
+            any(str(r).startswith("evaluation_error:") for r in d["reasons"])
+            for d in decisions
+        ),
         "decisions": decisions,
         "order_submitted": False,
         "paper": True,

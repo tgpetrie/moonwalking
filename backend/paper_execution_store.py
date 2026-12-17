@@ -59,6 +59,8 @@ def _connect():
                 exit_price REAL,
                 realized_r REAL
             );
+            CREATE INDEX IF NOT EXISTS paper_execution_positions_owner
+            ON paper_execution_positions(owner_id, opened_ts DESC);
             -- One row per paper decision-loop evaluation. order_submitted is
             -- pinned to 0: this ledger can never record a live order.
             CREATE TABLE IF NOT EXISTS paper_execution_decisions (
@@ -232,6 +234,47 @@ def list_tickets(owner_id, product_id=None):
     return [_load_ticket(row["ticket_json"]) for row in rows]
 
 
+def list_broker_tickets(owner_id):
+    """Every ticket a broker pass must look at, oldest first, with no cap.
+
+    That is each unfilled approved ticket and each ticket whose position is
+    still open. ``list_tickets`` is a recent-history view and stops at 100.
+    """
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT t.ticket_json, p.ticket_id IS NOT NULL AS is_open "
+            "FROM paper_execution_tickets t "
+            "LEFT JOIN paper_execution_positions p ON p.ticket_id=t.id "
+            "WHERE t.owner_id=? AND ((p.ticket_id IS NULL AND "
+            "json_extract(t.ticket_json, '$.status') IN "
+            "('approved_paper', 'auto_approved_autonomous')) "
+            "OR (p.ticket_id IS NOT NULL AND p.closed_ts IS NULL)) "
+            "ORDER BY t.created_ts, t.rowid",
+            (owner_id,),
+        ).fetchall()
+    return [(_load_ticket(row[0]), bool(row[1])) for row in rows]
+
+
+def mark_broker_checked(owner_id, ticket_id, bar_ts):
+    """Remember the newest candle the broker has checked for an open position."""
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT ticket_json FROM paper_execution_tickets WHERE owner_id=? AND id=?",
+            (owner_id, ticket_id),
+        ).fetchone()
+        if row is None:
+            raise LookupError("Paper ticket not found")
+        ticket = _load_ticket(row[0])
+        if ticket.get("status") != "filled_paper":
+            return  # closed by someone else in the meantime
+        ticket["broker_checked_bar_ts"] = bar_ts
+        conn.execute(
+            "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
+            (_dump_ticket(ticket), owner_id, ticket_id),
+        )
+
+
 def stage_ticket(owner_id, ticket):
     record = dict(
         ticket,
@@ -309,13 +352,16 @@ def list_open_positions(owner_id):
 
 
 def list_positions(owner_id, *, limit=500):
-    """All paper positions, newest first, open and closed, with fees and net R."""
+    """Paper positions, newest first, open and closed, with fees and net R.
+
+    ``limit=None`` returns the whole ledger (totals must not be truncated).
+    """
     with _connect() as conn:
         rows = conn.execute(
             "SELECT ticket_id, product_id, quantity, entry_price, risk_usd, opened_ts, "
             "closed_ts, exit_price, realized_r, fees_usd FROM paper_execution_positions "
             "WHERE owner_id=? ORDER BY opened_ts DESC, ticket_id LIMIT ?",
-            (owner_id, int(limit)),
+            (owner_id, -1 if limit is None else int(limit)),
         ).fetchall()
     return [dict(row) for row in rows]
 

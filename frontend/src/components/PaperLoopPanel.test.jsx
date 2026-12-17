@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import PaperLoopPanel from "./PaperLoopPanel.jsx";
 
@@ -38,7 +38,8 @@ describe("PaperLoopPanel", () => {
     expect(screen.getByText("-$3.20")).toBeTruthy();
     expect(screen.getByText("50%")).toBeTruthy();
     expect(screen.getByText("cooldown_active")).toBeTruthy();
-    expect(screen.getByText("ETH-USD")).toBeTruthy();
+    expect(screen.getByText("ETH")).toBeTruthy();
+    expect(screen.getByText("BTC")).toBeTruthy();
     expect(screen.getByText("open")).toBeTruthy();
     expect(screen.getByText(/mode autonomous/)).toBeTruthy();
   });
@@ -46,8 +47,25 @@ describe("PaperLoopPanel", () => {
   it("renders nothing for a signed-out visitor", async () => {
     respond(401, { error: "Sign in" });
     const { container } = render(<PaperLoopPanel />);
-    await waitFor(() => expect(fetch).toHaveBeenCalled());
-    await waitFor(() => expect(container.textContent).toBe(""));
+    // Let the 401 be handled before checking, so an error message would show.
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toBe("");
+  });
+
+  it("appears on the next poll after the visitor signs in", async () => {
+    vi.useFakeTimers();
+    try {
+      respond(401, { error: "Sign in" });
+      const { container } = render(<PaperLoopPanel />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(container.textContent).toBe("");
+      respond(200, summary);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+      expect(screen.getByText("Paper decision loop")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("warns when the loop is on but the candle feed is not running", async () => {

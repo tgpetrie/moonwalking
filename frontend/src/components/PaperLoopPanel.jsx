@@ -17,6 +17,8 @@ const usd = (value) => (Number.isFinite(value) ? `${value < 0 ? "-" : ""}$${Math
 const rValue = (value) => (Number.isFinite(value) ? `${value > 0 ? "+" : ""}${value.toFixed(2)}R` : "—");
 const percent = (value) => (Number.isFinite(value) ? `${Math.round(value * 100)}%` : "—");
 
+const coin = (productId) => (productId ? String(productId).split("-")[0] : "—");
+
 export default function PaperLoopPanel() {
   const [summary, setSummary] = useState(null);
   const [restricted, setRestricted] = useState(false);
@@ -28,6 +30,7 @@ export default function PaperLoopPanel() {
       fetchPaperLoopSummary()
         .then((data) => {
           if (!live) return;
+          setRestricted(false);
           setSummary(data?.performance ? data : null);
           setError("");
         })
@@ -77,7 +80,7 @@ export default function PaperLoopPanel() {
                 {decisions.map((item, index) => (
                   <tr key={item.id || item.idempotency_key || index}>
                     <td>{when(item.evaluated_ts)}</td>
-                    <td>{item.product_id || item.envelope?.product_id || "—"}</td>
+                    <td>{coin(item.product_id || item.envelope?.product_id)}</td>
                     <td>{VERDICT_LABEL[item.verdict] || item.verdict}</td>
                     <td>{(item.reasons || []).join(", ") || "—"}</td>
                   </tr>
@@ -93,7 +96,7 @@ export default function PaperLoopPanel() {
                 {positions.map((item) => (
                   <tr key={item.ticket_id}>
                     <td>{when(item.opened_ts)}</td>
-                    <td>{item.product_id}</td>
+                    <td>{coin(item.product_id)}</td>
                     <td>{item.entry_price}</td>
                     <td>{item.closed_ts ? item.exit_price : "open"}</td>
                     <td>{item.closed_ts ? rValue(item.realized_r) : "—"}</td>

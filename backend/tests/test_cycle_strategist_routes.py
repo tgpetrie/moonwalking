@@ -1157,8 +1157,8 @@ def test_atlas_priority_is_seeded_from_sqlite_requests_and_movers(
             json={
                 "name": email,
                 "email": email,
-                "password": "fixture-password",
-            },  # pragma: allowlist secret
+                "password": "fixture-password",  # pragma: allowlist secret
+            },
         )
         assert signup.status_code == 201
     monkeypatch.setenv("COINBASE_PORTFOLIO_OWNER_EMAIL", OWNER["email"])
