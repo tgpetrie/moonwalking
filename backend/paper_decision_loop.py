@@ -18,7 +18,8 @@ Guardrails, in order (the first failure is the verdict's leading reason):
 7. per-symbol cooldown
 8. setup conditions (``evaluate_1h_reclaim_ticket``)
 9. max open positions, daily realized + open risk cap in account R
-10. max notional and minimum reward:risk (unrounded)
+10. max notional, minimum reward:risk (unrounded) and, when a cap is set,
+    round-trip trading cost in trade R
 11. in autonomous mode, the execution agent's own circuit breakers
 
 Modes: ``advisory`` records a preview only, ``guardian`` stages a ticket
@@ -40,6 +41,7 @@ import time
 from typing import Any
 import uuid
 
+from agents.trading_costs import configured_cost_model
 from coinbase_execution_agent import (
     DEFAULT_ACCOUNT_EQUITY_USD,
     DEFAULT_MAX_DAILY_LOSS_R,
@@ -185,6 +187,11 @@ class LoopConfig:
     # When set, realized loss is capped by max_daily_loss_r and concurrent
     # open + reserved + candidate stop risk by this, separately.
     max_open_risk_r: float | None = None
+    # Largest round-trip fee and slippage a ticket may carry, in R of its own
+    # entry-to-stop distance. None records the cost without rejecting: at the
+    # agreed 0.20 the 1h rule never trades, since its stops are 0.6-3% and
+    # 0.20R needs about 4% even at Advanced 2 fees.
+    max_cost_r: float | None = None
     # Ledger rows older than this are pruned (0 keeps everything).
     decision_retention_days: int = DEFAULT_DECISION_RETENTION_DAYS
 
@@ -242,6 +249,7 @@ class LoopConfig:
             "max_open_risk_r": _env_optional_positive_float(
                 env, prefix + "MAX_OPEN_RISK_R"
             ),
+            "max_cost_r": _env_optional_positive_float(env, prefix + "MAX_COST_R"),
             "decision_retention_days": _env_int(
                 env,
                 "COINBASE_PAPER_DECISION_RETENTION_DAYS",
@@ -471,6 +479,17 @@ def account_risk_reasons(
     return reasons, detail
 
 
+def round_trip_cost_r(ticket: Mapping[str, Any]) -> float | None:
+    """Fees and slippage to buy and sell at the entry price, in trade R."""
+    entry = _safe_ts(ticket.get("entry_price"))
+    stop = _safe_ts(ticket.get("stop_limit_price"))
+    if entry is None or stop is None or not 0 < stop < entry:
+        return None
+    cost = configured_cost_model()
+    rate = 2 * (cost["fee_bps"] + cost["slippage_bps"]) / 10000.0
+    return rate * entry / (entry - stop)
+
+
 def _risk_reasons(
     ticket: Mapping[str, Any], metrics: Mapping[str, Any], config: LoopConfig
 ) -> tuple[list[str], dict[str, Any]]:
@@ -491,10 +510,18 @@ def _risk_reasons(
         reasons.append("planned_reward_risk_unavailable")
     elif not meets_min_rr(rr, config.min_rr):
         reasons.append("minimum_reward_risk_not_met")
+    cost_r = round_trip_cost_r(ticket)
+    if config.max_cost_r is not None:
+        if cost_r is None:
+            reasons.append("round_trip_cost_unavailable")
+        elif cost_r > config.max_cost_r + 1e-9:
+            reasons.append("round_trip_cost_r_exceeded")
     detail = {
         **metrics,
         **account_detail,
         "rr_exact": float(rr) if rr is not None else None,
+        "round_trip_cost_r": round(cost_r, 4) if cost_r is not None else None,
+        "max_cost_r": config.max_cost_r,
     }
     return reasons, detail
 

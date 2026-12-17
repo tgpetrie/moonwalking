@@ -32,6 +32,8 @@ const REASON_LABEL = {
   max_open_positions_reached: "open position limit reached",
   daily_loss_cap_r_exceeded: "daily loss cap reached",
   minimum_reward_risk_not_met: "reward is too small for the risk",
+  round_trip_cost_r_exceeded: "fees are too large for this stop",
+  round_trip_cost_unavailable: "trading cost could not be worked out",
   kill_switch_engaged: "kill switch engaged",
   sentiment_cache_unavailable: "no cached sentiment",
   no_required_sources: "no sentiment sources loaded",
