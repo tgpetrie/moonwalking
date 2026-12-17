@@ -1,0 +1,2311 @@
+{
+ "period": [
+  "2025-12-17T00:00:00Z",
+  "2026-12-17T00:00:00Z"
+ ],
+ "commit": "76c8ba9948e451833d11011a584024fd93ac4705",
+ "script_sha256": "e3af6b6643514698511c036f75e47cc2ecff8f60ee7eb25f6adacf3d165f0d4c",
+ "data": {
+  "source": "api.exchange.coinbase.com",
+  "data_end": 1797465600,
+  "BTC-USD-86400.json": {
+   "rows": 4003,
+   "first": "2016-01-01T00:00:00Z",
+   "last": "2026-12-16T00:00:00Z",
+   "missing": 0,
+   "sha256": "243a4636543d92c934904d50e4f80bd260787c71112c0c3cf2c4000ca95feb27"
+  },
+  "BTC-USD-3600.json": {
+   "rows": 88032,
+   "first": "2016-12-01T00:00:00Z",
+   "last": "2026-12-16T23:00:00Z",
+   "missing": 0,
+   "sha256": "462432f71b01aebe73cceb5a77c252b7a298a9401319c09e54ea686d79b445f1"
+  },
+  "ETH-USD-86400.json": {
+   "rows": 3865,
+   "first": "2016-05-18T00:00:00Z",
+   "last": "2026-12-16T00:00:00Z",
+   "missing": 0,
+   "sha256": "1c7ed2709ceadbe512c16527396d5f3d16bdb206a592f17c1dfec68478e9c36c"
+  },
+  "ETH-USD-3600.json": {
+   "rows": 88032,
+   "first": "2016-12-01T00:00:00Z",
+   "last": "2026-12-16T23:00:00Z",
+   "missing": 0,
+   "sha256": "60f3a7380c8243482998d9cceda9ca88a05cb19b4421ee33004106084305104c"
+  },
+  "SOL-USD-86400.json": {
+   "rows": 2009,
+   "first": "2021-06-17T00:00:00Z",
+   "last": "2026-12-16T00:00:00Z",
+   "missing": 0,
+   "sha256": "a3b57212d1fe088431816e871d429ab65e85d2062e3e96cfaee9b33a560290f1"
+  },
+  "SOL-USD-3600.json": {
+   "rows": 48600,
+   "first": "2021-06-01T00:00:00Z",
+   "last": "2026-12-16T23:00:00Z",
+   "missing": 0,
+   "sha256": "95ec165019c5aa9fbf0b989f45c118ca6e84ede952721d33c8981d5bb19bfaef"
+  }
+ },
+ "panel_check": {
+  "BTC-USD": {
+   "days": 1752,
+   "worst_close_difference": 0.0
+  },
+  "ETH-USD": {
+   "days": 1752,
+   "worst_close_difference": 0.0
+  },
+  "SOL-USD": {
+   "days": 1752,
+   "worst_close_difference": 0.0
+  }
+ },
+ "lookahead_check": {
+  "R1_trend BTC-USD": {
+   "cuts": 234,
+   "failures": 0
+  },
+  "R1_trend ETH-USD": {
+   "cuts": 230,
+   "failures": 0
+  },
+  "R1_trend SOL-USD": {
+   "cuts": 220,
+   "failures": 0
+  },
+  "R2_breakout BTC-USD": {
+   "cuts": 389,
+   "failures": 0
+  },
+  "R2_breakout ETH-USD": {
+   "cuts": 384,
+   "failures": 0
+  },
+  "R2_breakout SOL-USD": {
+   "cuts": 257,
+   "failures": 0
+  },
+  "R3_pullback BTC-USD": {
+   "cuts": 330,
+   "failures": 0
+  },
+  "R3_pullback ETH-USD": {
+   "cuts": 331,
+   "failures": 0
+  },
+  "R3_pullback SOL-USD": {
+   "cuts": 249,
+   "failures": 0
+  }
+ },
+ "regime_quarters": {
+  "2025Q4": [
+   "bear",
+   -0.23292980984715128
+  ],
+  "2026Q1": [
+   "bear",
+   -0.22030335799905687
+  ],
+  "2026Q2": [
+   "sideways",
+   -0.1421526974129257
+  ],
+  "2026Q3": [
+   "bull",
+   0.42772606009199987
+  ],
+  "2026Q4": [
+   "bear",
+   -0.47361941324718926
+  ]
+ },
+ "buy_and_hold_basket": {
+  "products": [
+   "BTC-USD",
+   "ETH-USD",
+   "SOL-USD"
+  ],
+  "from": "2025-12-17",
+  "return": -0.5495379864102719,
+  "max_drawdown": 0.5952556868229567
+ },
+ "buy_and_hold_by_coin": {
+  "BTC-USD": {
+   "from": "2025-12-17",
+   "return": -0.5092835780609322,
+   "max_drawdown": 0.5562746737770327
+  },
+  "ETH-USD": {
+   "from": "2025-12-17",
+   "return": -0.5503714431007877,
+   "max_drawdown": 0.6041486577521298
+  },
+  "SOL-USD": {
+   "from": "2025-12-17",
+   "return": -0.5889589380690956,
+   "max_drawdown": 0.6345672300613497
+  }
+ },
+ "rules": {
+  "R1_trend": {
+   "taker": {
+    "trades": 2,
+    "mean_r": -0.3303096758168576,
+    "total_r": -0.6606193516337152,
+    "win_rate": 0.5,
+    "mean_r_without_best_3": null,
+    "ci95": {
+     "bootstrap": null,
+     "t": [
+      -5.742076514398189,
+      5.081457162764474
+     ]
+    },
+    "ci_verdict_level": {
+     "bootstrap": null,
+     "t": [
+      -16.59535828248487,
+      15.934738930851156
+     ]
+    },
+    "net_usd": -6.606193516337152,
+    "account_return": -0.006606193516337152,
+    "max_drawdown": {
+     "fraction": 0.05045222785259951,
+     "usd": 52.78189485793962
+    },
+    "average_invested_usd": {
+     "BTC-USD": 26.865655953183044,
+     "ETH-USD": 24.408734153859623,
+     "SOL-USD": 0.0
+    },
+    "matched_holding_usd": -30.763903194390846,
+    "beats_matched_holding": true,
+    "median_stop": 0.1,
+    "median_days_held": 83.0,
+    "blocked": {
+     "daily_2r": 1
+    },
+    "exits": {
+     "signal": 2
+    },
+    "by_year": {
+     "2026": {
+      "trades": 2,
+      "total_r": -0.6606193516337152
+     }
+    },
+    "by_product": {
+     "BTC-USD": {
+      "trades": 1,
+      "mean_r": 0.09560561131635839,
+      "total_r": 0.09560561131635839,
+      "win_rate": 1.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     },
+     "ETH-USD": {
+      "trades": 1,
+      "mean_r": -0.7562249629500736,
+      "total_r": -0.7562249629500736,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     },
+     "SOL-USD": {
+      "trades": 0
+     }
+    },
+    "by_regime": {
+     "bull": {
+      "days": 92,
+      "trades": 2,
+      "mean_r": -0.3303096758168576,
+      "total_r": -0.6606193516337152,
+      "win_rate": 0.5,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": [
+        -5.742076514398189,
+        5.081457162764474
+       ]
+      },
+      "account_usd": 37.72886184851245,
+      "matched_holding_usd_before_costs": 24.089016191406863,
+      "buy_and_hold_return": 0.5697127714648886
+     },
+     "bear": {
+      "days": 182,
+      "trades": 0,
+      "account_usd": -44.33505536484961,
+      "matched_holding_usd_before_costs": -43.80921741417111,
+      "buy_and_hold_return": -0.6502358241212338
+     },
+     "sideways": {
+      "days": 91,
+      "trades": 0,
+      "account_usd": 0.0,
+      "matched_holding_usd_before_costs": -10.018214169485736,
+      "buy_and_hold_return": -0.1712500524533942
+     }
+    },
+    "trade_list": [
+     {
+      "product": "ETH-USD",
+      "entry": 1787184000,
+      "exit": 1794182400,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -7.5622496295007355,
+      "r": -0.7562249629500736
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1787184000,
+      "exit": 1794528000,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": 0.9560561131635839,
+      "r": 0.09560561131635839
+     }
+    ]
+   },
+   "maker": {
+    "trades": 2,
+    "mean_r": -0.250916374811073,
+    "total_r": -0.501832749622146,
+    "win_rate": 0.5,
+    "mean_r_without_best_3": null,
+    "ci95": {
+     "bootstrap": null,
+     "t": [
+      -5.684526873689403,
+      5.182694124067257
+     ]
+    },
+    "ci_verdict_level": {
+     "bootstrap": null,
+     "t": [
+      -16.581616035390965,
+      16.07978328576882
+     ]
+    },
+    "net_usd": -5.01832749622146,
+    "account_return": -0.005018327496221459,
+    "max_drawdown": {
+     "fraction": 0.04966116097173845,
+     "usd": 51.99402883782409
+    },
+    "average_invested_usd": {
+     "BTC-USD": 26.865655953183044,
+     "ETH-USD": 24.408734153859623,
+     "SOL-USD": 0.0
+    },
+    "matched_holding_usd": -30.35370807353451,
+    "beats_matched_holding": true,
+    "median_stop": 0.1,
+    "median_days_held": 83.0,
+    "blocked": {
+     "daily_2r": 1
+    },
+    "exits": {
+     "signal": 2
+    },
+    "by_year": {
+     "2026": {
+      "trades": 2,
+      "total_r": -0.501832749622146
+     }
+    },
+    "by_product": {
+     "BTC-USD": {
+      "trades": 1,
+      "mean_r": 0.1767180456708139,
+      "total_r": 0.1767180456708139,
+      "win_rate": 1.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     },
+     "ETH-USD": {
+      "trades": 1,
+      "mean_r": -0.6785507952929598,
+      "total_r": -0.6785507952929598,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     },
+     "SOL-USD": {
+      "trades": 0
+     }
+    },
+    "by_regime": {
+     "bull": {
+      "days": 92,
+      "trades": 2,
+      "mean_r": -0.250916374811073,
+      "total_r": -0.501832749622146,
+      "win_rate": 0.5,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": [
+        -5.684526873689403,
+        5.182694124067257
+       ]
+      },
+      "account_usd": 38.528861848512406,
+      "matched_holding_usd_before_costs": 24.089016191406863,
+      "buy_and_hold_return": 0.5697127714648886
+     },
+     "bear": {
+      "days": 182,
+      "trades": 0,
+      "account_usd": -43.54718934473385,
+      "matched_holding_usd_before_costs": -43.80921741417111,
+      "buy_and_hold_return": -0.6502358241212338
+     },
+     "sideways": {
+      "days": 91,
+      "trades": 0,
+      "account_usd": 0.0,
+      "matched_holding_usd_before_costs": -10.018214169485736,
+      "buy_and_hold_return": -0.1712500524533942
+     }
+    },
+    "trade_list": [
+     {
+      "product": "ETH-USD",
+      "entry": 1787184000,
+      "exit": 1794182400,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -6.785507952929598,
+      "r": -0.6785507952929598
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1787184000,
+      "exit": 1794528000,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": 1.767180456708139,
+      "r": 0.1767180456708139
+     }
+    ]
+   },
+   "zero": {
+    "trades": 2,
+    "mean_r": -0.13195838168408064,
+    "total_r": -0.2639167633681613,
+    "win_rate": 0.5,
+    "mean_r_without_best_3": null,
+    "ci95": {
+     "bootstrap": null,
+     "t": [
+      -5.60380621884507,
+      5.339889455476908
+     ]
+    },
+    "ci_verdict_level": {
+     "bootstrap": null,
+     "t": [
+      -16.5775802449951,
+      16.313663481626943
+     ]
+    },
+    "net_usd": -2.639167633681613,
+    "account_return": -0.002639167633681613,
+    "max_drawdown": {
+     "fraction": 0.04852289238505902,
+     "usd": 50.86284467662563
+    },
+    "average_invested_usd": {
+     "BTC-USD": 26.892521609136228,
+     "ETH-USD": 24.433142888013485,
+     "SOL-USD": 0.0
+    },
+    "matched_holding_usd": -29.76815380764221,
+    "beats_matched_holding": true,
+    "median_stop": 0.1,
+    "median_days_held": 83.0,
+    "blocked": {
+     "daily_2r": 1
+    },
+    "exits": {
+     "signal": 2
+    },
+    "by_year": {
+     "2026": {
+      "trades": 2,
+      "total_r": -0.2639167633681613
+     }
+    },
+    "by_product": {
+     "BTC-USD": {
+      "trades": 1,
+      "mean_r": 0.2986853825850818,
+      "total_r": 0.2986853825850818,
+      "win_rate": 1.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     },
+     "ETH-USD": {
+      "trades": 1,
+      "mean_r": -0.5626021459532431,
+      "total_r": -0.5626021459532431,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     },
+     "SOL-USD": {
+      "trades": 0
+     }
+    },
+    "by_regime": {
+     "bull": {
+      "days": 92,
+      "trades": 2,
+      "mean_r": -0.13195838168408064,
+      "total_r": -0.2639167633681613,
+      "win_rate": 0.5,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": [
+        -5.60380621884507,
+        5.339889455476908
+       ]
+      },
+      "account_usd": 39.76839071036102,
+      "matched_holding_usd_before_costs": 24.113105207598252,
+      "buy_and_hold_return": 0.5697127714648886
+     },
+     "bear": {
+      "days": 182,
+      "trades": 0,
+      "account_usd": -42.40755834404263,
+      "matched_holding_usd_before_costs": -43.85302663158527,
+      "buy_and_hold_return": -0.6502358241212338
+     },
+     "sideways": {
+      "days": 91,
+      "trades": 0,
+      "account_usd": 0.0,
+      "matched_holding_usd_before_costs": -10.028232383655222,
+      "buy_and_hold_return": -0.1712500524533942
+     }
+    },
+    "trade_list": [
+     {
+      "product": "ETH-USD",
+      "entry": 1787184000,
+      "exit": 1794182400,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -5.626021459532431,
+      "r": -0.5626021459532431
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1787184000,
+      "exit": 1794528000,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.00000000000001,
+      "net_usd": 2.9868538258508184,
+      "r": 0.2986853825850818
+     }
+    ]
+   },
+   "taker_without_cross_coin_caps": {
+    "trades": 3,
+    "mean_r": -0.24469919044274838,
+    "total_r": -0.7340975713282452,
+    "win_rate": 0.3333333333333333,
+    "mean_r_without_best_3": null,
+    "ci95": {
+     "bootstrap": null,
+     "t": [
+      -1.3650185769309091,
+      0.8756201960454123
+     ]
+    },
+    "ci_verdict_level": {
+     "bootstrap": null,
+     "t": [
+      -2.2362852824006647,
+      1.7468869015151678
+     ]
+    },
+    "net_usd": -7.340975713282451,
+    "account_return": -0.007340975713282451,
+    "max_drawdown": {
+     "fraction": 0.08535141121825374,
+     "usd": 92.63103843439399
+    },
+    "average_invested_usd": {
+     "BTC-USD": 26.865655953183044,
+     "ETH-USD": 24.408734153859623,
+     "SOL-USD": 27.262931648612142
+    },
+    "matched_holding_usd": -49.3838707576262,
+    "beats_matched_holding": true,
+    "median_stop": 0.1,
+    "median_days_held": 81.0,
+    "blocked": {},
+    "exits": {
+     "signal": 3
+    },
+    "by_year": {
+     "2026": {
+      "trades": 3,
+      "total_r": -0.7340975713282452
+     }
+    },
+    "by_product": {
+     "BTC-USD": {
+      "trades": 1,
+      "mean_r": 0.09560561131635839,
+      "total_r": 0.09560561131635839,
+      "win_rate": 1.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     },
+     "ETH-USD": {
+      "trades": 1,
+      "mean_r": -0.7562249629500736,
+      "total_r": -0.7562249629500736,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     },
+     "SOL-USD": {
+      "trades": 1,
+      "mean_r": -0.07347821969452994,
+      "total_r": -0.07347821969452994,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     }
+    },
+    "by_regime": {
+     "bull": {
+      "days": 92,
+      "trades": 3,
+      "mean_r": -0.24469919044274838,
+      "total_r": -0.7340975713282452,
+      "win_rate": 0.3333333333333333,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": [
+        -1.3650185769309091,
+        0.8756201960454123
+       ]
+      },
+      "account_usd": 75.03141392498082,
+      "matched_holding_usd_before_costs": 38.09040372320653,
+      "buy_and_hold_return": 0.5697127714648886
+     },
+     "bear": {
+      "days": 182,
+      "trades": 0,
+      "account_usd": -82.37238963826326,
+      "matched_holding_usd_before_costs": -73.59990286346232,
+      "buy_and_hold_return": -0.6502358241212338
+     },
+     "sideways": {
+      "days": 91,
+      "trades": 0,
+      "account_usd": 0.0,
+      "matched_holding_usd_before_costs": -12.303625182257262,
+      "buy_and_hold_return": -0.1712500524533942
+     }
+    }
+   },
+   "passes": false,
+   "checks": {
+    "1_at_least_30_trades": true,
+    "2_historical_interval_above_zero": false,
+    "3_historical_beats_matched_holding": false,
+    "4_holdout_mean_above_zero": false,
+    "5_holdout_beats_matched_holding": true
+   }
+  },
+  "R2_breakout": {
+   "taker": {
+    "trades": 6,
+    "mean_r": -0.5670751193877824,
+    "total_r": -3.402450716326695,
+    "win_rate": 0.16666666666666666,
+    "mean_r_without_best_3": -1.158177251376973,
+    "ci95": {
+     "bootstrap": [
+      -1.1473063770654597,
+      0.03872965127319604
+     ],
+     "t": [
+      -1.3521664281093542,
+      0.2180161893337893
+     ]
+    },
+    "ci_verdict_level": {
+     "bootstrap": [
+      -1.1636126885327291,
+      0.04804754354020725
+     ],
+     "t": [
+      -1.6464414944829184,
+      0.5122912557073535
+     ]
+    },
+    "net_usd": -34.02450716326695,
+    "account_return": -0.034024507163266944,
+    "max_drawdown": {
+     "fraction": 0.04059127318832772,
+     "usd": 40.86910409213124
+    },
+    "average_invested_usd": {
+     "BTC-USD": 21.22104231903464,
+     "ETH-USD": 29.249942682934293,
+     "SOL-USD": 7.571963959998625
+    },
+    "matched_holding_usd": -35.55139027995468,
+    "beats_matched_holding": true,
+    "median_stop": 0.1,
+    "median_days_held": 27.999994212962964,
+    "blocked": {
+     "daily_2r": 6
+    },
+    "exits": {
+     "signal": 4,
+     "stop": 2
+    },
+    "by_year": {
+     "2026": {
+      "trades": 6,
+      "total_r": -3.402450716326695
+     }
+    },
+    "by_product": {
+     "BTC-USD": {
+      "trades": 3,
+      "mean_r": -0.2764133698438155,
+      "total_r": -0.8292401095314464,
+      "win_rate": 0.3333333333333333,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.1146937541309203,
+        0.697048126432707
+       ],
+       "t": [
+        -2.5454357026703005,
+        1.9926089629826698
+       ]
+      }
+     },
+     "ETH-USD": {
+      "trades": 2,
+      "mean_r": -0.6966458033976247,
+      "total_r": -1.3932916067952494,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.1799189999999997,
+        -0.2133726067952498
+       ],
+       "t": [
+        -6.837213982933071,
+        5.443922376137821
+       ]
+      }
+     },
+     "SOL-USD": {
+      "trades": 1,
+      "mean_r": -1.1799189999999988,
+      "total_r": -1.1799189999999988,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     }
+    },
+    "by_regime": {
+     "bull": {
+      "days": 92,
+      "trades": 3,
+      "mean_r": -0.23208116012084726,
+      "total_r": -0.6962434803625418,
+      "win_rate": 0.3333333333333333,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.1799189999999988,
+        0.24183775981872851
+       ],
+       "t": [
+        -2.563750970169721,
+        2.0995886499280267
+       ]
+      },
+      "account_usd": 28.899519095989604,
+      "matched_holding_usd_before_costs": 28.636892448383016,
+      "buy_and_hold_return": 0.5697127714648886
+     },
+     "bear": {
+      "days": 182,
+      "trades": 1,
+      "mean_r": -1.1146937541309203,
+      "total_r": -1.1146937541309203,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      },
+      "account_usd": -47.00889144092412,
+      "matched_holding_usd_before_costs": -51.884031717519186,
+      "buy_and_hold_return": -0.6502358241212338
+     },
+     "sideways": {
+      "days": 91,
+      "trades": 2,
+      "mean_r": -0.7957567409166164,
+      "total_r": -1.5915134818332328,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": [
+        -5.677001056741524,
+        4.085487574908292
+       ]
+      },
+      "account_usd": -15.915134818332376,
+      "matched_holding_usd_before_costs": -11.143392031579152,
+      "buy_and_hold_return": -0.1712500524533942
+     }
+    },
+    "trade_list": [
+     {
+      "product": "BTC-USD",
+      "entry": 1768348800,
+      "exit": 1769385600,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -11.146937541309203,
+      "r": -1.1146937541309203
+     },
+     {
+      "product": "ETH-USD",
+      "entry": 1776470400,
+      "exit": 1778975999,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -11.799189999999998,
+      "r": -1.1799189999999997
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1776470400,
+      "exit": 1779494400,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -4.11594481833233,
+      "r": -0.411594481833233
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1787184000,
+      "exit": 1789516800,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": 6.970481264327068,
+      "r": 0.6970481264327069
+     },
+     {
+      "product": "SOL-USD",
+      "entry": 1789776000,
+      "exit": 1792108799,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -11.799189999999989,
+      "r": -1.1799189999999988
+     },
+     {
+      "product": "ETH-USD",
+      "entry": 1787184000,
+      "exit": 1793318400,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -2.133726067952498,
+      "r": -0.2133726067952498
+     }
+    ]
+   },
+   "maker": {
+    "trades": 6,
+    "mean_r": -0.48863748112093197,
+    "total_r": -2.931824886725592,
+    "win_rate": 0.16666666666666666,
+    "mean_r_without_best_3": -1.082125494571229,
+    "ci95": {
+     "bootstrap": [
+      -1.0712107418568437,
+      0.11961251565774973
+     ],
+     "t": [
+      -1.2768976750442054,
+      0.2996227128023413
+     ]
+    },
+    "ci_verdict_level": {
+     "bootstrap": [
+      -1.0875828709284214,
+      0.12896801798436547
+     ],
+     "t": [
+      -1.5723605317966738,
+      0.5950855695548098
+     ]
+    },
+    "net_usd": -29.31824886725592,
+    "account_return": -0.02931824886725592,
+    "max_drawdown": {
+     "fraction": 0.039682534891501385,
+     "usd": 40.11081111965075
+    },
+    "average_invested_usd": {
+     "BTC-USD": 21.22104231903464,
+     "ETH-USD": 29.249942682934293,
+     "SOL-USD": 7.571963959998625
+    },
+    "matched_holding_usd": -35.08704668825893,
+    "beats_matched_holding": true,
+    "median_stop": 0.1,
+    "median_days_held": 27.999994212962964,
+    "blocked": {
+     "daily_2r": 6
+    },
+    "exits": {
+     "signal": 4,
+     "stop": 2
+    },
+    "by_year": {
+     "2026": {
+      "trades": 6,
+      "total_r": -2.931824886725592
+     }
+    },
+    "by_product": {
+     "BTC-USD": {
+      "trades": 3,
+      "mean_r": -0.19680252572613155,
+      "total_r": -0.5904075771783946,
+      "win_rate": 0.3333333333333333,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.0384664837136888,
+        0.7805881794152808
+       ],
+       "t": [
+        -2.474983374527698,
+        2.0813783230754352
+       ]
+      }
+     },
+     "ETH-USD": {
+      "trades": 2,
+      "mean_r": -0.6187311547735991,
+      "total_r": -1.2374623095471982,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.1039549999999998,
+        -0.13350730954719842
+       ],
+       "t": [
+        -6.784084675094254,
+        5.546622365547057
+       ]
+      }
+     },
+     "SOL-USD": {
+      "trades": 1,
+      "mean_r": -1.103954999999999,
+      "total_r": -1.103954999999999,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     }
+    },
+    "by_regime": {
+     "bull": {
+      "days": 92,
+      "trades": 3,
+      "mean_r": -0.15229137671063883,
+      "total_r": -0.4568741301319165,
+      "win_rate": 0.3333333333333333,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.103954999999999,
+        0.32354043493404117
+       ],
+       "t": [
+        -2.4933725684347854,
+        2.188789815013508
+       ]
+      },
+      "account_usd": 30.534919625815405,
+      "matched_holding_usd_before_costs": 28.636892448383016,
+      "buy_and_hold_return": 0.5697127714648886
+     },
+     "bear": {
+      "days": 182,
+      "trades": 1,
+      "mean_r": -1.0384664837136888,
+      "total_r": -1.0384664837136888,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      },
+      "account_usd": -45.48832576427151,
+      "matched_holding_usd_before_costs": -51.884031717519186,
+      "buy_and_hold_return": -0.6502358241212338
+     },
+     "sideways": {
+      "days": 91,
+      "trades": 2,
+      "mean_r": -0.7182421364399932,
+      "total_r": -1.4364842728799865,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": [
+        -5.619188750209705,
+        4.182704477329718
+       ]
+      },
+      "account_usd": -14.364842728799772,
+      "matched_holding_usd_before_costs": -11.143392031579152,
+      "buy_and_hold_return": -0.1712500524533942
+     }
+    },
+    "trade_list": [
+     {
+      "product": "BTC-USD",
+      "entry": 1768348800,
+      "exit": 1769385600,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -10.384664837136889,
+      "r": -1.0384664837136888
+     },
+     {
+      "product": "ETH-USD",
+      "entry": 1776470400,
+      "exit": 1778975999,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -11.039549999999998,
+      "r": -1.1039549999999998
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1776470400,
+      "exit": 1779494400,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -3.325292728799867,
+      "r": -0.3325292728799867
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1787184000,
+      "exit": 1789516800,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": 7.805881794152808,
+      "r": 0.7805881794152808
+     },
+     {
+      "product": "SOL-USD",
+      "entry": 1789776000,
+      "exit": 1792108799,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -11.03954999999999,
+      "r": -1.103954999999999
+     },
+     {
+      "product": "ETH-USD",
+      "entry": 1787184000,
+      "exit": 1793318400,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -1.335073095471984,
+      "r": -0.13350730954719842
+     }
+    ]
+   },
+   "zero": {
+    "trades": 6,
+    "mean_r": -0.37435237609675376,
+    "total_r": -2.2461142565805226,
+    "win_rate": 0.16666666666666666,
+    "mean_r_without_best_3": -0.9750168762388529,
+    "ci95": {
+     "bootstrap": [
+      -0.9625253143582795,
+      0.23989227593909038
+     ],
+     "t": [
+      -1.1712635008765433,
+      0.4225587486830358
+     ]
+    },
+    "ci_verdict_level": {
+     "bootstrap": [
+      -0.9812626571791395,
+      0.25059932897958187
+     ],
+     "t": [
+      -1.4699689782308625,
+      0.721264226037355
+     ]
+    },
+    "net_usd": -22.461142565805226,
+    "account_return": -0.022461142565805226,
+    "max_drawdown": {
+     "fraction": 0.03847302776434789,
+     "usd": 39.11325790082651
+    },
+    "average_invested_usd": {
+     "BTC-USD": 21.24226336135368,
+     "ETH-USD": 29.27919262561722,
+     "SOL-USD": 7.579535923958624
+    },
+    "matched_holding_usd": -34.42492183201609,
+    "beats_matched_holding": true,
+    "median_stop": 0.1,
+    "median_days_held": 27.999994212962964,
+    "blocked": {
+     "daily_2r": 6
+    },
+    "exits": {
+     "signal": 4,
+     "stop": 2
+    },
+    "by_year": {
+     "2026": {
+      "trades": 6,
+      "total_r": -2.2461142565805226
+     }
+    },
+    "by_product": {
+     "BTC-USD": {
+      "trades": 3,
+      "mean_r": -0.07746372327287997,
+      "total_r": -0.23239116981863991,
+      "win_rate": 0.3333333333333333,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -0.9250506287165591,
+        0.9068050639530938
+       ],
+       "t": [
+        -2.371676558872669,
+        2.2167491123269087
+       ]
+      }
+     },
+     "ETH-USD": {
+      "trades": 2,
+      "mean_r": -0.5068615433809416,
+      "total_r": -1.0137230867618832,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.0,
+        -0.013723086761883089
+       ],
+       "t": [
+        -6.772779736463968,
+        5.759056649702084
+       ]
+      }
+     },
+     "SOL-USD": {
+      "trades": 1,
+      "mean_r": -0.9999999999999997,
+      "total_r": -0.9999999999999997,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     }
+    },
+    "by_regime": {
+     "bull": {
+      "days": 92,
+      "trades": 3,
+      "mean_r": -0.03563934093626299,
+      "total_r": -0.10691802280878897,
+      "win_rate": 0.3333333333333333,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -0.9999999999999997,
+        0.44654098859560537
+       ],
+       "t": [
+        -2.4044917923720144,
+        2.3332131104994884
+       ]
+      },
+      "account_usd": 33.020817509025164,
+      "matched_holding_usd_before_costs": 28.665529340831387,
+      "buy_and_hold_return": 0.5697127714648886
+     },
+     "bear": {
+      "days": 182,
+      "trades": 1,
+      "mean_r": -0.9250506287165592,
+      "total_r": -0.9250506287165592,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      },
+      "account_usd": -43.340504024278516,
+      "matched_holding_usd_before_costs": -51.935915749236706,
+      "buy_and_hold_return": -0.6502358241212338
+     },
+     "sideways": {
+      "days": 91,
+      "trades": 2,
+      "mean_r": -0.6070728025275872,
+      "total_r": -1.2141456050551744,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": [
+        -5.599686220023461,
+        4.385540614968287
+       ]
+      },
+      "account_usd": -12.141456050551824,
+      "matched_holding_usd_before_costs": -11.154535423610735,
+      "buy_and_hold_return": -0.1712500524533942
+     }
+    },
+    "trade_list": [
+     {
+      "product": "BTC-USD",
+      "entry": 1768348800,
+      "exit": 1769385600,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -9.250506287165592,
+      "r": -0.9250506287165592
+     },
+     {
+      "product": "ETH-USD",
+      "entry": 1776470400,
+      "exit": 1778975999,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -10.0,
+      "r": -1.0
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1776470400,
+      "exit": 1779494400,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -2.1414560505517453,
+      "r": -0.21414560505517452
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1787184000,
+      "exit": 1789516800,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.00000000000001,
+      "net_usd": 9.068050639530938,
+      "r": 0.9068050639530938
+     },
+     {
+      "product": "SOL-USD",
+      "entry": 1789776000,
+      "exit": 1792108799,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -9.999999999999996,
+      "r": -0.9999999999999997
+     },
+     {
+      "product": "ETH-USD",
+      "entry": 1787184000,
+      "exit": 1793318400,
+      "why": "signal",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -0.13723086761883088,
+      "r": -0.013723086761883089
+     }
+    ]
+   },
+   "taker_without_cross_coin_caps": {
+    "trades": 8,
+    "mean_r": -0.4524719894631255,
+    "total_r": -3.619775915705004,
+    "win_rate": 0.25,
+    "mean_r_without_best_3": -1.0132090471928303,
+    "ci95": {
+     "bootstrap": [
+      -1.1668739508261834,
+      0.17990636007067676
+     ],
+     "t": [
+      -1.1873503645862624,
+      0.2824063856600115
+     ]
+    },
+    "ci_verdict_level": {
+     "bootstrap": [
+      -1.1799189999999993,
+      0.19176549568323653
+     ],
+     "t": [
+      -1.4244532807244108,
+      0.5195093017981598
+     ]
+    },
+    "net_usd": -36.197759157050044,
+    "account_return": -0.03619775915705004,
+    "max_drawdown": {
+     "fraction": 0.06303160957500165,
+     "usd": 64.83677269493478
+    },
+    "average_invested_usd": {
+     "BTC-USD": 31.20457430553374,
+     "ETH-USD": 29.249942682934293,
+     "SOL-USD": 25.58461529967527
+    },
+    "matched_holding_usd": -53.75440521724355,
+    "beats_matched_holding": true,
+    "median_stop": 0.1,
+    "median_days_held": 31.999994212962964,
+    "blocked": {},
+    "exits": {
+     "signal": 5,
+     "stop": 3
+    },
+    "by_year": {
+     "2026": {
+      "trades": 8,
+      "total_r": -3.619775915705004
+     }
+    },
+    "by_product": {
+     "BTC-USD": {
+      "trades": 4,
+      "mean_r": -0.5022897773828615,
+      "total_r": -2.009159109531446,
+      "win_rate": 0.25,
+      "mean_r_without_best_3": -1.1799189999999995,
+      "ci95": {
+       "bootstrap": [
+        -1.14730637706546,
+        0.24411265629180007
+       ],
+       "t": [
+        -1.8897466560227643,
+        0.8851671012570411
+       ]
+      }
+     },
+     "ETH-USD": {
+      "trades": 2,
+      "mean_r": -0.6966458033976247,
+      "total_r": -1.3932916067952494,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.1799189999999997,
+        -0.2133726067952498
+       ],
+       "t": [
+        -6.837213982933071,
+        5.443922376137821
+       ]
+      }
+     },
+     "SOL-USD": {
+      "trades": 2,
+      "mean_r": -0.10866259968915432,
+      "total_r": -0.21732519937830863,
+      "win_rate": 0.5,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.179918999999999,
+        0.9625938006216904
+       ],
+       "t": [
+        -13.720265746976409,
+        13.5029405475981
+       ]
+      }
+     }
+    },
+    "by_regime": {
+     "bull": {
+      "days": 92,
+      "trades": 4,
+      "mean_r": 0.06658758006478699,
+      "total_r": 0.26635032025914795,
+      "win_rate": 0.5,
+      "mean_r_without_best_3": -1.1799189999999995,
+      "ci95": {
+       "bootstrap": [
+        -1.1799189999999995,
+        0.4820897734197158
+       ],
+       "t": [
+        -1.479566112239316,
+        1.61274127236889
+       ]
+      },
+      "account_usd": 57.9451267944512,
+      "matched_holding_usd_before_costs": 41.63483562680764,
+      "buy_and_hold_return": 0.5697127714648886
+     },
+     "bear": {
+      "days": 182,
+      "trades": 1,
+      "mean_r": -1.1146937541309203,
+      "total_r": -1.1146937541309203,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      },
+      "account_usd": -66.42856113316896,
+      "matched_holding_usd_before_costs": -79.65348539063412,
+      "buy_and_hold_return": -0.6502358241212338
+     },
+     "sideways": {
+      "days": 91,
+      "trades": 3,
+      "mean_r": -0.9238108272777439,
+      "total_r": -2.771432481833232,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.179918999999999,
+        -0.7957567409166164
+       ],
+       "t": [
+        -2.025755355752319,
+        0.17813370119683114
+       ]
+      },
+      "account_usd": -27.71432481833233,
+      "matched_holding_usd_before_costs": -14.014972807654285,
+      "buy_and_hold_return": -0.1712500524533942
+     }
+    }
+   },
+   "passes": false,
+   "checks": {
+    "1_at_least_30_trades": true,
+    "2_historical_interval_above_zero": false,
+    "3_historical_beats_matched_holding": false,
+    "4_holdout_mean_above_zero": false,
+    "5_holdout_beats_matched_holding": true
+   }
+  },
+  "R3_pullback": {
+   "taker": {
+    "trades": 6,
+    "mean_r": -0.39564658274122916,
+    "total_r": -2.3738794964473753,
+    "win_rate": 0.3333333333333333,
+    "mean_r_without_best_3": -1.1799189999999993,
+    "ci95": {
+     "bootstrap": [
+      -1.1799189999999995,
+      1.1728982517763107
+     ],
+     "t": [
+      -1.7348921249744473,
+      0.9435989594919889
+     ]
+    },
+    "ci_verdict_level": {
+     "bootstrap": [
+      -1.1799189999999995,
+      1.1728982517763107
+     ],
+     "t": [
+      -2.2368803223383136,
+      1.4455871568558551
+     ]
+    },
+    "net_usd": -23.73879496447375,
+    "account_return": -0.02373879496447375,
+    "max_drawdown": {
+     "fraction": 0.05175555858693875,
+     "usd": 53.284724683518334
+    },
+    "average_invested_usd": {
+     "BTC-USD": 13.748157769736252,
+     "ETH-USD": 2.0575584044772266,
+     "SOL-USD": 9.624570083196208
+    },
+    "matched_holding_usd": -15.95397090715022,
+    "beats_matched_holding": false,
+    "median_stop": 0.1,
+    "median_days_held": 13.83332175925926,
+    "blocked": {
+     "daily_2r": 5
+    },
+    "exits": {
+     "target": 1,
+     "time": 1,
+     "stop": 4
+    },
+    "by_year": {
+     "2026": {
+      "trades": 6,
+      "total_r": -2.3738794964473753
+     }
+    },
+    "by_product": {
+     "BTC-USD": {
+      "trades": 2,
+      "mean_r": -0.3121152482236883,
+      "total_r": -0.6242304964473766,
+      "win_rate": 0.5,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.1799189999999986,
+        0.555688503552622
+       ],
+       "t": [
+        -11.33860738911413,
+        10.714376892666753
+       ]
+      }
+     },
+     "ETH-USD": {
+      "trades": 1,
+      "mean_r": -1.1799189999999995,
+      "total_r": -1.1799189999999995,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     },
+     "SOL-USD": {
+      "trades": 3,
+      "mean_r": -0.18990999999999966,
+      "total_r": -0.569729999999999,
+      "win_rate": 0.3333333333333333,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.1799189999999995,
+        1.7901079999999994
+       ],
+       "t": [
+        -4.449574926326593,
+        4.069754926326595
+       ]
+      }
+     }
+    },
+    "by_regime": {
+     "bull": {
+      "days": 92,
+      "trades": 2,
+      "mean_r": 1.1728982517763107,
+      "total_r": 2.3457965035526214,
+      "win_rate": 1.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": [
+        -6.669495174316797,
+        9.015291677869419
+       ]
+      },
+      "account_usd": 25.59649238094812,
+      "matched_holding_usd_before_costs": 11.283688051137482,
+      "buy_and_hold_return": 0.5697127714648886
+     },
+     "bear": {
+      "days": 182,
+      "trades": 4,
+      "mean_r": -1.179918999999999,
+      "total_r": -4.719675999999996,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": -1.1799189999999995,
+      "ci95": {
+       "bootstrap": [
+        -1.1799189999999995,
+        -1.1799189999999988
+       ],
+       "t": [
+        -1.1799189999999997,
+        -1.1799189999999984
+       ]
+      },
+      "account_usd": -49.335287345421875,
+      "matched_holding_usd_before_costs": -23.511565233951906,
+      "buy_and_hold_return": -0.6502358241212338
+     },
+     "sideways": {
+      "days": 91,
+      "trades": 0,
+      "account_usd": 0.0,
+      "matched_holding_usd_before_costs": -3.217487999187593,
+      "buy_and_hold_return": -0.1712500524533942
+     }
+    },
+    "trade_list": [
+     {
+      "product": "SOL-USD",
+      "entry": 1789099200,
+      "exit": 1790035199,
+      "why": "target",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": 17.901079999999993,
+      "r": 1.7901079999999994
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1789099200,
+      "exit": 1791691200,
+      "why": "time",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": 5.5568850355262205,
+      "r": 0.555688503552622
+     },
+     {
+      "product": "ETH-USD",
+      "entry": 1791360000,
+      "exit": 1792036799,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -11.799189999999996,
+      "r": -1.1799189999999995
+     },
+     {
+      "product": "SOL-USD",
+      "entry": 1791864000,
+      "exit": 1793318399,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -11.799189999999989,
+      "r": -1.1799189999999988
+     },
+     {
+      "product": "SOL-USD",
+      "entry": 1793664000,
+      "exit": 1794326399,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -11.799189999999994,
+      "r": -1.1799189999999995
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1792872000,
+      "exit": 1794499199,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -11.799189999999985,
+      "r": -1.1799189999999986
+     }
+    ]
+   },
+   "maker": {
+    "trades": 6,
+    "mean_r": -0.3165170028532019,
+    "total_r": -1.8991020171192114,
+    "win_rate": 0.3333333333333333,
+    "mean_r_without_best_3": -1.1039549999999994,
+    "ci95": {
+     "bootstrap": [
+      -1.1039549999999996,
+      1.2583589914403928
+     ],
+     "t": [
+      -1.6611681779511354,
+      1.0281341722447317
+     ]
+    },
+    "ci_verdict_level": {
+     "bootstrap": [
+      -1.1039549999999996,
+      1.2583589914403928
+     ],
+     "t": [
+      -2.1651825638008293,
+      1.5321485580944256
+     ]
+    },
+    "net_usd": -18.991020171192112,
+    "account_return": -0.018991020171192113,
+    "max_drawdown": {
+     "fraction": 0.04832677530789948,
+     "usd": 49.816469890236704
+    },
+    "average_invested_usd": {
+     "BTC-USD": 13.748157769736252,
+     "ETH-USD": 2.0575584044772266,
+     "SOL-USD": 9.624570083196208
+    },
+    "matched_holding_usd": -15.75052861709095,
+    "beats_matched_holding": false,
+    "median_stop": 0.1,
+    "median_days_held": 13.83332175925926,
+    "blocked": {
+     "daily_2r": 5
+    },
+    "exits": {
+     "target": 1,
+     "time": 1,
+     "stop": 4
+    },
+    "by_year": {
+     "2026": {
+      "trades": 6,
+      "total_r": -1.8991020171192114
+     }
+    },
+    "by_product": {
+     "BTC-USD": {
+      "trades": 2,
+      "mean_r": -0.23264850855960628,
+      "total_r": -0.46529701711921256,
+      "win_rate": 0.5,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.1039549999999987,
+        0.6386579828807861
+       ],
+       "t": [
+        -11.303647176759393,
+        10.83835015964018
+       ]
+      }
+     },
+     "ETH-USD": {
+      "trades": 1,
+      "mean_r": -1.1039549999999996,
+      "total_r": -1.1039549999999996,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     },
+     "SOL-USD": {
+      "trades": 3,
+      "mean_r": -0.10994999999999977,
+      "total_r": -0.3298499999999993,
+      "win_rate": 0.3333333333333333,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.1039549999999996,
+        1.878059999999999
+       ],
+       "t": [
+        -4.3868083266346725,
+        4.166908326634673
+       ]
+      }
+     }
+    },
+    "by_regime": {
+     "bull": {
+      "days": 92,
+      "trades": 2,
+      "mean_r": 1.2583589914403928,
+      "total_r": 2.5167179828807855,
+      "win_rate": 1.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": [
+        -6.6156888985319995,
+        9.132406881412784
+       ]
+      },
+      "account_usd": 26.87601238094817,
+      "matched_holding_usd_before_costs": 11.283688051137482,
+      "buy_and_hold_return": 0.5697127714648886
+     },
+     "bear": {
+      "days": 182,
+      "trades": 4,
+      "mean_r": -1.1039549999999991,
+      "total_r": -4.4158199999999965,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": -1.1039549999999996,
+      "ci95": {
+       "bootstrap": [
+        -1.1039549999999996,
+        -1.103954999999999
+       ],
+       "t": [
+        -1.1039549999999998,
+        -1.1039549999999985
+       ]
+      },
+      "account_usd": -45.867032552140245,
+      "matched_holding_usd_before_costs": -23.511565233951906,
+      "buy_and_hold_return": -0.6502358241212338
+     },
+     "sideways": {
+      "days": 91,
+      "trades": 0,
+      "account_usd": 0.0,
+      "matched_holding_usd_before_costs": -3.217487999187593,
+      "buy_and_hold_return": -0.1712500524533942
+     }
+    },
+    "trade_list": [
+     {
+      "product": "SOL-USD",
+      "entry": 1789099200,
+      "exit": 1790035199,
+      "why": "target",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": 18.780599999999993,
+      "r": 1.8780599999999992
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1789099200,
+      "exit": 1791691200,
+      "why": "time",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": 6.386579828807861,
+      "r": 0.6386579828807861
+     },
+     {
+      "product": "ETH-USD",
+      "entry": 1791360000,
+      "exit": 1792036799,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -11.039549999999997,
+      "r": -1.1039549999999996
+     },
+     {
+      "product": "SOL-USD",
+      "entry": 1791864000,
+      "exit": 1793318399,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -11.03954999999999,
+      "r": -1.103954999999999
+     },
+     {
+      "product": "SOL-USD",
+      "entry": 1793664000,
+      "exit": 1794326399,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -11.039549999999995,
+      "r": -1.1039549999999996
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1792872000,
+      "exit": 1794499199,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -11.039549999999986,
+      "r": -1.1039549999999987
+     }
+    ]
+   },
+   "zero": {
+    "trades": 6,
+    "mean_r": -0.2060206536748361,
+    "total_r": -1.2361239220490168,
+    "win_rate": 0.3333333333333333,
+    "mean_r_without_best_3": -0.9999999999999999,
+    "ci95": {
+     "bootstrap": [
+      -0.9999999999999998,
+      1.3819380389754912
+     ],
+     "t": [
+      -1.5604708993568752,
+      1.148429592007203
+     ]
+    },
+    "ci_verdict_level": {
+     "bootstrap": [
+      -0.9999999999999998,
+      1.3819380389754912
+     ],
+     "t": [
+      -2.068158261985834,
+      1.6561169546361616
+     ]
+    },
+    "net_usd": -12.361239220490166,
+    "account_return": -0.012361239220490166,
+    "max_drawdown": {
+     "fraction": 0.04359493673896903,
+     "usd": 45.01863378925384
+    },
+    "average_invested_usd": {
+     "BTC-USD": 13.761905927505985,
+     "ETH-USD": 2.0596159628817032,
+     "SOL-USD": 9.525517198435578
+    },
+    "matched_holding_usd": -15.388759845194164,
+    "beats_matched_holding": true,
+    "median_stop": 0.1,
+    "median_days_held": 13.666655092592592,
+    "blocked": {
+     "daily_2r": 5
+    },
+    "exits": {
+     "target": 1,
+     "time": 1,
+     "stop": 4
+    },
+    "by_year": {
+     "2026": {
+      "trades": 6,
+      "total_r": -1.2361239220490168
+     }
+    },
+    "by_product": {
+     "BTC-USD": {
+      "trades": 2,
+      "mean_r": -0.11806196102450894,
+      "total_r": -0.2361239220490179,
+      "win_rate": 0.5,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.0000000000000004,
+        0.7638760779509826
+       ],
+       "t": [
+        -11.32414724886764,
+        11.088023326818622
+       ]
+      }
+     },
+     "ETH-USD": {
+      "trades": 1,
+      "mean_r": -0.9999999999999998,
+      "total_r": -0.9999999999999998,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": null
+      }
+     },
+     "SOL-USD": {
+      "trades": 3,
+      "mean_r": 3.3306690738754696e-16,
+      "total_r": 9.992007221626409e-16,
+      "win_rate": 0.3333333333333333,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -0.9999999999999994,
+        1.9999999999999993
+       ],
+       "t": [
+        -4.302652729749521,
+        4.302652729749521
+       ]
+      }
+     }
+    },
+    "by_regime": {
+     "bull": {
+      "days": 92,
+      "trades": 2,
+      "mean_r": 1.3819380389754912,
+      "total_r": 2.7638760779509823,
+      "win_rate": 1.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": [
+        -6.471283777443621,
+        9.235159855394603
+       ]
+      },
+      "account_usd": 28.704007793329083,
+      "matched_holding_usd_before_costs": 11.239158403306392,
+      "buy_and_hold_return": 0.5697127714648886
+     },
+     "bear": {
+      "days": 182,
+      "trades": 4,
+      "mean_r": -0.9999999999999997,
+      "total_r": -3.9999999999999987,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": -1.0000000000000004,
+      "ci95": {
+       "bootstrap": [
+        -0.9999999999999999,
+        -0.9999999999999991
+       ],
+       "t": [
+        -1.0000000000000007,
+        -0.9999999999999988
+       ]
+      },
+      "account_usd": -41.0652470138192,
+      "matched_holding_usd_before_costs": -23.416323030720655,
+      "buy_and_hold_return": -0.6502358241212338
+     },
+     "sideways": {
+      "days": 91,
+      "trades": 0,
+      "account_usd": 0.0,
+      "matched_holding_usd_before_costs": -3.211595217779907,
+      "buy_and_hold_return": -0.1712500524533942
+     }
+    },
+    "trade_list": [
+     {
+      "product": "SOL-USD",
+      "entry": 1789099200,
+      "exit": 1790006399,
+      "why": "target",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": 19.999999999999996,
+      "r": 1.9999999999999996
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1789099200,
+      "exit": 1791691200,
+      "why": "time",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": 7.638760779509826,
+      "r": 0.7638760779509826
+     },
+     {
+      "product": "ETH-USD",
+      "entry": 1791360000,
+      "exit": 1792036799,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -9.999999999999998,
+      "r": -0.9999999999999998
+     },
+     {
+      "product": "SOL-USD",
+      "entry": 1791864000,
+      "exit": 1793318399,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -9.999999999999995,
+      "r": -0.9999999999999994
+     },
+     {
+      "product": "SOL-USD",
+      "entry": 1793664000,
+      "exit": 1794326399,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -9.999999999999991,
+      "r": -0.9999999999999991
+     },
+     {
+      "product": "BTC-USD",
+      "entry": 1792872000,
+      "exit": 1794499199,
+      "why": "stop",
+      "stop": 0.1,
+      "notional": 100.0,
+      "net_usd": -10.000000000000004,
+      "r": -1.0000000000000004
+     }
+    ]
+   },
+   "taker_without_cross_coin_caps": {
+    "trades": 8,
+    "mean_r": -0.5917146870559217,
+    "total_r": -4.733717496447373,
+    "win_rate": 0.25,
+    "mean_r_without_best_3": -1.1799189999999993,
+    "ci95": {
+     "bootstrap": [
+      -1.1799189999999995,
+      1.1728982517763107
+     ],
+     "t": [
+      -1.5431175824230121,
+      0.3596882083111689
+     ]
+    },
+    "ci_verdict_level": {
+     "bootstrap": [
+      -1.1799189999999995,
+      1.1728982517763107
+     ],
+     "t": [
+      -1.8500804875105596,
+      0.6666511133987164
+     ]
+    },
+    "net_usd": -47.33717496447373,
+    "account_return": -0.04733717496447373,
+    "max_drawdown": {
+     "fraction": 0.07467671180488196,
+     "usd": 76.88310468351835
+    },
+    "average_invested_usd": {
+     "BTC-USD": 13.748157769736252,
+     "ETH-USD": 8.698091843326106,
+     "SOL-USD": 11.539930006964955
+    },
+    "matched_holding_usd": -21.311644899337683,
+    "beats_matched_holding": false,
+    "median_stop": 0.1,
+    "median_days_held": 12.999988425925926,
+    "blocked": {},
+    "exits": {
+     "target": 1,
+     "time": 1,
+     "stop": 6
+    },
+    "by_year": {
+     "2026": {
+      "trades": 8,
+      "total_r": -4.733717496447373
+     }
+    },
+    "by_product": {
+     "BTC-USD": {
+      "trades": 2,
+      "mean_r": -0.3121152482236883,
+      "total_r": -0.6242304964473766,
+      "win_rate": 0.5,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": [
+        -1.1799189999999986,
+        0.555688503552622
+       ],
+       "t": [
+        -11.33860738911413,
+        10.714376892666753
+       ]
+      }
+     },
+     "ETH-USD": {
+      "trades": 2,
+      "mean_r": -1.179918999999999,
+      "total_r": -2.359837999999998,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": [
+        -1.1799190000000046,
+        -1.1799189999999935
+       ]
+      }
+     },
+     "SOL-USD": {
+      "trades": 4,
+      "mean_r": -0.4374122499999997,
+      "total_r": -1.749648999999999,
+      "win_rate": 0.25,
+      "mean_r_without_best_3": -1.1799190000000004,
+      "ci95": {
+       "bootstrap": [
+        -1.1799189999999995,
+        1.7901079999999994
+       ],
+       "t": [
+        -2.800400113185759,
+        1.9255756131857595
+       ]
+      }
+     }
+    },
+    "by_regime": {
+     "bull": {
+      "days": 92,
+      "trades": 2,
+      "mean_r": 1.1728982517763107,
+      "total_r": 2.3457965035526214,
+      "win_rate": 1.0,
+      "mean_r_without_best_3": null,
+      "ci95": {
+       "bootstrap": null,
+       "t": [
+        -6.669495174316797,
+        9.015291677869419
+       ]
+      },
+      "account_usd": 25.59649238094812,
+      "matched_holding_usd_before_costs": 16.077573571224296,
+      "buy_and_hold_return": 0.5697127714648886
+     },
+     "bear": {
+      "days": 182,
+      "trades": 6,
+      "mean_r": -1.179918999999999,
+      "total_r": -7.079513999999995,
+      "win_rate": 0.0,
+      "mean_r_without_best_3": -1.1799189999999997,
+      "ci95": {
+       "bootstrap": [
+        -1.1799189999999995,
+        -1.1799189999999988
+       ],
+       "t": [
+        -1.179919,
+        -1.1799189999999982
+       ]
+      },
+      "account_usd": -72.9336673454219,
+      "matched_holding_usd_before_costs": -31.60276730695709,
+      "buy_and_hold_return": -0.6502358241212338
+     },
+     "sideways": {
+      "days": 91,
+      "trades": 0,
+      "account_usd": 0.0,
+      "matched_holding_usd_before_costs": -5.106727571204346,
+      "buy_and_hold_return": -0.1712500524533942
+     }
+    }
+   },
+   "passes": false,
+   "checks": {
+    "1_at_least_30_trades": true,
+    "2_historical_interval_above_zero": false,
+    "3_historical_beats_matched_holding": false,
+    "4_holdout_mean_above_zero": false,
+    "5_holdout_beats_matched_holding": false
+   }
+  }
+ }
+}
