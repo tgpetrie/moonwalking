@@ -13574,8 +13574,15 @@ def _paper_loop_inputs(user, context):
         sources = {}
     now = time.time()
     evidence, postures, snapshots = [], {}, {}
+    unusable = dict.fromkeys(config.allowlist, "not_fetched")
     for product, entry in entries:
         envelopes = entry.get("trade_evidence") or {}
+        chart, errors = validate_envelope(envelopes.get("chart_read"))
+        problem = freshness_rejection(chart, now) if chart else f"invalid:{errors[0]}"
+        if problem:
+            unusable[product] = (chart and chart.failure_reason) or problem
+        else:
+            unusable.pop(product, None)
         evidence.extend(
             envelopes[name]
             for name in ("chart_read", "structure_posture")
@@ -13654,6 +13661,8 @@ def _paper_loop_inputs(user, context):
         "products": [product for product, _ in entries],
         "envelopes": len(evidence),
         "sentiment_postures": sorted(postures),
+        # Allowlisted products with no chart read the loop could act on now.
+        "evidence_unusable": unusable,
         # Products autonomous mode cannot trade right now, and why.
         "sentiment_withheld": {
             product: snapshot["withheld_because"]

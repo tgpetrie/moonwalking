@@ -97,7 +97,7 @@ restarts: `Stop-ScheduledTask`, stop the Python process as above, then
 ## Paper loop: blocked alerts and the cost cap
 
 When the paper loop cannot trade for an hour (a required news source is down,
-the candle feed stopped, or a step keeps failing), the collector writes a
+candles are missing or out of date, or a step keeps failing), the collector writes a
 `[PaperLoopWatch]` warning to `server.log`, then again once a day until it
 clears. To get it on a phone as well, set `MW_NTFY_URL` to an
 [ntfy](https://ntfy.sh) topic as a Windows user variable, then stop and start

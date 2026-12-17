@@ -56,12 +56,19 @@ class PaperLoopWatch:
         broker = _section(outcome, "broker")
         if broker.get("status") == "error" or broker.get("errors"):
             found["broker"] = "fills and exits are failing"
-        elif broker.get("no_candles"):
-            coins = ", ".join(str(p) for p in broker["no_candles"])
-            found["broker"] = f"no candles to manage trades in {coins}"
+        # Either way the product's paper trades are left unmanaged.
+        for product in broker.get("no_candles") or []:
+            found[f"broker:{product}"] = f"no candles to manage {product} trades"
+        for product in broker.get("history_gaps") or []:
+            found[f"broker:{product}"] = (
+                f"candle history too short to manage {product} trades"
+            )
         inputs = _section(outcome, "inputs")
         if inputs.get("status") != "attached":
             found["inputs"] = f"no market data: {inputs.get('status') or 'error'}"
+        # The feed keeps its last entries, so it can be attached and out of date.
+        for product, reason in sorted((inputs.get("evidence_unusable") or {}).items()):
+            found[f"evidence:{product}"] = f"{product} chart read unusable: {reason}"
         # Only autonomous mode needs a sentiment reading to act.
         if outcome.get("mode") == "autonomous":
             withheld = inputs.get("sentiment_withheld") or {}

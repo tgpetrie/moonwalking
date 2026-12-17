@@ -335,6 +335,27 @@ def test_stale_structure_is_not_trusted_for_autonomous_sentiment(desk, monkeypat
     assert "circuit_breaker:sentiment_posture_unavailable" in decision["reasons"]
 
 
+def test_inputs_name_products_whose_chart_read_cannot_be_used(desk, monkeypatch):
+    _enable(monkeypatch, allowlist="BTC-USD,ETH-USD")
+    feed = _warm_feed()
+
+    def unusable():
+        return backend_app._paper_loop_inputs({"id": 1}, {})["evidence_unusable"]
+
+    assert unusable() == {}
+    # The feed stops: its last entries stay attached but run out.
+    real = time.time
+    with monkeypatch.context() as later:
+        later.setattr(time, "time", lambda: real() + 2 * 3600)
+        assert unusable() == dict.fromkeys(("BTC-USD", "ETH-USD"), "evidence_expired")
+    del feed._published["ETH-USD"]
+    feed._published["BTC-USD"]["trade_evidence"]["chart_read"] = None
+    assert unusable() == {
+        "BTC-USD": "invalid:envelope_not_a_mapping",
+        "ETH-USD": "not_fetched",
+    }
+
+
 def test_cold_cache_and_stopped_feed_keep_the_pass_idle(desk, monkeypatch):
     _enable(monkeypatch)
     body = _run_pass(desk)  # no feed at all

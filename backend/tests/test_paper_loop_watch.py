@@ -80,7 +80,8 @@ def test_time_asleep_is_not_time_blocked():
         (_pass(inputs={"status": "feed_not_running"}), "feed_not_running"),
         (_pass(inputs=None), "no market data: error"),
         (_pass(broker={"status": "error"}), "fills and exits"),
-        (_pass(broker={"no_candles": ["ETH-USD"]}), "ETH-USD"),
+        (_pass(broker={"no_candles": ["ETH-USD"]}), "no candles to manage ETH-USD"),
+        (_pass(broker={"history_gaps": ["ETH-USD"]}), "too short to manage ETH-USD"),
         (_pass(decisions={"status": "error"}), "decisions are failing"),
     ],
 )
@@ -105,6 +106,26 @@ def test_sentiment_only_matters_in_autonomous_mode_and_off_means_silent():
     watch.observe(_pass(WITHHELD), T0)
     assert watch.observe(None, T0 + HOUR) is None
     assert watch.observe(_pass(WITHHELD), T0 + HOUR + 60) is None
+
+
+def test_evidence_that_went_stale_alerts_in_every_mode():
+    stale = {
+        "status": "attached",
+        "evidence_unusable": {"BTC-USD": "evidence_expired"},
+    }
+    for mode in ("advisory", "guardian", "autonomous"):
+        ((when, message),) = _run(PaperLoopWatch(), _pass(mode=mode, inputs=stale))
+        assert when == HOUR
+        assert "BTC-USD chart read unusable: evidence_expired" in message
+
+
+def test_a_second_product_alerts_after_its_own_hour():
+    watch = PaperLoopWatch()
+    assert len(_run(watch, _pass(broker={"no_candles": ["BTC-USD"]}))) == 1
+    # A gap replaces the failed fetch: the same outage, so no new message yet.
+    both = _pass(broker={"history_gaps": ["BTC-USD", "ETH-USD"]})
+    ((when, message),) = _run(watch, both, T0 + HOUR + 60, 2 * HOUR)
+    assert when == HOUR and "ETH-USD" in message
 
 
 def test_message_reaches_every_configured_channel(monkeypatch):
