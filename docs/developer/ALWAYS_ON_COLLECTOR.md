@@ -79,9 +79,11 @@ account or watchlist edits).
 git -C C:\Users\tgpet\Projects\Moonwalking-Runtime fetch
 git -C C:\Users\tgpet\Projects\Moonwalking-Runtime merge --ff-only <branch-or-commit>
 cd C:\Users\tgpet\Projects\Moonwalking-Runtime\frontend; npm ci; npm run build
-# Restart Python only; the launcher brings it straight back on the new code.
+# Restart the collector only; the launcher brings it straight back on the new
+# code. Other scheduled jobs share this Python, so match on backend\app.py.
 Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
-  Where-Object { $_.ExecutablePath -like "$env:USERPROFILE\.moonwalking\venv\*" } |
+  Where-Object { $_.ExecutablePath -like "$env:USERPROFILE\.moonwalking\venv\*" -and
+                 $_.CommandLine -match 'backend[\\/]app\.py' } |
   ForEach-Object { Stop-Process -Id $_.ProcessId }
 ```
 
@@ -91,6 +93,22 @@ If `requirements.txt` changed, update the runtime venv first:
 Changes to `run_collector.ps1` itself only take effect when the launcher
 restarts: `Stop-ScheduledTask`, stop the Python process as above, then
 `Start-ScheduledTask -TaskName 'Moonwalking Collector'`.
+
+## Paper loop: blocked alerts and the cost cap
+
+When the paper loop cannot trade for an hour (a required news source is down,
+the candle feed stopped, or a step keeps failing), the collector writes a
+`[PaperLoopWatch]` warning to `server.log`, then again once a day until it
+clears. To get it on a phone as well, set `MW_NTFY_URL` to an
+[ntfy](https://ntfy.sh) topic as a Windows user variable, then stop and start
+the task. Anyone who knows a topic's name can read it, so pick one that can't be
+guessed. The email, Telegram and Discord channels in `backend/alert_delivery.py`
+work too. It can't report the collector itself being down.
+
+Every ticket the loop considers records its round-trip cost as
+`risk.round_trip_cost_r`. `COINBASE_PAPER_LOOP_MAX_COST_R=0.20` makes the loop
+reject anything dearer. It is unset on purpose: the current 1h rule's stops are
+too tight to ever pass.
 
 ## Install or repair the task
 

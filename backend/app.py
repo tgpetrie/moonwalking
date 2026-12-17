@@ -222,6 +222,7 @@ from alert_events import (
     notification_candidates,
 )
 from alert_delivery import dispatcher as alert_delivery_dispatcher
+from paper_loop_watch import PaperLoopWatch
 from signal_context import build_signal_context
 from signal_outcomes import store as signal_outcome_store
 from sell_side_intelligence import build_sell_plan
@@ -5610,7 +5611,7 @@ def seed_volume_history_if_dev():
 
     try:
         result = load_dev_volume_fixture(
-            volume_history_24h, symbols=None, minutes=60, logger=logging
+            volume_history_24h, symbols=None, logger=logging
         )
         logging.info(f"Seeded dev volume history: {result}")
     except Exception as e:
@@ -13334,6 +13335,7 @@ _PAPER_LOOP_TICK_SECONDS = 60.0
 _PAPER_LOOP_TICKER = None
 _PAPER_LOOP_TICKER_LOCK = threading.Lock()
 _PAPER_LOOP_TICK_LAST = None
+_PAPER_LOOP_WATCH = PaperLoopWatch(dispatcher=alert_delivery_dispatcher)
 _PAPER_LOOP_LAST_EVIDENCE = None
 # How often one set of evidence may be put off (broker not up to date) or
 # retried (an evaluation failed) before the loop moves on.
@@ -13401,6 +13403,7 @@ def _paper_loop_tick(env=None, now=None):
     """
     import paper_broker
     import paper_decision_loop
+    import paper_execution_store
 
     env = os.environ if env is None else env
     if not paper_decision_loop.loop_enabled(env):
@@ -13410,6 +13413,12 @@ def _paper_loop_tick(env=None, now=None):
     except paper_decision_loop.LoopConfigError:
         return {"status": "invalid_config"}
     result = {"order_submitted": False}
+    try:
+        result["mode"] = paper_decision_loop.effective_mode(
+            paper_execution_store.get_mode(config.owner_id), config.mode
+        )
+    except Exception:
+        logging.exception("[PaperLoop] mode could not be read")
     try:
         result["broker"] = paper_broker.run_broker_pass(
             config.owner_id,
@@ -13440,6 +13449,11 @@ def _paper_loop_ticker_run(stop):
                 _PAPER_LOOP_TICK_LAST = {"at": time.time(), **outcome}
         except Exception:
             logging.exception("[PaperLoop] tick failed")
+            outcome = {"status": "error"}
+        try:
+            _PAPER_LOOP_WATCH.observe(outcome)
+        except Exception:
+            logging.exception("[PaperLoop] blocked-loop alert failed")
 
 
 def _maybe_start_paper_loop_ticker():

@@ -10,7 +10,12 @@ import paper_decision_loop
 import paper_execution_store as store
 from agents import runner
 from coinbase_execution_agent import CoinbaseExecutionAgent
-from paper_decision_loop import LoopConfig, run_paper_decision_pass
+from paper_decision_loop import (
+    LoopConfig,
+    LoopConfigError,
+    round_trip_cost_r,
+    run_paper_decision_pass,
+)
 from trade_input_contract import (
     CONTRACT_VERSION,
     TIMEFRAME_SECONDS,
@@ -586,6 +591,41 @@ def test_min_rr_compares_the_unrounded_reward_risk():
     assert decision["ticket_preview"]["rr_planned"] == 1.5  # display only
     assert decision["risk"]["rr_exact"] == pytest.approx(1.49601, abs=1e-5)
     assert store.list_tickets(OWNER) == []
+
+
+def test_round_trip_cost_is_recorded_and_only_capped_when_asked(monkeypatch):
+    for name in ("MW_CYCLE_FEE_BPS", "MW_CYCLE_SLIPPAGE_BPS"):
+        monkeypatch.delenv(name, raising=False)
+    # 0.30% fee and 0.10% slippage each way on entry 102, stop limit 98.6535.
+    expected = 0.008 * 102 / (102 - 98.6535)
+    decision = _only(_pass([_envelope()], mode="advisory"))
+    assert decision["verdict"] == "previewed"
+    assert decision["risk"]["round_trip_cost_r"] == pytest.approx(expected, abs=1e-4)
+    assert decision["risk"]["max_cost_r"] is None
+
+    blocked = _only(_pass([_envelope()], max_cost_r=0.20))
+    assert blocked["reasons"] == ["round_trip_cost_r_exceeded"]
+    assert store.list_tickets(OWNER) == []
+    allowed = _only(_pass([_envelope()], max_cost_r=0.25))
+    assert allowed["verdict"] == "staged_for_approval"
+
+
+def test_cost_cap_setting_is_off_by_default_and_validated():
+    name = "COINBASE_PAPER_LOOP_MAX_COST_R"
+    assert LoopConfig.from_env({}).max_cost_r is None
+    assert LoopConfig.from_env({name: "0.2"}).max_cost_r == 0.2
+    for bad in ("0", "-1", "nan", "lots"):
+        with pytest.raises(LoopConfigError):
+            LoopConfig.from_env({name: bad})
+
+
+def test_a_four_percent_stop_is_exactly_at_the_agreed_cap(monkeypatch):
+    for name in ("MW_CYCLE_FEE_BPS", "MW_CYCLE_SLIPPAGE_BPS"):
+        monkeypatch.delenv(name, raising=False)
+    ticket = {"entry_price": 100.0, "stop_limit_price": 96.0}
+    assert round_trip_cost_r(ticket) == pytest.approx(0.20)
+    assert round_trip_cost_r({"entry_price": 100.0}) is None
+    assert round_trip_cost_r({"entry_price": 96.0, "stop_limit_price": 100.0}) is None
 
 
 def test_execution_agent_breaker_also_uses_the_unrounded_reward_risk():
