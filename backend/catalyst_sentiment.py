@@ -758,6 +758,18 @@ def summarize_symbol(
             if t in SEVERE_NEGATIVE
         }
     )
+    # The stories behind the veto, so a block can be checked at its source.
+    severe_headlines = [
+        {
+            "title": m["title"],
+            "url": m.get("url"),
+            "source": m["source"],
+            "ts": m["ts"],
+            "tags": [t for t in m["tags"]["negative"] if t in SEVERE_NEGATIVE],
+        }
+        for m in negative
+        if not m["look_back"] and set(m["tags"]["negative"]) & SEVERE_NEGATIVE
+    ][:3]
     vip_mentions = list(
         {v["handle"]: v for m in mentions for v in m["vip_mentions"]}.values()
     )
@@ -828,6 +840,7 @@ def summarize_symbol(
         "cross_tier_multiplier": bonus,
         "negative_catalyst_risk": security_mention,
         "severe_negative": severe,
+        "severe_headlines": severe_headlines,
         "whale_flows": whales[:5],
         "catalysts": catalysts,
         "recent_mentions": [

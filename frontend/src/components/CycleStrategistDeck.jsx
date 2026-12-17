@@ -147,7 +147,7 @@ function FlightManual() {
         <li><strong>Downside BTC Beta Heat</strong> — each position&apos;s risk-to-stop is multiplied by max(1, downside BTC beta ÷ 1.25), so an alt that falls harder than BTC on red days uses more of the heat cap.</li>
         <li><strong>11-Cluster Concentration Caps</strong> — coins are grouped into 11 narrative sector clusters plus majors (an unmapped coin is its own cluster); the stance caps coins and raw heat per cluster so one narrative cannot dominate.</li>
         <li><strong>Adaptive Wick-Tilted Ladders</strong> — <code>weight_source: ladder_optimizer</code> means past wick depth tilted the rung weights; <code>default</code> means the stance&apos;s base split was used.</li>
-        <li><strong>Cost modeling</strong> — every paper fill assumes a 60 bps fee plus 10 bps slippage per side.</li>
+        <li><strong>Cost modeling</strong> — every paper fill assumes a 30 bps fee plus 10 bps slippage per side.</li>
         <li><strong>Net-of-Fees Coin-Stack Compounding</strong> — extra coins are counted only after both the trim&apos;s and each reload&apos;s fees and slippage.</li>
       </ul>
       <p className="mw-agents-note">Full manual: docs/AGENT_FLIGHT_MANUAL.md</p>

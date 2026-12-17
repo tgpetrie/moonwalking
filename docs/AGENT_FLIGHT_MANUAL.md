@@ -218,12 +218,12 @@ The plan's `weight_source` field reports which split was used:
 `base_ladder_weights` appears on the plan only when the stance's base differs
 from Orbit's 25 / 35 / 40.
 
-### 60 bps fee + 10 bps slippage
+### 30 bps fee + 10 bps slippage
 
-Every paper fill assumes a **60 bps (0.60%) taker fee** and **10 bps (0.10%)
-slippage** on each side. These are set by `MW_CYCLE_FEE_BPS` and
+Every paper fill assumes a **30 bps (0.30%) taker fee** (Coinbase Advanced 2)
+and **10 bps (0.10%) slippage** on each side. These are set by `MW_CYCLE_FEE_BPS` and
 `MW_CYCLE_SLIPPAGE_BPS`. A full round trip, trim then reload, costs about
-1.4% before price moves. Each proposal records its `cost_model`, so the
+0.8% before price moves. Each proposal records its `cost_model`, so the
 numbers stay auditable after the settings change.
 
 ### Net-of-fees coin-stack compounding

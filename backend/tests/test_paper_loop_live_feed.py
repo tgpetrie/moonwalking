@@ -278,6 +278,36 @@ def test_autonomous_desk_pass_fails_closed_without_trusted_sentiment(
     assert store.list_tickets(1) == []
 
 
+def test_decisions_record_which_source_withheld_the_posture(desk, monkeypatch):
+    _enable(monkeypatch, mode="autonomous")
+    desk["sentiment"].sources["news:outlet"] = {"status": "unavailable"}
+    _warm_feed()
+    body = _run_pass(desk)
+    why = ["source:news:outlet:unavailable"]
+    assert body["paper_loop_inputs"]["sentiment_withheld"] == {"BTC-USD": why}
+    (decision,) = store.list_decisions(1)
+    sentiment = decision["sentiment"]
+    assert sentiment["posture_used"] is None
+    assert sentiment["withheld_because"] == why
+    assert sentiment["sources"]["reddit"] == "not_configured"
+    assert sentiment["hype"] == "quiet"
+
+
+def test_decisions_record_the_headline_behind_a_veto(desk, monkeypatch):
+    _enable(monkeypatch, mode="autonomous")
+    headline = {"title": "BTC exchange hacked", "tags": ["hack"]}
+    desk["sentiment"].summary = {
+        "severe_negative": ["hack"],
+        "severe_headlines": [headline],
+    }
+    _warm_feed()
+    body = _run_pass(desk)
+    assert body["paper_loop_inputs"]["sentiment_withheld"] == {}
+    (decision,) = store.list_decisions(1)
+    assert decision["sentiment"]["posture_used"] == "negative_catalyst_risk"
+    assert decision["sentiment"]["severe_headlines"] == [headline]
+
+
 def test_stale_structure_is_not_trusted_for_autonomous_sentiment(desk, monkeypatch):
     # The 15m feed lags a bar: the structure envelope is stale, so the trusted
     # posture is withheld even though every feed is ok.
@@ -291,6 +321,9 @@ def test_stale_structure_is_not_trusted_for_autonomous_sentiment(desk, monkeypat
     assert posture["evidence_cutoff_ts"] == last_15m + 900
     body = _run_pass(desk)
     assert body["paper_loop_inputs"]["sentiment_postures"] == []
+    assert body["paper_loop_inputs"]["sentiment_withheld"] == {
+        "BTC-USD": ["chart_structure_not_fresh"]
+    }
     (decision,) = store.list_decisions(1)
     assert "circuit_breaker:sentiment_posture_unavailable" in decision["reasons"]
 
