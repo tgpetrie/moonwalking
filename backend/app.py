@@ -12864,6 +12864,26 @@ def smart_alert_test():
     return _private_json({"status": "live", "alert": fired})
 
 
+def _paper_desk_id(user):
+    """Whose paper ledger this signed-in owner's paper controls act on.
+
+    While the unattended loop runs on the local desk's ledger (the default),
+    that is the ledger the owner sees and controls, so the mode switch and the
+    ticket buttons act on the loop they are looking at. Otherwise it is their
+    own. Another account's ledger is never used. Callers have already passed
+    ``_require_portfolio_owner``.
+    """
+    import paper_decision_loop
+
+    if not paper_decision_loop.loop_enabled():
+        return user["id"]
+    try:
+        loop_owner = paper_decision_loop.LoopConfig.from_env().owner_id
+    except paper_decision_loop.LoopConfigError:
+        return user["id"]
+    return _LOCAL_DESK_OWNER_ID if loop_owner == _LOCAL_DESK_OWNER_ID else user["id"]
+
+
 @app.route("/api/execution-agent/mode", methods=["GET", "POST"])
 def execution_agent_mode():
     """Owner-only paper mode; never changes exchange permissions."""
@@ -12872,6 +12892,7 @@ def execution_agent_mode():
         return error
     import paper_execution_store
 
+    desk_id = _paper_desk_id(user)
     if request.method == "POST":
         if not request.is_json:
             return jsonify({"error": "A JSON request is required."}), 415
@@ -12879,13 +12900,13 @@ def execution_agent_mode():
         if not isinstance(payload, dict):
             return jsonify({"error": "A JSON object is required."}), 400
         try:
-            paper_execution_store.set_mode(user["id"], payload.get("mode"))
+            paper_execution_store.set_mode(desk_id, payload.get("mode"))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
     response = jsonify(
         {
             "status": "live",
-            "mode": paper_execution_store.get_mode(user["id"]),
+            "mode": paper_execution_store.get_mode(desk_id),
             "paper": True,
         }
     )
@@ -12903,6 +12924,7 @@ def execution_agent_tickets():
     import paper_execution_store
     from coinbase_execution_agent import CoinbaseExecutionAgent
 
+    desk_id = _paper_desk_id(user)
     if request.method == "GET":
         product_id = str(request.args.get("product_id") or "").upper()
         if product_id and not re.fullmatch(r"[A-Z0-9]{1,15}-USD", product_id):
@@ -12912,7 +12934,7 @@ def execution_agent_tickets():
                 "status": "live",
                 "paper": True,
                 "tickets": paper_execution_store.list_tickets(
-                    user["id"], product_id or None
+                    desk_id, product_id or None
                 ),
             }
         )
@@ -12933,19 +12955,19 @@ def execution_agent_tickets():
                 raise ValueError("A paper ticket ID is required.")
             if action == "approve":
                 ticket = paper_execution_store.approve_ticket(
-                    user["id"], payload["ticket_id"]
+                    desk_id, payload["ticket_id"]
                 )
             elif action == "fill":
                 ticket = paper_execution_store.fill_ticket(
-                    user["id"], payload["ticket_id"], payload.get("fill_price")
+                    desk_id, payload["ticket_id"], payload.get("fill_price")
                 )
             elif action == "close":
                 ticket = paper_execution_store.close_position(
-                    user["id"], payload["ticket_id"], payload.get("exit_price")
+                    desk_id, payload["ticket_id"], payload.get("exit_price")
                 )
             else:
                 ticket = paper_execution_store.cancel_ticket(
-                    user["id"], payload["ticket_id"]
+                    desk_id, payload["ticket_id"]
                 )
         elif action in {"preview", "stage"}:
             intent = payload.get("ticket")
@@ -12966,7 +12988,7 @@ def execution_agent_tickets():
             intent["position_held"] = False
             # Paper only: nothing a caller sends can mark a ticket submitted.
             intent.pop("order_submitted", None)
-            mode = paper_execution_store.get_mode(user["id"])
+            mode = paper_execution_store.get_mode(desk_id)
             if (
                 mode == "guardian"
                 and intent.get("side") == "sell"
@@ -13063,12 +13085,12 @@ def execution_agent_tickets():
 
             if action == "stage":
                 ticket = paper_execution_store.stage_evaluated_ticket(
-                    user["id"], evaluate, risk_unit_usd=config.risk_unit_usd
+                    desk_id, evaluate, risk_unit_usd=config.risk_unit_usd
                 )
             else:
                 ticket = evaluate(
                     paper_execution_store.account_risk_snapshot(
-                        user["id"], risk_unit_usd=config.risk_unit_usd
+                        desk_id, risk_unit_usd=config.risk_unit_usd
                     ),
                     mode,
                 )
@@ -13205,6 +13227,10 @@ _PAPER_LOOP_FEED_LAST_ERROR = None
 
 
 def _paper_loop_fetch_candles(product_id, granularity, count):
+    if count > 300:  # catching up after downtime: page back through history
+        return _fetch_coinbase_candle_history(
+            product_id, granularity, pages=math.ceil(count / 300)
+        )
     return _fetch_coinbase_candles(product_id, granularity=granularity, count=count)
 
 
@@ -13275,14 +13301,198 @@ def _stop_paper_loop_feed(timeout=5.0):
         return False
 
 
+_PAPER_LOOP_TICK_SECONDS = 60.0
+_PAPER_LOOP_TICKER = None
+_PAPER_LOOP_TICKER_LOCK = threading.Lock()
+_PAPER_LOOP_TICK_LAST = None
+_PAPER_LOOP_LAST_EVIDENCE = None
+# How often one set of evidence may be put off (broker not up to date) or
+# retried (an evaluation failed) before the loop moves on.
+_PAPER_LOOP_MAX_ATTEMPTS = 3
+_PAPER_LOOP_ATTEMPTS = {"evidence": None, "deferred": 0, "failed": 0}
+
+
+def _paper_loop_decide(context, env, broker):
+    """Run the decision pass once per new evidence, with bounded retries."""
+    global _PAPER_LOOP_LAST_EVIDENCE, _PAPER_LOOP_ATTEMPTS
+    from agents.runner import run_paper_loop_pass
+
+    # The feed publishes once per candle close. Deciding again on the same
+    # evidence would only log duplicates every minute.
+    evidence = tuple(
+        sorted(
+            (
+                str(item.get("product_id")),
+                str(item.get("producer")),
+                str(item.get("evidence_cutoff_ts")),
+            )
+            for item in context.get("trade_evidence") or []
+            if isinstance(item, dict)
+        )
+    )
+    if evidence and evidence == _PAPER_LOOP_LAST_EVIDENCE:
+        return {"status": "unchanged", "order_submitted": False}
+    if _PAPER_LOOP_ATTEMPTS["evidence"] != evidence:
+        _PAPER_LOOP_ATTEMPTS = {"evidence": evidence, "deferred": 0, "failed": 0}
+    attempts = _PAPER_LOOP_ATTEMPTS
+    # Deciding before fills and exits are known would size new trades against
+    # stale risk, so wait for the broker. Bounded, so one dead product cannot
+    # stop the loop: an unresolved position still counts as open risk.
+    behind = (
+        any(broker.get(key) for key in ("no_candles", "history_gaps", "errors"))
+        or broker.get("status") == "error"
+    )
+    if evidence and behind and attempts["deferred"] < _PAPER_LOOP_MAX_ATTEMPTS:
+        attempts["deferred"] += 1
+        return {
+            "status": "deferred",
+            "reason": "broker_not_current",
+            "order_submitted": False,
+        }
+    try:
+        outcome = run_paper_loop_pass(context, env=env)
+    except Exception:
+        logging.exception("[PaperLoop] decision pass failed")
+        outcome = {"status": "error"}
+    outcome = outcome or {"status": "idle"}
+    if outcome.get("status") == "error" or outcome.get("evaluation_errors"):
+        attempts["failed"] += 1
+        if attempts["failed"] < _PAPER_LOOP_MAX_ATTEMPTS:
+            return outcome  # not marked as done: the next tick tries again
+    _PAPER_LOOP_LAST_EVIDENCE = evidence or None
+    return outcome
+
+
+def _paper_loop_tick(env=None, now=None):
+    """One unattended pass: fill and close first, then decide on new evidence.
+
+    Paper only. Uses the configured loop owner, so it needs no request or
+    login. A cold feed or a failed step is reported in the result and logged;
+    it never raises.
+    """
+    import paper_broker
+    import paper_decision_loop
+
+    env = os.environ if env is None else env
+    if not paper_decision_loop.loop_enabled(env):
+        return None
+    try:
+        config = paper_decision_loop.LoopConfig.from_env(env)
+    except paper_decision_loop.LoopConfigError:
+        return {"status": "invalid_config"}
+    result = {"order_submitted": False}
+    try:
+        result["broker"] = paper_broker.run_broker_pass(
+            config.owner_id,
+            _paper_loop_fetch_candles,
+            closed_filter=_closed_candles,
+            now=now,
+            allow_fills=not config.kill_switch,
+        )
+    except Exception:
+        logging.exception("[PaperLoop] broker pass failed")
+        result["broker"] = {"status": "error"}
+    context = {}
+    try:
+        result["inputs"] = _paper_loop_inputs({"id": config.owner_id}, context)
+        result["decisions"] = _paper_loop_decide(context, env, result["broker"])
+    except Exception:
+        logging.exception("[PaperLoop] decision pass failed")
+        result["decisions"] = {"status": "error"}
+    return result
+
+
+def _paper_loop_ticker_run(stop):
+    global _PAPER_LOOP_TICK_LAST
+    while not stop.wait(_PAPER_LOOP_TICK_SECONDS):
+        try:
+            outcome = _paper_loop_tick()
+            if outcome is not None:
+                _PAPER_LOOP_TICK_LAST = {"at": time.time(), **outcome}
+        except Exception:
+            logging.exception("[PaperLoop] tick failed")
+
+
+def _maybe_start_paper_loop_ticker():
+    """Run the paper loop on a timer while it is enabled (off by default)."""
+    global _PAPER_LOOP_TICKER
+    import paper_decision_loop
+
+    if _is_test_runtime() or not paper_decision_loop.loop_enabled():
+        return
+    with _PAPER_LOOP_TICKER_LOCK:
+        if _PAPER_LOOP_TICKER is not None and _PAPER_LOOP_TICKER[0].is_alive():
+            return
+        stop = threading.Event()
+        thread = threading.Thread(
+            target=_paper_loop_ticker_run,
+            args=(stop,),
+            name="paper-loop-ticker",
+            daemon=True,
+        )
+        _PAPER_LOOP_TICKER = (thread, stop)
+        thread.start()
+
+
 def _maybe_start_paper_loop_feed():
     feed = _PAPER_LOOP_FEED
     if _is_test_runtime() or (feed is not None and feed.running):
+        _maybe_start_paper_loop_ticker()
         return
     try:
         _start_paper_loop_feed()
     except Exception:
         logging.exception("[PaperLoopFeed] could not start")
+    try:
+        # Independent of the feed: open paper positions still need managing.
+        _maybe_start_paper_loop_ticker()
+    except Exception:
+        logging.exception("[PaperLoop] timer could not start")
+
+
+@app.get("/api/paper-loop/summary")
+def paper_loop_summary():
+    """Read-only: the paper loop's recent decisions, positions and net results."""
+    user, error = _require_portfolio_owner(allow_local_desk=True)
+    if error:
+        return error
+    import paper_broker
+    import paper_decision_loop
+    import paper_execution_store
+
+    limit = min(max(request.args.get("limit", default=50, type=int) or 50, 1), 200)
+    enabled = paper_decision_loop.loop_enabled()
+    owner_id = _paper_desk_id(user)
+    if (
+        not enabled
+        and not paper_execution_store.list_decisions(owner_id, limit=1)
+        and paper_execution_store.list_decisions(_LOCAL_DESK_OWNER_ID, limit=1)
+    ):
+        owner_id = _LOCAL_DESK_OWNER_ID  # paused: keep showing the loop's history
+    mode = paper_execution_store.get_mode(owner_id)
+    kill_switch = paper_execution_store.get_loop_kill_switch(owner_id)
+    try:
+        config = paper_decision_loop.LoopConfig.from_env()
+    except paper_decision_loop.LoopConfigError:
+        pass  # the last tick reports invalid_config
+    else:
+        # What the loop actually applies, not only what is stored.
+        mode = paper_decision_loop.effective_mode(mode, config.mode)
+        kill_switch = kill_switch or config.kill_switch
+    body = {
+        "status": "live",
+        "paper": True,
+        "order_submitted": False,
+        "enabled": enabled,
+        "mode": mode,
+        "kill_switch": kill_switch,
+        "feed_running": bool(_PAPER_LOOP_FEED is not None and _PAPER_LOOP_FEED.running),
+        "last_tick": _PAPER_LOOP_TICK_LAST,
+        "performance": paper_broker.performance_summary(owner_id),
+        "positions": paper_execution_store.list_positions(owner_id, limit=limit),
+        "decisions": paper_execution_store.list_decisions(owner_id, limit=limit),
+    }
+    return _private_json(body)
 
 
 def _paper_loop_inputs(user, context):
@@ -14994,7 +15204,8 @@ def get_chart_read(symbol):
     if not owner_error:
         import paper_execution_store
 
-        tickets = paper_execution_store.list_tickets(user["id"], product_id)
+        desk_id = _paper_desk_id(user)
+        tickets = paper_execution_store.list_tickets(desk_id, product_id)
         result["paper_order_ticket"] = tickets[0] if tickets else None
         if not tickets and horizon == "swing":
             import paper_decision_loop
@@ -15006,9 +15217,9 @@ def get_chart_read(symbol):
                 logging.warning("[ChartRead] paper risk settings invalid; no preview")
                 config = None
             if config is not None:
-                mode = paper_execution_store.get_mode(user["id"])
+                mode = paper_execution_store.get_mode(desk_id)
                 risk = paper_execution_store.account_risk_snapshot(
-                    user["id"], risk_unit_usd=config.risk_unit_usd
+                    desk_id, risk_unit_usd=config.risk_unit_usd
                 )
                 observations = CoinbaseExecutionAgent().run(
                     {

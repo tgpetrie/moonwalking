@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getBackendBase } from "../config/api.js";
 import PaperExecutionControls from "../components/PaperExecutionControls.jsx";
+import PaperLoopPanel from "../components/PaperLoopPanel.jsx";
 import CycleStrategistDeck from "../components/CycleStrategistDeck.jsx";
 import "../styles/agents-page.css";
 
@@ -251,6 +252,8 @@ export default function AgentsPage() {
       </section>
 
       <PaperExecutionControls />
+
+      <PaperLoopPanel />
 
       <CycleStrategistDeck lastCycleRun={lastCycleRun} onPassComplete={() => load(true)} />
 
