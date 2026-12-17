@@ -8,6 +8,7 @@ from coinbase_execution_agent import (
     build_coinbase_v3_order_preview,
     compute_position_size,
     evaluate_1h_reclaim_ticket,
+    reclaim_1h_failures,
     evaluate_a1_momentum_ticket,
     evaluate_position_defense_ticket,
 )
@@ -63,6 +64,27 @@ def test_1h_reclaim_rejects_wave_reads_that_miss_required_structure(update):
     context["wave_analysis"].update(update)
 
     assert evaluate_1h_reclaim_ticket(context) is None
+
+
+def test_1h_reclaim_names_every_failed_condition_and_none_for_a_ticket():
+    assert reclaim_1h_failures(_reclaim_context()) == []
+    assert reclaim_1h_failures({}) == ["wave_read_unavailable"]
+
+    context = _reclaim_context()
+    context["wave_analysis"].update(bias="bearish", status="awaiting_c_zone")
+    assert reclaim_1h_failures(context) == ["bias_not_bullish", "not_in_c_zone"]
+
+    context = _reclaim_context()
+    context["wave_analysis"]["higher_tf_trend"] = "opposed"
+    assert reclaim_1h_failures(context) == ["higher_timeframe_opposed"]
+
+    context = _reclaim_context()
+    context["wave_analysis"]["confluence_factors"] = []
+    assert reclaim_1h_failures(context) == ["no_reclaim_signal"]
+
+    context = _reclaim_context()
+    context["wave_analysis"]["chart"]["candles"][-1][4] = 1
+    assert "close_not_above_open" in reclaim_1h_failures(context)
 
 
 def test_1h_reclaim_requires_bullish_confirmation_and_a_reclaim_cue():
@@ -342,11 +364,19 @@ def test_agent_returns_observations_and_is_discoverable_by_runner():
 
 def test_agent_carries_cycle_context_on_paper_tickets():
     cycle = {"available": True, "is_multi_year": True, "cycle_range_position_pct": 28}
-    observation = CoinbaseExecutionAgent().run({
-        "multi_year_context": cycle,
-        "trade_intents": [{
-            "product_id": "BTC-USD", "side": "buy", "intent_type": "entry",
-            "base_size": 0.1, "entry_price": 100, "stop_limit_price": 90,
-        }],
-    })[0]
+    observation = CoinbaseExecutionAgent().run(
+        {
+            "multi_year_context": cycle,
+            "trade_intents": [
+                {
+                    "product_id": "BTC-USD",
+                    "side": "buy",
+                    "intent_type": "entry",
+                    "base_size": 0.1,
+                    "entry_price": 100,
+                    "stop_limit_price": 90,
+                }
+            ],
+        }
+    )[0]
     assert observation.evidence["ticket"]["multi_year_context"] == cycle

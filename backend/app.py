@@ -13143,6 +13143,40 @@ def _enforce_account_risk(ticket, mode, risk, config):
     return ticket
 
 
+def _sentiment_source_problems(sources):
+    """Why the required sentiment sources cannot be trusted; empty when they can."""
+    from catalyst_sentiment import is_mandatory_source
+
+    required = {
+        name: state
+        for name, state in (sources or {}).items()
+        if is_mandatory_source(name)
+    }
+    if not required:
+        return ["no_required_sources"]
+    states = {
+        name: state.get("status") if isinstance(state, dict) else None
+        for name, state in sorted(required.items())
+    }
+    return [
+        f"source:{name}:{status or 'unknown'}"
+        for name, status in states.items()
+        if status != "ok"
+    ]
+
+
+def _sentiment_structure_problems(structure):
+    """Why the chart structure cannot back a posture; empty when it can."""
+    if not isinstance(structure, dict):
+        return ["chart_structure_not_fresh"]
+    reads = structure.get("reads") or {}
+    return [
+        f"chart_structure_missing:{tf}"
+        for tf in ("15m", "1h", "4h")
+        if not reads.get(tf)
+    ]
+
+
 def _trusted_sentiment_posture(summary, sources, structure):
     """The trust policy for an autonomous sentiment posture key, or ``None``.
 
@@ -13151,26 +13185,16 @@ def _trusted_sentiment_posture(summary, sources, structure):
     structure must carry 15m, 1h and 4h reads. ``structure`` may be a mapping
     or a zero-argument callable, which is only called once the feeds pass.
     """
-    from catalyst_sentiment import is_mandatory_source, structure_sentiment_posture
+    from catalyst_sentiment import structure_sentiment_posture
 
     summary = summary if isinstance(summary, dict) else {}
     if summary.get("severe_negative") or summary.get("negative_catalyst_risk"):
         return "negative_catalyst_risk"
-    required = {
-        name: state
-        for name, state in (sources or {}).items()
-        if is_mandatory_source(name)
-    }
-    if not required or not all(
-        isinstance(source, dict) and source.get("status") == "ok"
-        for source in required.values()
-    ):
+    if _sentiment_source_problems(sources):
         return None
     if callable(structure):
         structure = structure()
-    if not isinstance(structure, dict) or not all(
-        (structure.get("reads") or {}).get(tf) for tf in ("15m", "1h", "4h")
-    ):
+    if _sentiment_structure_problems(structure):
         return None
     return structure_sentiment_posture(summary, structure=structure).get("key")
 
@@ -13535,7 +13559,7 @@ def _paper_loop_inputs(user, context):
     except Exception:
         sources = {}
     now = time.time()
-    evidence, postures = [], {}
+    evidence, postures, snapshots = [], {}, {}
     for product, entry in entries:
         envelopes = entry.get("trade_evidence") or {}
         evidence.extend(
@@ -13570,6 +13594,33 @@ def _paper_loop_inputs(user, context):
                 "key": posture,
                 "expires_at_ts": min(structure_expires, sentiment_expires),
             }
+        withheld = []
+        if product not in postures:
+            withheld = [
+                *(["sentiment_cache_unavailable"] if summary is None else []),
+                *_sentiment_source_problems(sources),
+                *_sentiment_structure_problems(structure),
+            ] or ["freshness_bound_missing"]
+        read = summary if isinstance(summary, dict) else {}
+        snapshots[product] = {
+            "read_at_ts": now,
+            "posture": posture,
+            "withheld_because": withheld,
+            **{
+                name: read.get(name)
+                for name in (
+                    "hype",
+                    "catalyst_tone",
+                    "mentions_24h",
+                    "severe_negative",
+                    "severe_headlines",
+                )
+            },
+            "sources": {
+                name: state.get("status") if isinstance(state, dict) else None
+                for name, state in sources.items()
+            },
+        }
     if evidence:
         context["trade_evidence"] = [
             *(context.get("trade_evidence") or []),
@@ -13580,11 +13631,21 @@ def _paper_loop_inputs(user, context):
             **(context.get("sentiment_postures") or {}),
             **postures,
         }
+    context["sentiment_snapshots"] = {
+        **(context.get("sentiment_snapshots") or {}),
+        **snapshots,
+    }
     return {
         "status": "attached",
         "products": [product for product, _ in entries],
         "envelopes": len(evidence),
         "sentiment_postures": sorted(postures),
+        # Products autonomous mode cannot trade right now, and why.
+        "sentiment_withheld": {
+            product: snapshot["withheld_because"]
+            for product, snapshot in snapshots.items()
+            if snapshot["withheld_because"]
+        },
     }
 
 

@@ -94,6 +94,7 @@ def run_paper_loop_pass(context: dict | None, *, env=None) -> dict | None:
             envelopes,
             config=config,
             sentiment_postures=context.get("sentiment_postures"),
+            sentiment_snapshots=context.get("sentiment_snapshots"),
         )
         # The scheduled summary stays small; the ledger holds every decision.
         summary.pop("decisions", None)

@@ -1,6 +1,8 @@
 """Guarded paper decision loop: evidence envelopes in, paper tickets out.
 
-Every evaluation is recorded in ``paper_execution_decisions``. A ticket is
+Every evaluation is recorded in ``paper_execution_decisions`` with the exact
+condition that stopped it and the sentiment reading it was judged against, so a
+quiet loop can be told apart from a blocked one. A ticket is
 staged only after every pre-ticket guardrail passes, and only as a local paper
 record. Nothing here authenticates with Coinbase or submits, edits or cancels
 an order: every decision and ticket carries ``order_submitted: False``.
@@ -50,6 +52,7 @@ from coinbase_execution_agent import (
     evaluate_1h_reclaim_ticket,
     exact_reward_risk,
     meets_min_rr,
+    reclaim_1h_failures,
 )
 from trade_input_contract import (
     PRODUCER_CHART_READER,
@@ -380,23 +383,34 @@ def _context_summaries(
     return out
 
 
+def _setup_inputs(
+    envelope: TradeEvidenceEnvelope, config: LoopConfig
+) -> dict[str, Any]:
+    return {
+        "product_id": envelope.product_id,
+        "symbol": envelope.product_id.split("-")[0],
+        # Exactly the series validation checked, flattened so a nested
+        # timeframe read cannot substitute unvalidated candles.
+        "wave_analysis": canonical_setup_wave(envelope.payload),
+        "account_equity_usd": config.account_equity_usd,
+        "risk_per_trade_pct": config.risk_per_trade_pct,
+        "max_order_usd": config.max_order_usd,
+    }
+
+
+def _setup_failures(envelope: TradeEvidenceEnvelope, config: LoopConfig) -> list[str]:
+    """Which setup conditions failed, judged by the rule that builds the ticket."""
+    if envelope.payload.get("setup_kind") != SETUP_1H_WAVE_C_RECLAIM:
+        return ["setup:kind_not_supported"]
+    return [f"setup:{r}" for r in reclaim_1h_failures(_setup_inputs(envelope, config))]
+
+
 def _build_ticket(
     envelope: TradeEvidenceEnvelope, config: LoopConfig, key: str
 ) -> dict[str, Any] | None:
     if envelope.payload.get("setup_kind") != SETUP_1H_WAVE_C_RECLAIM:
         return None
-    ticket = evaluate_1h_reclaim_ticket(
-        {
-            "product_id": envelope.product_id,
-            "symbol": envelope.product_id.split("-")[0],
-            # Exactly the series validation checked, flattened so a nested
-            # timeframe read cannot substitute unvalidated candles.
-            "wave_analysis": canonical_setup_wave(envelope.payload),
-            "account_equity_usd": config.account_equity_usd,
-            "risk_per_trade_pct": config.risk_per_trade_pct,
-            "max_order_usd": config.max_order_usd,
-        }
-    )
+    ticket = evaluate_1h_reclaim_ticket(_setup_inputs(envelope, config))
     if not ticket:
         return None
     # A deterministic client order id: a replay of the same setup previews the
@@ -518,6 +532,30 @@ def posture_at(
     return key
 
 
+def _sentiment_record(
+    snapshot: Any,
+    sentiment_posture: Any,
+    context: Iterable[TradeEvidenceEnvelope],
+    now: float,
+) -> dict[str, Any]:
+    """The sentiment reading to store with a decision.
+
+    ``posture_used`` is what autonomous mode was given at ``now``; when it is
+    ``None``, ``withheld_because`` says why. ``snapshot`` is the reading the
+    posture came from (feed states, severe headlines), when the caller has it.
+    """
+    record = dict(snapshot) if isinstance(snapshot, Mapping) else {}
+    used = posture_at(sentiment_posture, context, now)
+    why = [str(r) for r in record.get("withheld_because") or []]
+    if used is not None:
+        why = []
+    elif not why:
+        # A posture was trusted when read but had lapsed by decision time.
+        why = ["expired_before_decision" if sentiment_posture else "not_supplied"]
+    record.update(posture_used=used, withheld_because=why)
+    return record
+
+
 def evaluate_envelope(
     raw_envelope: Any,
     *,
@@ -526,6 +564,7 @@ def evaluate_envelope(
     store: Any,
     context: Iterable[TradeEvidenceEnvelope] = (),
     sentiment_posture: Any = None,
+    sentiment_snapshot: Any = None,
 ) -> dict[str, Any]:
     """Evaluate one envelope, record the decision, and stage at most one ticket."""
     envelope, errors = validate_envelope(raw_envelope)
@@ -540,6 +579,13 @@ def evaluate_envelope(
     context = list(context)
 
     def evaluator(state: Mapping[str, Any]) -> dict[str, Any]:
+        decision = decide(state)
+        decision["sentiment"] = _sentiment_record(
+            sentiment_snapshot, sentiment_posture, context, state["now"]
+        )
+        return decision
+
+    def decide(state: Mapping[str, Any]) -> dict[str, Any]:
         # Runs inside the store's write transaction: the mode and kill switch
         # are as stored right now, not as they were when the pass started.
         mode = effective_mode(state.get("stored_mode"), config.mode)
@@ -609,7 +655,7 @@ def evaluate_envelope(
             return _decision(
                 mode,
                 "no_setup",
-                ["setup_conditions_not_met"],
+                ["setup_conditions_not_met", *_setup_failures(envelope, config)],
                 summary,
                 context=context_rows,
             )
@@ -689,11 +735,18 @@ def evaluate_envelope(
 
 
 def _record_evaluation_error(
-    raw: Any, exc: Exception, *, config: LoopConfig, now: float | None, store: Any
+    raw: Any,
+    exc: Exception,
+    *,
+    config: LoopConfig,
+    now: float | None,
+    store: Any,
+    sentiment_snapshot: Any = None,
 ) -> dict[str, Any]:
     """Log an evaluation that raised, so the rest of the batch still runs."""
     reason = f"evaluation_error:{type(exc).__name__}"
     summary: dict[str, Any] = {}
+    sentiment = dict(sentiment_snapshot or {}, posture_used=None)
     try:
         summary = _envelope_summary(None, raw)
         return store.evaluate_and_record_decision(
@@ -705,6 +758,7 @@ def _record_evaluation_error(
                 "rejected",
                 [reason],
                 summary,
+                sentiment=sentiment,
             ),
             now=now,
             risk_unit_usd=config.risk_unit_usd,
@@ -788,12 +842,14 @@ def run_paper_decision_pass(
     now: float | None = None,
     store: Any = None,
     sentiment_postures: Mapping[str, Any] | None = None,
+    sentiment_snapshots: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Evaluate a batch of envelopes once. Safe to call on every scheduled tick.
 
     ``config.mode`` is a ceiling: each evaluation uses the owner's stored mode
     as read inside its write transaction, never anything more permissive.
     One malformed or failing envelope is logged and does not stop the batch.
+    ``sentiment_snapshots`` (by product) is only recorded, never judged.
     """
     if store is None:
         import paper_execution_store as store
@@ -815,11 +871,12 @@ def run_paper_decision_pass(
             parsed.append((raw, envelope))
 
     postures = sentiment_postures if isinstance(sentiment_postures, Mapping) else {}
+    snapshots = sentiment_snapshots if isinstance(sentiment_snapshots, Mapping) else {}
     decisions = []
     for raw, envelope in _newest_evidence_first(parsed):
+        product = envelope.product_id if envelope else None
+        symbol = product.split("-")[0] if product else None
         try:
-            product = envelope.product_id if envelope else None
-            symbol = product.split("-")[0] if product else None
             decision = evaluate_envelope(
                 raw,
                 config=config,
@@ -827,10 +884,16 @@ def run_paper_decision_pass(
                 store=store,
                 context=context_by_product.get(product, ()) if product else (),
                 sentiment_posture=postures.get(product) or postures.get(symbol),
+                sentiment_snapshot=snapshots.get(product),
             )
         except Exception as exc:
             decision = _record_evaluation_error(
-                raw, exc, config=config, now=now, store=store
+                raw,
+                exc,
+                config=config,
+                now=now,
+                store=store,
+                sentiment_snapshot=snapshots.get(product),
             )
         decisions.append(decision)
     pruned = _prune_ledger(config, now, store)

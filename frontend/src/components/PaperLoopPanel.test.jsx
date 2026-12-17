@@ -68,6 +68,54 @@ describe("PaperLoopPanel", () => {
     }
   });
 
+  it("shows which setup conditions failed and the sentiment reading", async () => {
+    respond(200, {
+      ...summary,
+      decisions: [
+        {
+          id: "d2", evaluated_ts: 1800000000, product_id: "BTC-USD", verdict: "no_setup",
+          reasons: ["setup_conditions_not_met", "setup:bias_not_bullish", "setup:not_in_c_zone"],
+          sentiment: { posture_used: null, withheld_because: ["source:news:outlet:stale"] },
+        },
+        {
+          id: "d3", evaluated_ts: 1800000000, product_id: "SOL-USD", verdict: "rejected",
+          reasons: ["circuit_breaker:sentiment_posture_blocked"],
+          sentiment: {
+            posture_used: "negative_catalyst_risk", withheld_because: [],
+            severe_headlines: [{ title: "SOL bridge hacked", url: "javascript:alert(1)" }],
+          },
+        },
+      ],
+    });
+    render(<PaperLoopPanel />);
+    expect(await screen.findByText("1h bias is not bullish, price is not in the C zone")).toBeTruthy();
+    expect(screen.getByText("Unavailable: news:outlet stale")).toBeTruthy();
+    expect(screen.getByText("blocked by negative news")).toBeTruthy();
+    expect(screen.getByText(/negative catalyst risk: SOL bridge hacked/)).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("says so when an older decision has no sentiment reading", async () => {
+    respond(200, summary);
+    render(<PaperLoopPanel />);
+    expect(await screen.findByText("Not recorded")).toBeTruthy();
+  });
+
+  it("warns when the sentiment check is blocking the loop, and only while it is on", async () => {
+    const last_tick = {
+      at: 1800000000,
+      inputs: { sentiment_withheld: { "BTC-USD": ["source:news:outlet:unavailable"] } },
+    };
+    respond(200, { ...summary, last_tick });
+    const { unmount } = render(<PaperLoopPanel />);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/BTC: news:outlet unavailable/);
+    unmount();
+    respond(200, { ...summary, last_tick, enabled: false });
+    render(<PaperLoopPanel />);
+    await screen.findByText("Paper decision loop");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("warns when the loop is on but the candle feed is not running", async () => {
     respond(200, { ...summary, feed_running: false });
     render(<PaperLoopPanel />);
