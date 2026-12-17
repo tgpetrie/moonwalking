@@ -9,17 +9,22 @@ Rules, all deliberately pessimistic so paper results are not flattered:
 * A buy limit fills on the first closed 15m candle that opens after the ticket
   was approved and trades at or below the limit. It fills at the lower of the
   limit and that candle's open, plus slippage, never above the limit.
-* A candle that opens at or below the stop does not fill the buy.
+* A candle that opens at or below the stop trigger does not fill the buy.
 * On the fill candle only the stop is checked: the order of events inside a
   candle is unknown, so a target hit there is ignored.
-* After that, a candle that reaches both the stop and the target counts as a
-  stop. A stop exits at the lower of the stop and the candle's open, less
-  slippage. A target exits at the higher of the target and the open.
+* A stop fires at the ticket's stop trigger, as a real stop-limit would, and
+  exits at the lower of the stop limit and the candle's open, less slippage.
+* After the fill candle, one that reaches both the stop trigger and the target
+  counts as a stop. A target exits at the higher of the target and the open.
+* A candle is used only once it has been closed for ``SETTLE_SECONDS``, because
+  Coinbase can still revise it just after the close.
+* While a kill switch is on nothing fills; open positions are still managed.
+  Candles seen meanwhile are passed over, so releasing it fills nothing late.
 * Fees apply to both sides at the configured basis points.
-* Candles are checked without gaps. Each open position remembers the last
-  candle checked, and after downtime the missing candles are fetched first. If
-  they cannot be fetched, the product is left untouched and reported under
-  ``history_gaps`` instead of being closed at a later, wrong price.
+* Candles are checked without gaps. Every ticket remembers the last candle
+  checked, and after downtime the missing candles are fetched first. If they
+  cannot be fetched, that ticket is left untouched and its product reported
+  under ``history_gaps`` instead of being closed at a later, wrong price.
 * An approved ticket with no recorded approval time is never filled, because
   any candle chosen for it could predate the approval.
 """
@@ -37,6 +42,7 @@ from paper_loop_feed import clean_closed_candles
 STEP = 900
 FETCH_COUNT = 300
 MAX_FETCH_COUNT = FETCH_COUNT * 40  # about four months of 15m candles
+SETTLE_SECONDS = 30
 FILLABLE_STATUSES = ("approved_paper", "auto_approved_autonomous")
 BROKER_SOURCE = "paper_broker_candle_v1"
 
@@ -56,42 +62,64 @@ def _next_open(ts):
 
 def _bars(fetch, product, now, closed_filter, need_from):
     """Closed candles reaching back to ``need_from`` where the fetch allows."""
-    count = FETCH_COUNT
-    if need_from is not None:
-        count = max(count, math.ceil((now - need_from) / STEP) + 2)
+    count = max(FETCH_COUNT, math.ceil((now - need_from) / STEP) + 2)
     try:
         raw = fetch(product, STEP, min(count, MAX_FETCH_COUNT))
     except Exception:
         return None
     if not raw:
         return None
-    return clean_closed_candles(raw, STEP, now, closed_filter=closed_filter)
+    return clean_closed_candles(
+        raw, STEP, now - SETTLE_SECONDS, closed_filter=closed_filter
+    )
 
 
-def _fill_price(bar, limit, stop, slippage):
+def _stop_levels(ticket):
+    """(trigger, limit) of the ticket's stop. A missing or inconsistent trigger
+    falls back to the limit."""
+    limit = _num(ticket.get("stop_limit_price"))
+    trigger = _num(ticket.get("stop_trigger_price"))
+    entry = _num(ticket.get("entry_price"))
+    if limit is None:
+        return None, None
+    if trigger is None or trigger < limit or (entry is not None and trigger >= entry):
+        trigger = limit
+    return trigger, limit
+
+
+def _fill_price(bar, limit, trigger, slippage):
     opened, low = bar[3], bar[1]
     # Judged on the open itself: slippage must not lift a fill above the stop.
-    if low > limit or opened <= stop:
+    if low > limit or opened <= trigger:
         return None
     base = min(limit, opened)
     price = min(limit, base * (1 + slippage))
-    return price if price > stop else None
+    return price if price > trigger else None
 
 
-def _exit_for(bar, stop, target, slippage, *, fill_bar):
+def _exit_for(bar, trigger, stop, target, slippage, *, fill_bar):
     """(price, reason) when this candle ends the position, else None."""
     low, high, opened = bar[1], bar[2], bar[3]
-    if low <= stop:
+    if low <= trigger:
         return min(stop, opened) * (1 - slippage), "stop"
     if not fill_bar and target is not None and high >= target:
         return max(target, opened), "target"
     return None
 
 
-def _exit_start(ticket):
-    """First candle still to be checked for an open position's exit."""
+def _check_from(ticket, is_open):
+    """Open time of the first candle this ticket still needs checked, or None."""
     checked = _num(ticket.get("broker_checked_bar_ts"))
-    return checked + STEP if checked is not None else _num(ticket.get("fill_bar_ts"))
+    if is_open:
+        filled = _num(ticket.get("fill_bar_ts"))
+        if filled is None:
+            return None
+        # A marker older than the fill belongs to the time before it filled.
+        return filled if checked is None else max(filled, checked + STEP)
+    start = _next_open(
+        max(_num(ticket.get("created_ts")) or 0, _num(ticket.get("approved_ts")) or 0)
+    )
+    return start if checked is None else max(start, checked + STEP)
 
 
 def run_broker_pass(
@@ -101,8 +129,14 @@ def run_broker_pass(
     closed_filter=None,
     now: float | None = None,
     cost: dict | None = None,
+    allow_fills: bool = True,
 ) -> dict:
-    """Fill pending buys and close open positions. Returns what changed."""
+    """Fill pending buys and close open positions. Returns what changed.
+
+    ``allow_fills=False`` (a configured kill switch) manages exits only. The
+    owner's stored kill switch always applies, and is read again inside each
+    fill's write lock.
+    """
     now = time.time() if now is None else now
     cost = cost or configured_cost_model()
     fee_rate = cost["fee_bps"] / 10000.0
@@ -117,102 +151,73 @@ def run_broker_pass(
         "errors": [],
     }
 
-    pending, need_from = [], {}
-
-    def need(product, ts):
-        need_from[product] = min(ts, need_from.get(product, ts))
-
+    allow_fills = allow_fills and not store.get_loop_kill_switch(owner_id)
+    work, need_from = [], {}
     for ticket, is_open in tickets:
-        product = ticket["product_id"]
         if is_open:
-            if ticket.get("fill_price_source") == BROKER_SOURCE:
-                start = _exit_start(ticket)
-                if start is not None:
-                    need(product, start)
+            # Only positions this broker filled are managed here; a manual
+            # fill keeps its manual close.
+            if ticket.get("fill_price_source") != BROKER_SOURCE:
+                continue
+        elif (
+            ticket.get("side") != "buy" or ticket.get("status") not in FILLABLE_STATUSES
+        ):
             continue
-        if ticket.get("side") != "buy" or ticket.get("status") not in FILLABLE_STATUSES:
-            continue
-        approved = _num(ticket.get("approved_ts"))
-        if ticket["status"] == "approved_paper" and approved is None:
+        elif (
+            ticket["status"] == "approved_paper"
+            and _num(ticket.get("approved_ts")) is None
+        ):
             summary["skipped"].append(
                 {"ticket_id": ticket["id"], "reason": "approval_time_unknown"}
             )
             continue
-        pending.append(ticket)
-        need(
-            product, _next_open(max(_num(ticket.get("created_ts")) or 0, approved or 0))
-        )
+        start = _check_from(ticket, is_open)
+        if start is None:
+            continue
+        expires = _num(ticket.get("evidence_expires_at_ts"))
+        if not is_open and expires is not None and start + STEP >= expires:
+            continue  # no candle left that could still fill it
+        product = ticket["product_id"]
+        if now - start > MAX_FETCH_COUNT * STEP:
+            # Too old to ever fetch: it must not hold up other tickets.
+            summary["history_gaps"].append(product)
+            continue
+        work.append((ticket, is_open, start))
+        need_from[product] = min(start, need_from.get(product, start))
 
     bars_by_product = {}
     for product in sorted(need_from):
         bars = _bars(fetch_candles, product, now, closed_filter, need_from[product])
-        if not bars:
-            summary["no_candles"].append(product)
-        elif bars[0][0] > need_from[product]:
-            summary["history_gaps"].append(product)
-        else:
+        if bars:
             bars_by_product[product] = bars
+        else:
+            summary["no_candles"].append(product)
 
-    for ticket in pending:
+    def covered(ticket, start):
         bars = bars_by_product.get(ticket["product_id"])
-        limit, stop = _num(ticket.get("entry_price")), _num(
-            ticket.get("stop_limit_price")
-        )
-        size = _num(ticket.get("base_size") or ticket.get("size"))
-        if bars is None or None in (limit, stop, size) or size <= 0:
-            continue
-        start = max(
-            _num(ticket.get("created_ts")) or 0, _num(ticket.get("approved_ts")) or 0
-        )
-        expires = _num(ticket.get("evidence_expires_at_ts"))
-        for bar in bars:
-            closes = bar[0] + STEP
-            if bar[0] < start:
-                continue
-            if expires is not None and closes >= expires:
-                break
-            price = _fill_price(bar, limit, stop, slippage)
-            if price is None:
-                continue
-            try:
-                store.fill_ticket(
-                    owner_id,
-                    ticket["id"],
-                    price,
-                    now=closes,
-                    fee_usd=price * size * fee_rate,
-                    price_source=BROKER_SOURCE,
-                    details={"fill_bar_ts": bar[0]},
-                )
-            except (ValueError, LookupError) as exc:
-                summary["errors"].append(
-                    {"ticket_id": ticket["id"], "error": str(exc)[:200]}
-                )
-            else:
-                summary["filled"].append(ticket["id"])
-            break
+        if bars is not None and bars[0][0] > start:
+            summary["history_gaps"].append(ticket["product_id"])
+            return None
+        return bars
 
-    for ticket, is_open in store.list_broker_tickets(owner_id):
-        # Only positions this broker filled are managed here; a manual fill
-        # keeps its manual close.
-        if not is_open or ticket.get("fill_price_source") != BROKER_SOURCE:
-            continue
-        ticket_id = ticket["id"]
-        bars = bars_by_product.get(ticket["product_id"])
-        stop = _num(ticket.get("stop_limit_price"))
+    def failed(ticket, exc):
+        summary["errors"].append({"ticket_id": ticket["id"], "error": str(exc)[:200]})
+
+    def manage(ticket, start, bars):
+        """Close the position at the first candle that ends it."""
+        trigger, stop = _stop_levels(ticket)
         target = _num(ticket.get("target_price"))
         size = _num(ticket.get("base_size") or ticket.get("size"))
         filled_bar = _num(ticket.get("fill_bar_ts"))
-        start = _exit_start(ticket)
-        if None in (bars, stop, size, filled_bar, start):
-            continue
+        if None in (stop, size, filled_bar):
+            return
         checked = None
         for bar in bars:
             if bar[0] < start:
                 continue
             checked = bar[0]
             result = _exit_for(
-                bar, stop, target, slippage, fill_bar=bar[0] == filled_bar
+                bar, trigger, stop, target, slippage, fill_bar=bar[0] == filled_bar
             )
             if result is None:
                 continue
@@ -220,7 +225,7 @@ def run_broker_pass(
             try:
                 store.close_position(
                     owner_id,
-                    ticket_id,
+                    ticket["id"],
                     price,
                     now=bar[0] + STEP,
                     fee_usd=price * size * fee_rate,
@@ -228,16 +233,65 @@ def run_broker_pass(
                     details={"exit_reason": reason, "exit_bar_ts": bar[0]},
                 )
             except (ValueError, LookupError) as exc:
-                summary["errors"].append(
-                    {"ticket_id": ticket_id, "error": str(exc)[:200]}
-                )
+                failed(ticket, exc)
             else:
-                summary["closed"].append({"ticket_id": ticket_id, "reason": reason})
+                summary["closed"].append({"ticket_id": ticket["id"], "reason": reason})
+            return
+        # Nothing ended the position: resume after this candle next time.
+        if checked is not None:
+            store.mark_broker_checked(owner_id, ticket["id"], checked)
+
+    for ticket, is_open, start in work:
+        bars = covered(ticket, start)
+        if bars is None:
+            continue
+        if is_open:
+            manage(ticket, start, bars)
+            continue
+        limit = _num(ticket.get("entry_price"))
+        trigger, stop = _stop_levels(ticket)
+        size = _num(ticket.get("base_size") or ticket.get("size"))
+        if None in (limit, stop, size) or size <= 0:
+            continue
+        expires = _num(ticket.get("evidence_expires_at_ts"))
+        checked = None
+        for bar in bars:
+            closes = bar[0] + STEP
+            if bar[0] < start:
+                continue
+            if expires is not None and closes >= expires:
+                break
+            checked = bar[0]
+            if not allow_fills:
+                continue
+            price = _fill_price(bar, limit, trigger, slippage)
+            if price is None:
+                continue
+            try:
+                filled = store.fill_ticket(
+                    owner_id,
+                    ticket["id"],
+                    price,
+                    now=closes,
+                    fee_usd=price * size * fee_rate,
+                    price_source=BROKER_SOURCE,
+                    details={"fill_bar_ts": bar[0]},
+                    respect_kill_switch=True,
+                )
+            except (ValueError, LookupError) as exc:
+                failed(ticket, exc)
+            else:
+                summary["filled"].append(ticket["id"])
+                manage(filled, bar[0], bars)
+            checked = None
             break
-        else:
-            # Nothing ended the position: resume after this candle next time.
-            if checked is not None:
-                store.mark_broker_checked(owner_id, ticket_id, checked)
+        if not allow_fills:
+            summary["skipped"].append(
+                {"ticket_id": ticket["id"], "reason": "kill_switch"}
+            )
+        if checked is not None:
+            store.mark_broker_checked(owner_id, ticket["id"], checked)
+    summary["history_gaps"] = sorted(set(summary["history_gaps"]))
     return {**summary, "order_submitted": False}
 
 

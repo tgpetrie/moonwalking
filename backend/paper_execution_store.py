@@ -256,7 +256,7 @@ def list_broker_tickets(owner_id):
 
 
 def mark_broker_checked(owner_id, ticket_id, bar_ts):
-    """Remember the newest candle the broker has checked for an open position."""
+    """Remember the newest candle the broker has checked for a ticket."""
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
@@ -266,8 +266,12 @@ def mark_broker_checked(owner_id, ticket_id, bar_ts):
         if row is None:
             raise LookupError("Paper ticket not found")
         ticket = _load_ticket(row[0])
-        if ticket.get("status") != "filled_paper":
-            return  # closed by someone else in the meantime
+        if ticket.get("status") not in {
+            "approved_paper",
+            "auto_approved_autonomous",
+            "filled_paper",
+        }:
+            return  # closed or cancelled by someone else in the meantime
         ticket["broker_checked_bar_ts"] = bar_ts
         conn.execute(
             "UPDATE paper_execution_tickets SET ticket_json=? WHERE owner_id=? AND id=?",
@@ -857,6 +861,7 @@ def fill_ticket(
     fee_usd=0.0,
     price_source="operator_supplied_paper_fill",
     details=None,
+    respect_kill_switch=False,
 ):
     """Fill an approved buy ticket. ``fee_usd`` is the entry fee, counted
     against the trade's realized R; ``details`` are recorded on the ticket."""
@@ -866,6 +871,8 @@ def fill_ticket(
         conn.execute("BEGIN IMMEDIATE")
         # Read the clock only once the write lock is ours (see approve_ticket).
         now = time.time() if now is None else now
+        if respect_kill_switch and _read_kill_switch(conn, owner_id):
+            raise ValueError("The kill switch is on; nothing can be filled")
         row = conn.execute(
             "SELECT ticket_json FROM paper_execution_tickets WHERE owner_id=? AND id=?",
             (owner_id, ticket_id),
@@ -943,19 +950,23 @@ def close_position(
         if row["closed_ts"] is not None:
             raise ValueError("Paper position already closed")
         total_fees = float(row["fees_usd"] or 0.0) + fee_usd
-        realized = ((price - row["entry_price"]) * row["quantity"] - total_fees) / row[
-            "risk_usd"
-        ]
         closed_ts = int(now)
-        conn.execute(
-            "UPDATE paper_execution_positions SET closed_ts=?, exit_price=?, realized_r=?, fees_usd=? WHERE owner_id=? AND ticket_id=?",
-            (closed_ts, price, realized, total_fees, owner_id, ticket_id),
-        )
         ticket = _load_ticket(
             conn.execute(
                 "SELECT ticket_json FROM paper_execution_tickets WHERE owner_id=? AND id=?",
                 (owner_id, ticket_id),
             ).fetchone()[0]
+        )
+        # R is measured against the planned risk (limit to stop). A fill that
+        # gapped down close to the stop has almost no distance left, and
+        # dividing by that would turn one ordinary trade into a huge R.
+        risk = max(
+            float(row["risk_usd"]), stop_risk_usd(ticket, quantity=row["quantity"]) or 0
+        )
+        realized = ((price - row["entry_price"]) * row["quantity"] - total_fees) / risk
+        conn.execute(
+            "UPDATE paper_execution_positions SET closed_ts=?, exit_price=?, realized_r=?, fees_usd=? WHERE owner_id=? AND ticket_id=?",
+            (closed_ts, price, realized, total_fees, owner_id, ticket_id),
         )
         ticket.update(
             status="closed_paper",

@@ -12864,6 +12864,26 @@ def smart_alert_test():
     return _private_json({"status": "live", "alert": fired})
 
 
+def _paper_desk_id(user):
+    """Whose paper ledger this signed-in owner's paper controls act on.
+
+    While the unattended loop runs on the local desk's ledger (the default),
+    that is the ledger the owner sees and controls, so the mode switch and the
+    ticket buttons act on the loop they are looking at. Otherwise it is their
+    own. Another account's ledger is never used. Callers have already passed
+    ``_require_portfolio_owner``.
+    """
+    import paper_decision_loop
+
+    if not paper_decision_loop.loop_enabled():
+        return user["id"]
+    try:
+        loop_owner = paper_decision_loop.LoopConfig.from_env().owner_id
+    except paper_decision_loop.LoopConfigError:
+        return user["id"]
+    return _LOCAL_DESK_OWNER_ID if loop_owner == _LOCAL_DESK_OWNER_ID else user["id"]
+
+
 @app.route("/api/execution-agent/mode", methods=["GET", "POST"])
 def execution_agent_mode():
     """Owner-only paper mode; never changes exchange permissions."""
@@ -12872,6 +12892,7 @@ def execution_agent_mode():
         return error
     import paper_execution_store
 
+    desk_id = _paper_desk_id(user)
     if request.method == "POST":
         if not request.is_json:
             return jsonify({"error": "A JSON request is required."}), 415
@@ -12879,13 +12900,13 @@ def execution_agent_mode():
         if not isinstance(payload, dict):
             return jsonify({"error": "A JSON object is required."}), 400
         try:
-            paper_execution_store.set_mode(user["id"], payload.get("mode"))
+            paper_execution_store.set_mode(desk_id, payload.get("mode"))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
     response = jsonify(
         {
             "status": "live",
-            "mode": paper_execution_store.get_mode(user["id"]),
+            "mode": paper_execution_store.get_mode(desk_id),
             "paper": True,
         }
     )
@@ -12903,6 +12924,7 @@ def execution_agent_tickets():
     import paper_execution_store
     from coinbase_execution_agent import CoinbaseExecutionAgent
 
+    desk_id = _paper_desk_id(user)
     if request.method == "GET":
         product_id = str(request.args.get("product_id") or "").upper()
         if product_id and not re.fullmatch(r"[A-Z0-9]{1,15}-USD", product_id):
@@ -12912,7 +12934,7 @@ def execution_agent_tickets():
                 "status": "live",
                 "paper": True,
                 "tickets": paper_execution_store.list_tickets(
-                    user["id"], product_id or None
+                    desk_id, product_id or None
                 ),
             }
         )
@@ -12933,19 +12955,19 @@ def execution_agent_tickets():
                 raise ValueError("A paper ticket ID is required.")
             if action == "approve":
                 ticket = paper_execution_store.approve_ticket(
-                    user["id"], payload["ticket_id"]
+                    desk_id, payload["ticket_id"]
                 )
             elif action == "fill":
                 ticket = paper_execution_store.fill_ticket(
-                    user["id"], payload["ticket_id"], payload.get("fill_price")
+                    desk_id, payload["ticket_id"], payload.get("fill_price")
                 )
             elif action == "close":
                 ticket = paper_execution_store.close_position(
-                    user["id"], payload["ticket_id"], payload.get("exit_price")
+                    desk_id, payload["ticket_id"], payload.get("exit_price")
                 )
             else:
                 ticket = paper_execution_store.cancel_ticket(
-                    user["id"], payload["ticket_id"]
+                    desk_id, payload["ticket_id"]
                 )
         elif action in {"preview", "stage"}:
             intent = payload.get("ticket")
@@ -12966,7 +12988,7 @@ def execution_agent_tickets():
             intent["position_held"] = False
             # Paper only: nothing a caller sends can mark a ticket submitted.
             intent.pop("order_submitted", None)
-            mode = paper_execution_store.get_mode(user["id"])
+            mode = paper_execution_store.get_mode(desk_id)
             if (
                 mode == "guardian"
                 and intent.get("side") == "sell"
@@ -13063,12 +13085,12 @@ def execution_agent_tickets():
 
             if action == "stage":
                 ticket = paper_execution_store.stage_evaluated_ticket(
-                    user["id"], evaluate, risk_unit_usd=config.risk_unit_usd
+                    desk_id, evaluate, risk_unit_usd=config.risk_unit_usd
                 )
             else:
                 ticket = evaluate(
                     paper_execution_store.account_risk_snapshot(
-                        user["id"], risk_unit_usd=config.risk_unit_usd
+                        desk_id, risk_unit_usd=config.risk_unit_usd
                     ),
                     mode,
                 )
@@ -13365,6 +13387,7 @@ def _paper_loop_tick(env=None, now=None):
             _paper_loop_fetch_candles,
             closed_filter=_closed_candles,
             now=now,
+            allow_fills=not config.kill_switch,
         )
     except Exception:
         logging.exception("[PaperLoop] broker pass failed")
@@ -13439,24 +13462,30 @@ def paper_loop_summary():
 
     limit = min(max(request.args.get("limit", default=50, type=int) or 50, 1), 200)
     enabled = paper_decision_loop.loop_enabled()
-    owner_id = user["id"]
-    if enabled:
-        # The unattended loop writes to the local desk's ledger unless an
-        # owner id is configured. Show the signed-in owner that ledger, not
-        # their own empty one. Another account's ledger is never shown.
-        try:
-            loop_owner = paper_decision_loop.LoopConfig.from_env().owner_id
-        except paper_decision_loop.LoopConfigError:
-            loop_owner = owner_id
-        if loop_owner == _LOCAL_DESK_OWNER_ID:
-            owner_id = loop_owner
+    owner_id = _paper_desk_id(user)
+    if (
+        not enabled
+        and not paper_execution_store.list_decisions(owner_id, limit=1)
+        and paper_execution_store.list_decisions(_LOCAL_DESK_OWNER_ID, limit=1)
+    ):
+        owner_id = _LOCAL_DESK_OWNER_ID  # paused: keep showing the loop's history
+    mode = paper_execution_store.get_mode(owner_id)
+    kill_switch = paper_execution_store.get_loop_kill_switch(owner_id)
+    try:
+        config = paper_decision_loop.LoopConfig.from_env()
+    except paper_decision_loop.LoopConfigError:
+        pass  # the last tick reports invalid_config
+    else:
+        # What the loop actually applies, not only what is stored.
+        mode = paper_decision_loop.effective_mode(mode, config.mode)
+        kill_switch = kill_switch or config.kill_switch
     body = {
         "status": "live",
         "paper": True,
         "order_submitted": False,
         "enabled": enabled,
-        "mode": paper_execution_store.get_mode(owner_id),
-        "kill_switch": paper_execution_store.get_loop_kill_switch(owner_id),
+        "mode": mode,
+        "kill_switch": kill_switch,
         "feed_running": bool(_PAPER_LOOP_FEED is not None and _PAPER_LOOP_FEED.running),
         "last_tick": _PAPER_LOOP_TICK_LAST,
         "performance": paper_broker.performance_summary(owner_id),
@@ -15175,7 +15204,8 @@ def get_chart_read(symbol):
     if not owner_error:
         import paper_execution_store
 
-        tickets = paper_execution_store.list_tickets(user["id"], product_id)
+        desk_id = _paper_desk_id(user)
+        tickets = paper_execution_store.list_tickets(desk_id, product_id)
         result["paper_order_ticket"] = tickets[0] if tickets else None
         if not tickets and horizon == "swing":
             import paper_decision_loop
@@ -15187,9 +15217,9 @@ def get_chart_read(symbol):
                 logging.warning("[ChartRead] paper risk settings invalid; no preview")
                 config = None
             if config is not None:
-                mode = paper_execution_store.get_mode(user["id"])
+                mode = paper_execution_store.get_mode(desk_id)
                 risk = paper_execution_store.account_risk_snapshot(
-                    user["id"], risk_unit_usd=config.risk_unit_usd
+                    desk_id, risk_unit_usd=config.risk_unit_usd
                 )
                 observations = CoinbaseExecutionAgent().run(
                     {

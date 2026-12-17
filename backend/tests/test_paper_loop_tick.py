@@ -220,3 +220,71 @@ def test_long_history_requests_are_paged(monkeypatch):
     )
     backend_app._paper_loop_fetch_candles("BTC-USD", 900, 601)
     assert calls == [("BTC-USD", 900, 3)]
+
+
+def test_the_configured_kill_switch_reaches_the_broker(monkeypatch, tmp_path):
+    import paper_broker
+
+    seen = []
+    monkeypatch.setenv("MW_PAPER_EXECUTION_DB", str(tmp_path / "paper.sqlite"))
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_ENABLED", "1")
+    monkeypatch.setattr(backend_app, "_PAPER_LOOP_FEED", None)
+    monkeypatch.setattr(
+        paper_broker,
+        "run_broker_pass",
+        lambda *_a, **kw: seen.append(kw["allow_fills"]) or {},
+    )
+    backend_app._paper_loop_tick()
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_KILL_SWITCH", "1")
+    backend_app._paper_loop_tick()
+    assert seen == [True, False]
+
+
+def test_the_mode_switch_controls_the_loop_the_panel_shows(client, monkeypatch):
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_ENABLED", "1")
+    monkeypatch.delenv("COINBASE_PAPER_LOOP_OWNER_ID", raising=False)
+    store.set_mode(-1, "autonomous")
+    client.post("/api/execution-agent/mode", json={"mode": "advisory"})
+    assert store.get_mode(-1) == "advisory"
+    assert client.get("/api/paper-loop/summary").get_json()["mode"] == "advisory"
+
+    ticket = store.stage_ticket(
+        -1, {"product_id": "BTC-USD", "side": "buy", "status": "staged_for_approval"}
+    )
+    listed = client.get("/api/execution-agent/tickets").get_json()["tickets"]
+    assert [t["id"] for t in listed] == [ticket["id"]]
+    cancelled = client.post(
+        "/api/execution-agent/tickets",
+        json={"action": "cancel", "ticket_id": ticket["id"]},
+    )
+    assert cancelled.status_code == 200
+
+
+def test_the_mode_switch_stays_on_the_owners_ledger_without_the_loop(
+    client, monkeypatch
+):
+    monkeypatch.delenv("COINBASE_PAPER_LOOP_ENABLED", raising=False)
+    client.post("/api/execution-agent/mode", json={"mode": "guardian"})
+    assert store.get_mode(1) == "guardian" and store.get_mode(-1) == "advisory"
+
+
+def test_the_panel_reports_the_limits_the_loop_applies(client, monkeypatch):
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_ENABLED", "1")
+    store.set_mode(-1, "autonomous")
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_MODE", "advisory")
+    monkeypatch.setenv("COINBASE_PAPER_LOOP_KILL_SWITCH", "1")
+    body = client.get("/api/paper-loop/summary").get_json()
+    assert body["mode"] == "advisory" and body["kill_switch"] is True
+
+
+def test_pausing_the_loop_keeps_its_history_visible(client, monkeypatch):
+    monkeypatch.delenv("COINBASE_PAPER_LOOP_ENABLED", raising=False)
+    store.evaluate_and_record_decision(
+        -1,
+        "k",
+        "BTC-USD",
+        lambda _state: {"mode": "advisory", "verdict": "no_setup", "reasons": ["x"]},
+        risk_unit_usd=10.0,
+    )
+    body = client.get("/api/paper-loop/summary").get_json()
+    assert body["enabled"] is False and len(body["decisions"]) == 1

@@ -253,3 +253,111 @@ def test_totals_cover_every_position_and_open_entry_fees():
     summary = paper_broker.performance_summary(OWNER)
     assert summary["open_positions"] == 503
     assert summary["fees_usd"] == pytest.approx(503 * 0.6)
+
+
+# ── second review ───────────────────────────────────────────────────────────
+
+
+def test_the_stop_fires_at_its_trigger_and_exits_at_the_limit():
+    stage()  # trigger 95, limit 94, target 115
+    run([bar(0, 99.0, 101.0, 100.0), bar(1, 94.5, 99.0, 98.0), bar(2, 99, 116, 100)])
+    pos = store.list_positions(OWNER)[0]
+    assert store.list_tickets(OWNER)[0]["exit_reason"] == "stop"
+    assert pos["exit_price"] == pytest.approx(94.0 * 0.999)
+
+
+def test_an_open_between_the_stop_limit_and_trigger_does_not_fill():
+    stage()
+    assert run([bar(0, 94.2, 99.0, 94.9)])["filled"] == []
+
+
+@pytest.mark.parametrize("trigger", [None, 90.0, 120.0])
+def test_a_missing_or_inconsistent_trigger_falls_back_to_the_limit(trigger):
+    stage(stop_trigger_price=trigger)
+    run([bar(0, 99.0, 101.0, 100.0), bar(1, 94.5, 99.0, 98.0)])
+    assert store.list_positions(OWNER)[0]["closed_ts"] is None
+
+
+def test_an_old_unfilled_ticket_does_not_grow_the_download():
+    stage(
+        entry_price=50.0,
+        stop_limit_price=40.0,
+        stop_trigger_price=41.0,
+        evidence_expires_at_ts=None,
+    )
+    asked = []
+
+    def fetch(_product, _step, count):
+        asked.append(count)
+        return [bar(i, 99.0, 101.0, 100.0) for i in range(600)][::-1]
+
+    for passed in (500, 501, 502):
+        paper_broker.run_broker_pass(OWNER, fetch, now=BASE + 900 * passed, cost=COST)
+    assert asked[0] > 300 and asked[1:] == [300, 300]
+
+
+def test_one_unreachable_ticket_does_not_stop_exits_for_the_same_coin():
+    old = stage(status="approved_paper", evidence_expires_at_ts=None)
+    with store._connect() as conn:
+        record = dict(
+            old, approved_ts=BASE - 900 * 20000, created_ts=BASE - 900 * 20000
+        )
+        conn.execute(
+            "UPDATE paper_execution_tickets SET ticket_json=? WHERE id=?",
+            (store._dump_ticket(record), old["id"]),
+        )
+    live = stage()
+    out = run([bar(0, 99.0, 101.0, 100.0), bar(1, 90.0, 99.0, 98.0)])
+    assert out["history_gaps"] == ["BTC-USD"]
+    assert out["filled"] == [live["id"]]
+    assert out["closed"] == [{"ticket_id": live["id"], "reason": "stop"}]
+
+
+def test_a_candle_is_not_used_until_it_has_settled():
+    stage()
+    early = [bar(0, 99.0, 101.0, 100.0)]
+    close = BASE + 900
+    assert run(early, now=close + 1)["filled"] == []
+    assert "broker_checked_bar_ts" not in store.list_tickets(OWNER)[0]
+    assert len(run(early, now=close + 30)["filled"]) == 1
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["stored", "configured"])
+def test_a_kill_switch_stops_fills_but_not_exits(stored):
+    held = stage()
+    run([bar(0, 99.0, 101.0, 100.0)])
+    waiting = stage()
+    if stored:
+        store.set_loop_kill_switch(OWNER, True)
+    bars = [bar(0, 99.0, 101.0, 100.0), bar(1, 90.0, 99.0, 98.0)]
+
+    def go(**kw):
+        return paper_broker.run_broker_pass(
+            OWNER, lambda *_: bars[::-1], now=BASE + 900 * 40, cost=COST, **kw
+        )
+
+    out = go() if stored else go(allow_fills=False)
+    assert out["filled"] == []
+    assert out["closed"] == [{"ticket_id": held["id"], "reason": "stop"}]
+    assert out["skipped"] == [{"ticket_id": waiting["id"], "reason": "kill_switch"}]
+    # Releasing it must not fill from candles that passed while it was on.
+    store.set_loop_kill_switch(OWNER, False)
+    assert go()["filled"] == []
+
+
+def test_the_kill_switch_is_read_again_inside_the_fill():
+    ticket = stage()
+    store.set_loop_kill_switch(OWNER, True)
+    with pytest.raises(ValueError, match="kill switch"):
+        store.fill_ticket(OWNER, ticket["id"], 99.0, now=BASE, respect_kill_switch=True)
+
+
+def test_a_fill_close_to_the_stop_cannot_swamp_the_r_totals():
+    stage()
+    run([bar(0, 94.0, 99.0, 95.01), bar(1, 99.0, 116.0, 100.0)])
+    # Low 94 on the fill candle is a stop: about -0.4R of the planned $6 risk,
+    # not a multiple of the few cents left between the fill and the stop.
+    pos = store.list_positions(OWNER)[0]
+    assert pos["risk_usd"] < 1.2
+    net = (pos["exit_price"] - pos["entry_price"]) - pos["fees_usd"]
+    assert pos["realized_r"] == pytest.approx(net / 6.0)
