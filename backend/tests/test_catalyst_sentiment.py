@@ -334,6 +334,33 @@ DEC_2026 = 1797471785.0
         ("BTC exchange founded in 2019 hacked, seven years later", True),
         ("Looking back at its 2019 launch, BTC exchange declares bankruptcy", True),
         ("How hackers drained a bitcoin wallet from 2013, years later", True),
+        ("Bitcoin exchange hacked on the anniversary of its 2019 launch", True),
+        ("Looking back at the 2019 launch as BTC exchange declares bankruptcy", True),
+        ("In 2019, BTC exchange launched only to be hacked seven years later", True),
+        ("BTC exchange hacked in 2019-style attack, seven years later", True),
+        # Explicitly current, whatever else the headline recalls.
+        (
+            "Bitcoin exchange hacked last night on the anniversary of the 2019 breach",
+            True,
+        ),
+        (
+            "Bitcoin exchange hacked minutes ago on the anniversary of the 2019 breach",
+            True,
+        ),
+        # A comma after a year is prose; only 2019,500 is a grouped number.
+        (
+            "Looking back at the 2019 Bitcoin hack: exchange hacked in 2026, "
+            "losing millions",
+            True,
+        ),
+        ("Looking back at the Bitcoin hack of 2019, seven years later", False),
+        # A repeat of the wording does not date a later event.
+        (
+            "In 2019, hackers stole 7,000 BTC. Years later, hackers hit a BTC "
+            "exchange that began in 2019",
+            True,
+        ),
+        ("In 2014, Mt. Gox filed for bankruptcy. BTC holders wait years later", False),
         # One old event does not excuse a second one.
         (
             "In 2019, hackers stole 7,000 BTC. Seven years later the exchange "
