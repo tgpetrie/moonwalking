@@ -567,7 +567,11 @@ class PortfolioService:
         self.stale_ttl_seconds = max(self.cache_ttl_seconds, stale_ttl_seconds)
         self._cache: dict[str, Any] | None = None
         self._cache_time = 0.0
+        # _lock guards only the cache and is never held across network calls,
+        # so held_symbols(fetch=False) on the price loop never waits on a
+        # ~25 s Coinbase load. _refresh_lock keeps loads one at a time.
         self._lock = threading.Lock()
+        self._refresh_lock = threading.Lock()
 
     @staticmethod
     def _safe_permissions(raw: dict[str, Any]) -> dict[str, Any]:
@@ -580,31 +584,48 @@ class PortfolioService:
             "portfolio_type": raw.get("portfolio_type"),
         }
 
+    def _fresh_copy(self, now: float) -> dict[str, Any] | None:
+        """A copy of the cache if it is within the fresh TTL. Caller holds _lock."""
+        if self._cache and (now - self._cache_time) < self.cache_ttl_seconds:
+            cached = deepcopy(self._cache)
+            cached["cache"] = "fresh"
+            return cached
+        return None
+
     def snapshot(self, *, force: bool = False) -> dict[str, Any]:
-        now = time.monotonic()
-        with self._lock:
-            if (
-                not force
-                and self._cache
-                and (now - self._cache_time) < self.cache_ttl_seconds
-            ):
-                cached = deepcopy(self._cache)
-                cached["cache"] = "fresh"
+        if not force:
+            with self._lock:
+                cached = self._fresh_copy(time.monotonic())
+            if cached is not None:
                 return cached
 
-            try:
-                snapshot = self._load()
-            except CoinbaseRequestError:
-                if self._cache and (now - self._cache_time) < self.stale_ttl_seconds:
-                    cached = deepcopy(self._cache)
-                    cached["status"] = "stale"
-                    cached["cache"] = "last_good"
-                    cached["stale_seconds"] = int(now - self._cache_time)
+        with self._refresh_lock:
+            now = time.monotonic()
+            if not force:
+                # Another caller may have refreshed while this one waited.
+                with self._lock:
+                    cached = self._fresh_copy(now)
+                if cached is not None:
                     return cached
+
+            try:
+                snapshot = self._load()  # network: never under _lock
+            except CoinbaseRequestError:
+                with self._lock:
+                    if (
+                        self._cache
+                        and (now - self._cache_time) < self.stale_ttl_seconds
+                    ):
+                        cached = deepcopy(self._cache)
+                        cached["status"] = "stale"
+                        cached["cache"] = "last_good"
+                        cached["stale_seconds"] = int(now - self._cache_time)
+                        return cached
                 raise
 
-            self._cache = deepcopy(snapshot)
-            self._cache_time = now
+            with self._lock:
+                self._cache = deepcopy(snapshot)
+                self._cache_time = now
             return snapshot
 
     def held_symbols(self, *, fetch: bool = False) -> set[str]:

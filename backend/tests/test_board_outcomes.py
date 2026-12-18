@@ -203,3 +203,30 @@ def test_v2_status_preserves_but_excludes_legacy_samples(tmp_path):
     assert result["model_version"] == "board-outcomes-v2"
     assert result["total_entries"] == 0
     assert result["legacy_entries_preserved"] == 1
+
+
+def test_summary_query_reads_newest_rows_through_an_index(tmp_path):
+    """status() runs on the price loop every 30 s; it must not sort a whole board."""
+    store = BoardOutcomeStore(tmp_path / "board.sqlite")
+    sql = (
+        f"SELECT entered_ts FROM {store.table_name} WHERE board = ? "
+        "AND outcome_15m IS NOT NULL AND outcome_15m != 'interrupted' "
+        "ORDER BY entered_ts DESC LIMIT 5000"
+    )
+    with closing(sqlite3.connect(store.db_path)) as conn:
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+        plan = " ".join(r[-1] for r in conn.execute("EXPLAIN QUERY PLAN " + sql, ("ignition_1m",)))
+    assert f"idx_{store.table_name}_board_recent" in names
+    assert "TEMP B-TREE" not in plan, plan
+
+
+def test_index_is_added_to_an_existing_database(tmp_path):
+    db_path = tmp_path / "board.sqlite"
+    BoardOutcomeStore(db_path)
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("DROP INDEX idx_board_outcomes_v2_board_recent")
+        conn.commit()
+    BoardOutcomeStore(db_path)  # a restart on an older database
+    with closing(sqlite3.connect(db_path)) as conn:
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert "idx_board_outcomes_v2_board_recent" in names

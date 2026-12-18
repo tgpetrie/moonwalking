@@ -716,6 +716,13 @@ _setup_logging()
 
 # Flask App Setup (final app instance)
 app = Flask(__name__)
+# Gzip JSON before it leaves the origin. Registered first so it runs after
+# every other after_request hook and compresses the final body.
+try:
+    from http_compression import install_gzip
+except ImportError:  # pragma: no cover - package-style import
+    from backend.http_compression import install_gzip
+install_gzip(app)
 # Railway and Cloudflare terminate HTTPS before forwarding to this process.
 # Trust one proxy hop so Flask/Talisman see the original scheme and host,
 # preventing redirect loops and keeping secure-cookie behavior correct.

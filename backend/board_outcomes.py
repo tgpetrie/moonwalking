@@ -193,6 +193,12 @@ class BoardOutcomeStore:
                         ON {self.table_name}(board, direction, outcome_15m, entered_ts);
                     CREATE INDEX IF NOT EXISTS idx_{self.table_name}_collecting
                         ON {self.table_name}(complete, entered_ts);
+                    -- _summary_for reads each board's newest 5000 graded rows.
+                    -- Without this the planner looks up every row of the board
+                    -- and sorts them: ~27 s on 173k rows in production, run on
+                    -- the price loop every 30 s.
+                    CREATE INDEX IF NOT EXISTS idx_{self.table_name}_board_recent
+                        ON {self.table_name}(board, entered_ts);
                     CREATE UNIQUE INDEX IF NOT EXISTS idx_{self.table_name}_active
                         ON {self.table_name}(board, product_id)
                         WHERE exited_ts IS NULL;
