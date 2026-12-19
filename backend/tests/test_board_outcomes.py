@@ -214,8 +214,13 @@ def test_summary_query_reads_newest_rows_through_an_index(tmp_path):
         "ORDER BY entered_ts DESC LIMIT 5000"
     )
     with closing(sqlite3.connect(store.db_path)) as conn:
-        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
-        plan = " ".join(r[-1] for r in conn.execute("EXPLAIN QUERY PLAN " + sql, ("ignition_1m",)))
+        names = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        plan = " ".join(
+            r[-1] for r in conn.execute("EXPLAIN QUERY PLAN " + sql, ("ignition_1m",))
+        )
     assert f"idx_{store.table_name}_board_recent" in names
     assert "TEMP B-TREE" not in plan, plan
 
@@ -228,5 +233,8 @@ def test_index_is_added_to_an_existing_database(tmp_path):
         conn.commit()
     BoardOutcomeStore(db_path)  # a restart on an older database
     with closing(sqlite3.connect(db_path)) as conn:
-        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+        names = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
     assert "idx_board_outcomes_v2_board_recent" in names

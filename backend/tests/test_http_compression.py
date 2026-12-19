@@ -14,7 +14,11 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from http_compression import MIN_SIZE_BYTES, _accepts_gzip, install_gzip  # noqa: E402
 
-BIG = {"rows": [{"symbol": f"C{i}", "price": i * 1.5, "note": "x" * 40} for i in range(400)]}
+BIG = {
+    "rows": [
+        {"symbol": f"C{i}", "price": i * 1.5, "note": "x" * 40} for i in range(400)
+    ]
+}
 
 
 @pytest.fixture()
@@ -38,7 +42,9 @@ def client(tmp_path):
 
     @app.get("/stream")
     def stream():
-        return Response(("data: %d\n\n" % i for i in range(500)), mimetype="text/event-stream")
+        return Response(
+            ("data: %d\n\n" % i for i in range(500)), mimetype="text/event-stream"
+        )
 
     @app.get("/file")
     def file():
@@ -133,7 +139,9 @@ def test_dashboard_data_route_is_gzipped(monkeypatch):
     # Cold start: the warming payload, which is still well over the threshold.
     monkeypatch.setattr(backend_app, "_mw_get_component_snapshot", lambda name: None)
 
-    resp = backend_app.app.test_client().get("/data", headers={"Accept-Encoding": "gzip"})
+    resp = backend_app.app.test_client().get(
+        "/data", headers={"Accept-Encoding": "gzip"}
+    )
     assert resp.status_code == 200
     assert resp.headers.get("Content-Encoding") == "gzip"
     body = gzip.decompress(resp.data)
