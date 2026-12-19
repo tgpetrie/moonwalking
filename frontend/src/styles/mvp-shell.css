@@ -470,6 +470,48 @@
   resize: vertical;
 }
 
+.mw-password {
+  position: relative;
+}
+
+.mw-field .mw-password input {
+  padding-right: 76px;
+}
+
+/* Edge draws its own reveal eye; keep a single control. */
+.mw-password input::-ms-reveal {
+  display: none;
+}
+
+.mw-password__toggle {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  min-height: 32px;
+  min-width: 56px;
+  padding: 0 10px;
+  border-radius: var(--r-3);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--mw-muted);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mw-password__toggle:hover,
+.mw-password__toggle[aria-pressed="true"] {
+  color: var(--mw-text);
+}
+
+.mw-password__toggle:focus-visible {
+  outline: none;
+  border-color: rgba(192, 132, 252, 0.38);
+  box-shadow: 0 0 0 3px rgba(192, 132, 252, 0.12);
+}
+
 .mw-checkbox-group,
 .mw-auth-links,
 .mw-settings-list,
