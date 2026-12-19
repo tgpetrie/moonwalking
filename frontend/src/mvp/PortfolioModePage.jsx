@@ -1,3 +1,4 @@
+import moonRabbitMark from "../assets/brand/moon-rabbit-mark.svg";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { formatPrice } from "../utils/format.js";
 import CoinPositioning from "../components/CoinPositioning.jsx";
@@ -136,7 +137,9 @@ function SetupState({ state, onRetry, onConnectCoinbase }) {
 
   return (
     <section className="mw-panel mw-portfolio-setup">
-      <div className="mw-portfolio-setup__mark" aria-hidden="true">P</div>
+      <div className="mw-portfolio-setup__mark" aria-hidden="true">
+        <img src={moonRabbitMark} alt="" width="34" height="34" />
+      </div>
       <div>
         <p className="mw-eyebrow">Private Portfolio Mode</p>
         <h2>{title}</h2>

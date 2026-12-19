@@ -9,6 +9,7 @@ import { DataProvider, useData } from "../context/DataContext.jsx";
 import { getBackendBase } from "../config/api.js";
 import PortfolioModePage from "./PortfolioModePage.jsx";
 import PasswordField from "./PasswordField.jsx";
+import BhabitBrand from "../components/BhabitBrand.jsx";
 import PortfolioRiskBoard from "../components/PortfolioRiskBoard.jsx";
 import AgentsPage from "./AgentsPage.jsx";
 import ScorecardRedesignPage from "../components/ScorecardRedesignPage.jsx";
@@ -553,10 +554,12 @@ function useRouter() {
   return { pathname, navigate };
 }
 
-function AppLink({ to, navigate, className, children, accent = false, external = false }) {
+function AppLink({ to, navigate, className, children, accent = false, external = false, current = false, ...rest }) {
   return (
     <a
+      {...rest}
       href={to}
+      aria-current={current ? "page" : undefined}
       className={classNames(className, accent && "mw-link-accent")}
       onClick={(event) => {
         if (
@@ -579,89 +582,90 @@ function AppLink({ to, navigate, className, children, accent = false, external =
   );
 }
 
+// The same top bar as the live dashboard (DashboardShell): BHABIT lockup on
+// the left, underline-tab links on the right. Styles: bhabit-alignment.css.
+function TopBar({ navigate, currentPath, items, actions = null, label = "Primary" }) {
+  return (
+    <header className="bh-topbar bh-topbar--unified mw-topbar">
+      <div className="bh-logo">
+        <BhabitBrand />
+      </div>
+      <div className="bh-topnav">
+        <nav className="bh-utabs bh-topnav__desk" aria-label={label}>
+          {items.map((item) => (
+            <AppLink
+              key={item.to}
+              to={item.to}
+              navigate={navigate}
+              external={item.external}
+              current={currentPath === item.to}
+              className="bh-topbar-link"
+            >
+              {item.label}
+            </AppLink>
+          ))}
+        </nav>
+      </div>
+      {actions ? (
+        // Outside .bh-topnav, which scrolls sideways on narrow screens: the
+        // account actions stay in view while the page links scroll.
+        <div className="mw-topbar__actions">
+          <span className="bh-topnav__divider" aria-hidden="true" />
+          {actions}
+        </div>
+      ) : null}
+    </header>
+  );
+}
+
 function PublicHeader({ navigate, session, currentPath }) {
   const navItems = [
-    { label: "Live Board", to: "/" },
-    { label: "Scorecard Preview", to: PUBLIC_SCORECARD_PATH },
+    { label: "Live Tape", to: "/", external: true },
+    { label: "Scorecard", to: PUBLIC_SCORECARD_PATH },
     { label: "Risk Board", to: PUBLIC_RISK_PATH },
   ];
 
-  return (
-    <header className="mw-public-header">
-      <div className="mw-logo-lockup">
-        <AppLink to="/" navigate={navigate} className="mw-logo-link">
-          <span className="mw-logo-mark">M</span>
-          <span className="mw-logo-type">Moonwalking</span>
-        </AppLink>
-      </div>
-      <nav className="mw-public-nav" aria-label="Primary">
-        {navItems.map((item) => (
-          <a
-            key={item.label}
-            href={item.to}
-            className={classNames(
-              "mw-public-nav__link",
-              currentPath === item.to && "is-active"
-            )}
-            onClick={(event) => {
-              if (item.to.startsWith("/#")) return;
-              event.preventDefault();
-              navigate(item.to);
-            }}
-          >
-            {item.label}
-          </a>
-        ))}
-      </nav>
-      <div className="mw-public-actions">
-        {session.isAuthenticated ? (
-          <>
-            <AppLink
-              to={APP_WATCHLISTS_PATH}
-              navigate={navigate}
-              className="mw-button mw-button--sm mw-button--ghost"
-            >
-              Watchlists
-            </AppLink>
-            <button type="button" className="mw-button mw-button--sm mw-button--primary">
-              {session.plan}
-            </button>
-          </>
-        ) : (
-          <>
-            <AppLink
-              to="/login"
-              navigate={navigate}
-              className="mw-button mw-button--sm mw-button--ghost"
-            >
-              Login
-            </AppLink>
-            <AppLink
-              to="/signup"
-              navigate={navigate}
-              className="mw-button mw-button--sm mw-button--primary"
-              accent
-            >
-              Sign Up
-            </AppLink>
-          </>
-        )}
-      </div>
-    </header>
+  const actions = session.isAuthenticated ? (
+    <>
+      <AppLink to={APP_WATCHLISTS_PATH} navigate={navigate} className="mw-topbar__action">
+        Watchlists
+      </AppLink>
+      <AppLink to={APP_PORTFOLIO_PATH} navigate={navigate} className="mw-topbar__action">
+        Portfolio
+      </AppLink>
+    </>
+  ) : (
+    <>
+      <AppLink
+        to="/login"
+        navigate={navigate}
+        current={currentPath === "/login"}
+        className="mw-topbar__action"
+      >
+        Log in
+      </AppLink>
+      <AppLink
+        to="/signup"
+        navigate={navigate}
+        current={currentPath === "/signup"}
+        className="mw-topbar__action mw-topbar__action--accent"
+      >
+        Sign up
+      </AppLink>
+    </>
   );
+
+  return <TopBar navigate={navigate} currentPath={currentPath} items={navItems} actions={actions} />;
 }
 
 function PublicFooter() {
   return (
     <footer className="mw-public-footer">
-      <div className="mw-footer-brand">
-        <span className="mw-logo-mark">M</span>
-        <span>Moonwalking</span>
-      </div>
+      <BhabitBrand tagline="" />
       <div className="mw-footer-links">
-        <a href="/">Live Board</a>
-        <a href="/login">Login</a>
-        <a href="/signup">Sign Up</a>
+        <a href="/">Live Tape</a>
+        <a href="/login">Log in</a>
+        <a href="/signup">Sign up</a>
       </div>
     </footer>
   );
@@ -675,7 +679,7 @@ function HomePage({ navigate }) {
           <p className="mw-eyebrow">Account-backed watchlists for a live market workflow</p>
           <h1>Access your watchlists anywhere</h1>
           <p className="mw-hero-text">
-            Create an account, save watchlists to your Moonwalking server, and pick up
+            Create an account, save watchlists to your BHABIT account, and pick up
             where you left off from another connected browser.
           </p>
           <div className="mw-hero-actions">
@@ -835,11 +839,11 @@ function AuthPage({ mode, navigate, onSubmit, isSubmitting = false, errorMessage
     <section className="mw-auth-layout">
       <div className="mw-auth-card">
         <p className="mw-eyebrow">{isSignup ? "Create your account" : "Welcome back"}</p>
-        <h1>{isSignup ? "Save watchlists to your Moonwalking account." : "Return to your dashboard."}</h1>
+        <h1>{isSignup ? "Save watchlists to your BHABIT account." : "Return to your dashboard."}</h1>
         <p>
           {isSignup
             ? "Sign up, then move straight into the live board and saved watchlists."
-            : "Log in to load the watchlists saved to your account on this Moonwalking server."}
+            : "Log in to load the watchlists saved to your BHABIT account."}
         </p>
         <form className="mw-auth-form" onSubmit={handleSubmit}>
           {isSignup ? (
@@ -985,7 +989,7 @@ function ForgotPasswordPage({ navigate }) {
     <section className="mw-auth-layout">
       <div className="mw-auth-card">
         <p className="mw-eyebrow">Account recovery</p>
-        <h1>Reset your Moonwalking password.</h1>
+        <h1>Reset your BHABIT password.</h1>
         <p>
           Enter the email on your account and we will send a link for choosing a new
           password. The link expires in 30 minutes.
@@ -1193,94 +1197,52 @@ function MemberShell({
   session,
   navigate,
   currentPath,
-  watchlists,
   children,
   onLogout,
 }) {
   const navItems = [
-    { label: "Live Board", to: "/", external: true },
+    { label: "Live Tape", to: "/", external: true },
     { label: "Dashboard", to: APP_DASHBOARD_PATH },
     { label: "Watchlists", to: APP_WATCHLISTS_PATH },
     { label: "Portfolio", to: APP_PORTFOLIO_PATH },
     { label: "Risk Board", to: APP_RISK_PATH },
     { label: "Scorecard", to: APP_SCORECARD_PATH },
-    { label: "Agents", to: APP_AGENTS_PATH },
+    { label: "Mission Control", to: APP_AGENTS_PATH },
     { label: "Settings", to: APP_SETTINGS_PATH },
   ];
 
-  const totalItems = watchlists.reduce((count, watchlist) => count + watchlist.items.length, 0);
+  const actions = (
+    <>
+      <AppLink
+        to={`/u/${session.username}`}
+        navigate={navigate}
+        className="mw-topbar__action mw-topbar__user"
+        aria-label={`Public profile @${session.username}`}
+        title={`@${session.username}`}
+      >
+        <span className="mw-topbar__avatar" aria-hidden="true">{initials(session.name)}</span>
+      </AppLink>
+      <button type="button" className="mw-topbar__action" onClick={onLogout}>
+        Log out
+      </button>
+    </>
+  );
 
   return (
     <div className="mw-member-shell">
-      <aside className="mw-sidebar">
-        <div className="mw-sidebar__brand">
-          <span className="mw-logo-mark">M</span>
-          <div>
-            <strong>Moonwalking</strong>
-            <span>Account workspace</span>
-          </div>
-        </div>
-
-        <div className="mw-user-card">
-          <div className="mw-avatar">{initials(session.name)}</div>
-          <div>
-            <strong>{session.name}</strong>
-            <span>@{session.username}</span>
-          </div>
-        </div>
-
-        <nav className="mw-sidebar__nav" aria-label="Workspace">
-          {navItems.map((item) => (
-            <AppLink
-              key={item.to}
-              to={item.to}
-              navigate={navigate}
-              external={item.external}
-              className={classNames(
-                "mw-sidebar__link",
-                currentPath === item.to && "is-active"
-              )}
-            >
-              {item.label}
-            </AppLink>
-          ))}
-        </nav>
-
-        <div className="mw-sidebar__meta">
-          <div>
-            <span>Watchlists</span>
-            <strong>{watchlists.length}</strong>
-          </div>
-          <div>
-            <span>Saved items</span>
-            <strong>{totalItems}</strong>
-          </div>
-        </div>
-
-        <div className="mw-sidebar__footer">
-          <AppLink to={`/u/${session.username}`} navigate={navigate} className="mw-button mw-button--ghost mw-button--block">
-            View Public Profile
-          </AppLink>
-          <button type="button" className="mw-button mw-button--ghost mw-button--block" onClick={onLogout}>
-            Logout
-          </button>
-        </div>
-      </aside>
-
+      <TopBar
+        navigate={navigate}
+        currentPath={currentPath}
+        items={navItems}
+        actions={actions}
+        label="Workspace"
+      />
       <main className="mw-workspace">
         <header className="mw-member-header">
-          <div>
-            <p className="mw-eyebrow">Member workspace</p>
-            <h1>
-              {navItems.find((item) => item.to === currentPath)?.label || "Workspace"}
-            </h1>
-          </div>
-          <div className="mw-member-header__meta">
-            <span className="mw-status-chip">
-              {session.isAuthenticated ? "Authenticated session" : "Preview mode"}
-            </span>
-            <span className="mw-status-chip mw-status-chip--accent">{session.plan}</span>
-          </div>
+          <h1>{navItems.find((item) => item.to === currentPath)?.label || "Workspace"}</h1>
+          {session.isAuthenticated ? null : (
+            <span className="mw-status-chip">Preview mode</span>
+          )}
         </header>
         {children}
       </main>
@@ -2501,7 +2463,6 @@ export default function MvpApp() {
           session={session}
           navigate={navigate}
           currentPath={pathname}
-          watchlists={watchlists}
           onLogout={handleLogout}
         >
           {content}
