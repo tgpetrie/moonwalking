@@ -218,3 +218,68 @@ def test_coinbase_sessions_do_not_trust_env(monkeypatch):
     assert backend_app._coinbase_http().trust_env is False
     client = portfolio_mode.CoinbaseAdvancedTradeClient("k", "s")
     assert client.http.trust_env is False
+
+
+# --- a slow network load never blocks cache readers -------------------------
+
+
+class _BlockingService(PortfolioService):
+    """Its second load stalls until released, like a slow Coinbase call."""
+
+    def __init__(self):
+        super().__init__(client=None)
+        self.release = threading.Event()
+        self.loading = threading.Event()
+        self.load_calls = 0
+
+    def _load(self):
+        self.load_calls += 1
+        if self.load_calls > 1:
+            self.loading.set()
+            assert self.release.wait(5), "test never released the load"
+            return _snapshot("BTC", "ETH")
+        return _snapshot("BTC")
+
+
+def test_cache_reader_does_not_wait_for_an_in_flight_refresh():
+    service = _BlockingService()
+    service.snapshot()  # warm the cache with BTC
+    refresher = threading.Thread(target=lambda: service.snapshot(force=True))
+    refresher.start()
+    try:
+        assert service.loading.wait(5)
+        done = threading.Event()
+        result = {}
+
+        def read():
+            result["held"] = service.held_symbols(fetch=False)
+            done.set()
+
+        threading.Thread(target=read).start()
+        # Before the fix this waited for the whole load (~25 s in production).
+        assert done.wait(1.0), "held_symbols(fetch=False) blocked on the refresh"
+        assert result["held"] == {"BTC"}
+    finally:
+        service.release.set()
+        refresher.join(5)
+    assert service.held_symbols(fetch=False) == {"BTC", "ETH"}
+
+
+def test_concurrent_refreshers_share_one_load(monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr(portfolio_mode.time, "monotonic", clock)
+    service = _BlockingService()
+    service.snapshot()
+    clock.now += 2 * service.cache_ttl_seconds  # cache is no longer fresh
+    first = threading.Thread(target=service.snapshot)
+    first.start()
+    assert service.loading.wait(5)
+    second_result = {}
+    second = threading.Thread(target=lambda: second_result.update(s=service.snapshot()))
+    second.start()
+    service.release.set()
+    first.join(5)
+    second.join(5)
+    # The second caller waited for the first load and reused it.
+    assert service.load_calls == 2
+    assert second_result["s"]["cache"] == "fresh"
