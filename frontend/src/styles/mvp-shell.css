@@ -498,6 +498,37 @@
   color: #ff9f9f;
 }
 
+/* Passkey sign-in sits under the password form, split by a labelled rule. */
+.mw-passkey-signin,
+.mw-passkey-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+/* Keeps the recovery links from crowding the passkey button. */
+.mw-passkey-signin {
+  margin-bottom: var(--space-4);
+}
+
+.mw-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--mw-muted);
+  text-transform: uppercase;
+  letter-spacing: var(--label-tracking-comfortable);
+}
+
+.mw-auth-divider::before,
+.mw-auth-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--mw-line);
+}
+
 .mw-button:disabled {
   opacity: 0.6;
   cursor: not-allowed;

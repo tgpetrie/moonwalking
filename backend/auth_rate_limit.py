@@ -17,6 +17,10 @@ from collections import defaultdict, deque
 RESET_REQUEST_PER_EMAIL = (3, 15 * 60)
 RESET_REQUEST_PER_IP = (10, 60 * 60)
 RESET_CONFIRM_PER_IP = (10, 15 * 60)
+# Passkey sign-in. Starting a ceremony is cheap and the login page starts one
+# on every load (for autofill), so it gets a looser budget than finishing one.
+PASSKEY_LOGIN_BEGIN_PER_IP = (30, 15 * 60)
+PASSKEY_LOGIN_FINISH_PER_IP = (10, 15 * 60)
 
 
 class SlidingWindowLimiter:
@@ -82,3 +86,17 @@ def allow_reset_request(email_key: str) -> tuple[bool, bool]:
 def allow_reset_confirm() -> bool:
     """Budget check for submitting a reset token, to slow token guessing."""
     return limiter.check("reset-confirm-ip:%s" % client_ip(), *RESET_CONFIRM_PER_IP)
+
+
+def allow_passkey_login_begin() -> bool:
+    """Budget check for starting a passkey sign-in (issues a challenge row)."""
+    return limiter.check(
+        "passkey-login-begin-ip:%s" % client_ip(), *PASSKEY_LOGIN_BEGIN_PER_IP
+    )
+
+
+def allow_passkey_login_finish() -> bool:
+    """Budget check for submitting a passkey assertion."""
+    return limiter.check(
+        "passkey-login-finish-ip:%s" % client_ip(), *PASSKEY_LOGIN_FINISH_PER_IP
+    )

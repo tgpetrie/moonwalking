@@ -11,6 +11,7 @@ import PortfolioModePage from "./PortfolioModePage.jsx";
 import PortfolioRiskBoard from "../components/PortfolioRiskBoard.jsx";
 import AgentsPage from "./AgentsPage.jsx";
 import ScorecardRedesignPage from "../components/ScorecardRedesignPage.jsx";
+import { PasskeyPanel, PasskeySignIn } from "./PasskeyControls.jsx";
 import "../styles/mvp-shell.css";
 
 const APP_DASHBOARD_PATH = "/app/dashboard";
@@ -808,7 +809,14 @@ function HomePage({ navigate }) {
   );
 }
 
-function AuthPage({ mode, navigate, onSubmit, isSubmitting = false, errorMessage = "" }) {
+function AuthPage({
+  mode,
+  navigate,
+  onSubmit,
+  onPasskeySignIn,
+  isSubmitting = false,
+  errorMessage = "",
+}) {
   const [formState, setFormState] = useState({
     name: "",
     email: "",
@@ -860,6 +868,7 @@ function AuthPage({ mode, navigate, onSubmit, isSubmitting = false, errorMessage
               placeholder="jane@example.com"
               value={formState.email}
               onChange={handleChange("email")}
+              autoComplete={isSignup ? "email" : "username webauthn"}
               required
             />
           </label>
@@ -917,6 +926,9 @@ function AuthPage({ mode, navigate, onSubmit, isSubmitting = false, errorMessage
           </button>
           {errorMessage ? <p className="mw-auth-feedback mw-auth-feedback--error">{errorMessage}</p> : null}
         </form>
+        {!isSignup && onPasskeySignIn ? (
+          <PasskeySignIn request={apiRequest} onSignedIn={onPasskeySignIn} />
+        ) : null}
         <div className="mw-auth-links">
           {isSignup ? (
             <p>
@@ -1849,6 +1861,8 @@ function SettingsPage({ session, settings, sessions, onUpdateSettings, onLogOutO
         </button>
       </article>
 
+      <PasskeyPanel request={apiRequest} />
+
       <article className="mw-panel">
         <div className="mw-panel__header">
           <div>
@@ -2149,6 +2163,13 @@ export default function MvpApp() {
     }
   };
 
+  const handlePasskeySignIn = (payload) => {
+    applyAuthPayload(payload);
+    setAuthError("");
+    setWatchlistSyncError("");
+    navigate(APP_WATCHLISTS_PATH);
+  };
+
   const handleLogout = async () => {
     try {
       await apiRequest("/api/auth/logout", { method: "POST" });
@@ -2397,6 +2418,7 @@ export default function MvpApp() {
             mode="login"
             navigate={navigate}
             onSubmit={handleAuth}
+            onPasskeySignIn={handlePasskeySignIn}
             isSubmitting={authBusy}
             errorMessage={authError}
           />
@@ -2482,6 +2504,7 @@ export default function MvpApp() {
     authBusy,
     authError,
     handleAuth,
+    handlePasskeySignIn,
     navigate,
     portfolio,
     route.name,

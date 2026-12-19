@@ -38,6 +38,9 @@ flask-limiter==3.8.0
 # Security headers
 flask-talisman==1.1.0
 
+# Passkey (WebAuthn) sign-in. 3.x needs Python 3.10+; pip picks 2.x on 3.9.
+webauthn>=2.5,<4
+
 # Technical analysis dependencies
 numpy
 pandas

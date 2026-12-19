@@ -1,5 +1,24 @@
 # Moonwalking / BHABIT Handoff
 
+## Passkey sign-in — 2026-12-19
+
+A passkey (WebAuthn) is now a second way into an account, beside email +
+password. Backend: `backend/passkeys.py` (storage, server-side single-use
+challenges with a 5-minute expiry, py_webauthn verification) and six routes
+under `/api/auth/passkeys` in `backend/watchlist.py`; sign-in begin/finish use
+new `auth_rate_limit` budgets. Frontend: a "Sign in with a passkey" button
+plus autofill on `/login`, and a Passkeys panel in `/app/settings`
+(`frontend/src/mvp/PasskeyControls.jsx`). Password login and reset are
+unchanged. If the `webauthn` package is missing the server still starts and
+the passkey routes answer 503.
+
+Production needs `pip install -r backend/requirements.txt` (adds
+`webauthn`) and `MW_WEBAUTHN_RP_ID=bhabit.net`,
+`MW_WEBAUTHN_ORIGIN=https://bhabit.net` in the Mac's `.env`. Covered by
+`backend/tests/test_passkeys.py` (including an unmocked software-authenticator
+round trip) and `frontend/src/mvp/passkeys.test.jsx`; not yet tried with a
+real device or deployed.
+
 ## Cycle Strategist red-team audit — 2026-11-16
 
 `codex/cycle-strategist-audit-20261116` audits and repairs the cycle lane

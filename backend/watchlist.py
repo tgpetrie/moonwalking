@@ -1,4 +1,4 @@
-from flask import Blueprint, jsonify, request, session
+from flask import Blueprint, current_app, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 import logging
 import os
@@ -11,6 +11,7 @@ from pathlib import Path
 
 import auth_rate_limit
 import mailer
+import passkeys
 import password_reset
 
 try:
@@ -35,6 +36,9 @@ _insights_memory = (
 
 _SESSION_USER_KEY = "mw_user_id"
 _SESSION_VERSION_KEY = "mw_session_version"
+# Ids of the server-side rows holding outstanding WebAuthn challenges.
+_SESSION_PASSKEY_REGISTER_KEY = "mw_passkey_register_challenge"
+_SESSION_PASSKEY_LOGIN_KEY = "mw_passkey_login_challenge"
 # On hosts with ephemeral filesystems (e.g. Render without a disk), the
 # default path is wiped on every deploy — point WATCHLIST_DB_PATH at a
 # persistent mount in production.
@@ -188,6 +192,7 @@ def _ensure_watchlist_schema():
                 )
 
             password_reset.ensure_schema(conn)
+            passkeys.ensure_schema(conn)
 
             conn.commit()
         finally:
@@ -707,6 +712,168 @@ def auth_reset_password():
     session.pop(_SESSION_USER_KEY, None)
     session.pop(_SESSION_VERSION_KEY, None)
     return jsonify({"ok": True, "message": "Password updated. You can log in now."}), 200
+
+
+# --- passkeys (WebAuthn) ----------------------------------------------------
+#
+# A second way in alongside email + password. Ceremony logic and storage live
+# in passkeys.py; these handlers only wire it to the session. Failures are
+# logged by exception class only: credential material never reaches the log.
+
+
+def _options_response(options_json: str):
+    return current_app.response_class(options_json, mimetype="application/json")
+
+
+def _passkey_error(exc: "passkeys.PasskeyError"):
+    return jsonify({"error": exc.message}), exc.status
+
+
+def _passkeys_unavailable():
+    if passkeys.AVAILABLE:
+        return None
+    logging.error("passkeys_unavailable: the webauthn package is not installed")
+    return jsonify({"error": "Passkeys are not available on this server yet."}), 503
+
+
+@watchlist_bp.route("/api/auth/passkeys", methods=["GET"])
+def list_passkeys():
+    user_id, error = _require_auth_user()
+    if error:
+        return error
+    with _DB_LOCK:
+        conn = _db_connect()
+        try:
+            items = passkeys.list_credentials(conn, user_id)
+        finally:
+            conn.close()
+    return jsonify({"passkeys": items})
+
+
+@watchlist_bp.route("/api/auth/passkeys/<int:passkey_id>", methods=["DELETE"])
+def delete_passkey(passkey_id):
+    user_id, error = _require_auth_user()
+    if error:
+        return error
+    with _DB_LOCK:
+        conn = _db_connect()
+        try:
+            deleted = passkeys.delete_credential(conn, user_id, passkey_id)
+            conn.commit()
+        finally:
+            conn.close()
+    if not deleted:
+        # Also the answer for another user's passkey id, so ids cannot be probed.
+        return jsonify({"error": "Passkey not found"}), 404
+    return jsonify({"ok": True})
+
+
+@watchlist_bp.route("/api/auth/passkeys/register/begin", methods=["POST"])
+def passkey_register_begin():
+    unavailable = _passkeys_unavailable()
+    if unavailable:
+        return unavailable
+    user_id, error = _require_auth_user()
+    if error:
+        return error
+    with _DB_LOCK:
+        conn = _db_connect()
+        try:
+            user = _user_by_id(conn, user_id)
+            if not user:
+                return jsonify({"error": "Authentication required"}), 401
+            passkeys.purge_expired_challenges(conn)
+            try:
+                challenge_id, options_json = passkeys.begin_registration(conn, user)
+            except passkeys.PasskeyError as exc:
+                return _passkey_error(exc)
+            conn.commit()
+        finally:
+            conn.close()
+    session[_SESSION_PASSKEY_REGISTER_KEY] = challenge_id
+    return _options_response(options_json)
+
+
+@watchlist_bp.route("/api/auth/passkeys/register/finish", methods=["POST"])
+def passkey_register_finish():
+    unavailable = _passkeys_unavailable()
+    if unavailable:
+        return unavailable
+    user_id, error = _require_auth_user()
+    if error:
+        return error
+    data = request.get_json(silent=True) or {}
+    challenge_id = session.pop(_SESSION_PASSKEY_REGISTER_KEY, None)
+    with _DB_LOCK:
+        conn = _db_connect()
+        try:
+            try:
+                item = passkeys.finish_registration(
+                    conn, user_id, challenge_id, data.get("credential"), data.get("name")
+                )
+            except passkeys.PasskeyError as exc:
+                # Commit anyway: the consumed challenge must stay deleted.
+                conn.commit()
+                logging.warning(
+                    "passkey_register_failed: %s",
+                    type(exc.__cause__ or exc).__name__,
+                )
+                return _passkey_error(exc)
+            conn.commit()
+        finally:
+            conn.close()
+    return jsonify({"passkey": item}), 201
+
+
+@watchlist_bp.route("/api/auth/passkeys/login/begin", methods=["POST"])
+def passkey_login_begin():
+    unavailable = _passkeys_unavailable()
+    if unavailable:
+        return unavailable
+    if not auth_rate_limit.allow_passkey_login_begin():
+        return jsonify({"error": "Too many attempts. Try again later."}), 429
+    with _DB_LOCK:
+        conn = _db_connect()
+        try:
+            passkeys.purge_expired_challenges(conn)
+            challenge_id, options_json = passkeys.begin_login(conn)
+            conn.commit()
+        finally:
+            conn.close()
+    session[_SESSION_PASSKEY_LOGIN_KEY] = challenge_id
+    return _options_response(options_json)
+
+
+@watchlist_bp.route("/api/auth/passkeys/login/finish", methods=["POST"])
+def passkey_login_finish():
+    unavailable = _passkeys_unavailable()
+    if unavailable:
+        return unavailable
+    if not auth_rate_limit.allow_passkey_login_finish():
+        return jsonify({"error": "Too many attempts. Try again later."}), 429
+    data = request.get_json(silent=True) or {}
+    challenge_id = session.pop(_SESSION_PASSKEY_LOGIN_KEY, None)
+    with _DB_LOCK:
+        conn = _db_connect()
+        try:
+            try:
+                user_id = passkeys.finish_login(conn, challenge_id, data.get("credential"))
+            except passkeys.PasskeyError as exc:
+                conn.commit()
+                logging.warning(
+                    "passkey_login_failed: %s", type(exc.__cause__ or exc).__name__
+                )
+                return _passkey_error(exc)
+            if not _user_by_id(conn, user_id):
+                conn.commit()
+                return jsonify({"error": "That passkey was not recognised."}), 401
+            _seed_default_watchlist(conn, user_id)
+            conn.commit()
+            payload = _auth_payload(conn, user_id)
+            _start_session(conn, user_id)
+        finally:
+            conn.close()
+    return jsonify(payload), 200
 
 
 @watchlist_bp.route("/api/watchlists", methods=["GET"])
