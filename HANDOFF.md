@@ -1,5 +1,14 @@
 # Moonwalking / BHABIT Handoff
 
+## Slow long-only spot rules tested: none pass — 2026-12-17
+
+Three fixed rules (200-day trend, 55/20-day breakout, 4h pullback in a daily
+uptrend) were scored on BTC, ETH and SOL with Coinbase's 0.90% taker fee.
+None passes the criteria committed beforehand, and all three lost money in the
+12-month holdout. The holdout is now used; do not tune these rules against it.
+Research only: no runtime, collector or paper-loop change.
+[Results](docs/research/SLOW_SPOT_TREND_RESULTS_20261217.md).
+
 ## Cycle Strategist red-team audit — 2026-11-16
 
 `codex/cycle-strategist-audit-20261116` audits and repairs the cycle lane
