@@ -31,6 +31,23 @@ async function jsonRequest(pathname) {
   return payload;
 }
 
+// Half-hourly sell levels for watchlist coins the owner holds (owner only:
+// 401/403 for everyone else, which the panel treats as "hide").
+export function fetchHoldingsBrief() {
+  return jsonRequest("/api/holdings-brief");
+}
+
+export async function sendHoldingsBriefTest() {
+  const response = await fetch(apiUrl("/api/holdings-brief/test"), {
+    method: "POST",
+    credentials: "include",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: "{}",
+  });
+  const payload = await response.json().catch(() => ({}));
+  return { ok: Boolean(payload?.ok), detail: payload?.detail || `http${response.status}` };
+}
+
 export function fetchPortfolio({ force = false } = {}) {
   return jsonRequest(`/api/portfolio${force ? "?refresh=1" : ""}`);
 }

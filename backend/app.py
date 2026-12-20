@@ -13907,6 +13907,106 @@ def get_notification_delivery_status():
     return jsonify(_json_sanitize_for_api(alert_delivery_dispatcher.status()))
 
 
+def _holdings_brief_owner_or_error():
+    """``(user, None)`` for the portfolio owner, else ``(None, response)``."""
+    from portfolio_mode import _is_portfolio_owner
+    from watchlist import get_authenticated_user
+
+    user = get_authenticated_user()
+    if not user:
+        return None, (jsonify({"error": "Sign in to see the holdings brief."}), 401)
+    if not _is_portfolio_owner(user["id"]):
+        return None, (
+            jsonify({"error": "The holdings brief is only for the portfolio owner."}),
+            403,
+        )
+    return user, None
+
+
+@app.get("/api/holdings-brief")
+def get_holdings_brief():
+    """Latest half-hourly sell levels for watchlist coins the owner holds."""
+    import holdings_brief
+    from whatsapp_delivery import sender as whatsapp_sender
+
+    _user, error = _holdings_brief_owner_or_error()
+    if error:
+        return error
+    store = holdings_brief.get_store()
+    now = time.time()
+    interval = holdings_brief.interval_seconds()
+    latest = store.latest()
+    recent = [
+        {
+            "created_ts": row["created_ts"],
+            "delivery": row["delivery"],
+            "items": [
+                {
+                    "kind": change["kind"],
+                    "symbol": change["symbol"],
+                    "text": holdings_brief.describe_change(change),
+                }
+                for change in row["changes"]
+            ],
+        }
+        for row in store.recent_changes(20)
+    ]
+    response = jsonify(
+        {
+            "status": "live" if latest else "pending",
+            "snapshot": (
+                {"created_ts": latest["created_ts"], "entries": latest["entries"]}
+                if latest
+                else None
+            ),
+            "recent_changes": recent,
+            "interval_seconds": interval,
+            "next_run_ts": _HOLDINGS_BRIEF_STATE.get("next_run_ts")
+            or holdings_brief.next_run_ts(now, interval),
+            "last_result": _HOLDINGS_BRIEF_STATE.get("last_result"),
+            "thresholds": {
+                "near_pct": holdings_brief.near_pct(),
+                "move_pct": holdings_brief.move_pct(),
+            },
+            "delivery": {
+                **whatsapp_sender.status(),
+                "max_per_day": holdings_brief.max_per_day(),
+                "sent_last_24h": store.sent_since(now - 86_400),
+            },
+            "methodology": {
+                "version": "sell_levels_v1",
+                "outcome_validated": False,
+                "note": "Levels are descriptive and recorded forward; they are not orders or guarantees.",
+            },
+        }
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@app.post("/api/holdings-brief/test")
+def post_holdings_brief_test():
+    """Send one WhatsApp test message to the configured number."""
+    import holdings_brief
+    from whatsapp_delivery import sender as whatsapp_sender
+
+    _user, error = _holdings_brief_owner_or_error()
+    if error:
+        return error
+    if not request.is_json:
+        return jsonify({"ok": False, "detail": "json_required"}), 400
+    if not whatsapp_sender.configured():
+        return jsonify({"ok": False, "detail": "not_configured"}), 409
+    store = holdings_brief.get_store()
+    now = time.time()
+    if store.sent_since(now - 86_400) >= holdings_brief.max_per_day():
+        return jsonify({"ok": False, "detail": "daily_cap"}), 429
+    ok, detail = whatsapp_sender.send_test()
+    if ok:
+        store.record_test_send(now=now)
+    return jsonify({"ok": ok, "detail": detail}), (200 if ok else 502)
+
+
 # EXISTING ENDPOINTS (Updated root to show new individual endpoints)
 
 
@@ -17739,6 +17839,156 @@ atexit.register(_MW_PORTFOLIO_STOP.set)
 
 
 # =============================================================================
+# HOLDINGS BRIEF (half-hourly sell levels for watchlist coins the owner holds)
+# =============================================================================
+
+_HOLDINGS_BRIEF_THREAD = None
+_HOLDINGS_BRIEF_LOCK = threading.Lock()
+_HOLDINGS_BRIEF_STOP = threading.Event()
+_HOLDINGS_BRIEF_STATE = {"last_run_ts": None, "last_result": None, "next_run_ts": None}
+
+
+def _holdings_brief_owner_user_id():
+    """The account whose email is COINBASE_PORTFOLIO_OWNER_EMAIL, or None."""
+    from watchlist import _db_connect
+
+    owner_email = (
+        str(os.environ.get("COINBASE_PORTFOLIO_OWNER_EMAIL") or "").strip().lower()
+    )
+    if not owner_email:
+        return None
+    conn = _db_connect()
+    try:
+        row = conn.execute(
+            "SELECT id FROM users WHERE lower(email) = ?", (owner_email,)
+        ).fetchone()
+    finally:
+        conn.close()
+    return row[0] if row else None
+
+
+def _holdings_brief_rows():
+    """Risk-board rows for watchlist coins the owner holds.
+
+    Returns ``(rows, None)`` or ``(None, reason)`` when a cycle must be skipped
+    rather than recorded (a skipped cycle never reports coins as removed).
+    """
+    import holdings_brief
+    from portfolio_mode import get_portfolio_service
+    from portfolio_risk import normalize_holdings, timestamp
+    from watchlist import _db_connect, _serialize_watchlists
+
+    user_id = _holdings_brief_owner_user_id()
+    if not user_id:
+        return None, "owner_account_not_found"
+    try:
+        snapshot = get_portfolio_service().snapshot()
+    except Exception as exc:
+        return None, f"portfolio_unavailable:{type(exc).__name__}"
+    if snapshot.get("status") not in ("live", "stale"):
+        return None, "portfolio_unavailable"
+    holdings = snapshot.get("holdings") or []
+    held = {row["symbol"] for row in normalize_holdings(holdings, positions=True)}
+
+    conn = _db_connect()
+    try:
+        watchlists = _serialize_watchlists(conn, user_id)
+    finally:
+        conn.close()
+    watched = {
+        str(item.get("itemKey") or "")
+        for watchlist in watchlists
+        for item in watchlist.get("items", [])
+    }
+    selected = set(holdings_brief.select_symbols(held, watched))
+
+    prices = (
+        last_current_prices.get("data")
+        if isinstance(last_current_prices.get("data"), dict)
+        else {}
+    )
+    chosen = []
+    for holding in holdings:
+        symbol = str(holding.get("symbol") or "").upper().split("-")[0]
+        if symbol not in selected or holding.get("is_cash"):
+            continue
+        live = prices.get(f"{symbol}-USD", prices.get(symbol))
+        chosen.append({**holding, "price_usd": live if live else holding.get("price_usd")})
+    payload = _portfolio_risk_payload(
+        chosen,
+        source="portfolio",
+        quote_as_of=timestamp(last_current_prices.get("timestamp")),
+        include_chart=False,
+    )
+    return payload["rows"], None
+
+
+def _holdings_brief_cycle(now=None):
+    """One brief cycle. Never raises."""
+    import holdings_brief
+    from whatsapp_delivery import sender as whatsapp_sender
+
+    now = float(now if now is not None else time.time())
+    try:
+        rows, skipped = _holdings_brief_rows()
+        if skipped:
+            result = {"skipped": skipped}
+        else:
+            result = holdings_brief.run_cycle(
+                store=holdings_brief.get_store(),
+                rows=rows,
+                sender=whatsapp_sender,
+                now=now,
+            )
+    except Exception as exc:
+        logging.exception("Holdings brief cycle failed")
+        result = {"error": type(exc).__name__}
+    _HOLDINGS_BRIEF_STATE.update(last_run_ts=int(now), last_result=result)
+    logging.info("Holdings brief cycle: %s", result)
+    return result
+
+
+def _holdings_brief_loop(stop_event):
+    import holdings_brief
+
+    # Let prices and the owner portfolio warm up after a restart.
+    if stop_event.wait(120):
+        return
+    while not stop_event.is_set():
+        _holdings_brief_cycle()
+        interval = holdings_brief.interval_seconds()
+        next_ts = holdings_brief.next_run_ts(time.time(), interval)
+        _HOLDINGS_BRIEF_STATE["next_run_ts"] = next_ts
+        stop_event.wait(max(1.0, next_ts - time.time()))
+
+
+def _maybe_start_holdings_brief():
+    global _HOLDINGS_BRIEF_THREAD
+    if os.environ.get("MW_HOLDINGS_BRIEF_ENABLED", "1") != "1":
+        return
+    if not os.environ.get("COINBASE_PORTFOLIO_OWNER_EMAIL"):
+        return
+    with _HOLDINGS_BRIEF_LOCK:
+        if _HOLDINGS_BRIEF_THREAD is not None and _HOLDINGS_BRIEF_THREAD.is_alive():
+            return
+        try:
+            _HOLDINGS_BRIEF_STOP.clear()
+            t = threading.Thread(
+                target=_holdings_brief_loop,
+                args=(_HOLDINGS_BRIEF_STOP,),
+                name="mw-holdings-brief",
+            )
+            t.daemon = True
+            t.start()
+            _HOLDINGS_BRIEF_THREAD = t
+        except Exception as e:
+            logging.warning(f"Failed to start holdings brief: {e}")
+
+
+atexit.register(_HOLDINGS_BRIEF_STOP.set)
+
+
+# =============================================================================
 # BACKGROUND STARTUP (for `flask run`)
 # =============================================================================
 
@@ -17780,6 +18030,7 @@ def _mw_ensure_background_started():
     _maybe_start_1h_backfill()
     _maybe_start_alert_rules_scanner()
     _maybe_start_owner_portfolio_refresher()
+    _maybe_start_holdings_brief()
     _maybe_start_paper_loop_feed()
 
     with _MW_BG_LOCK:

@@ -1,0 +1,118 @@
+.mw-holdings-brief__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.mw-holdings-brief__lede {
+  margin: 4px 0 0;
+  max-width: 60ch;
+  font-size: 0.85rem;
+  opacity: 0.75;
+}
+
+.mw-holdings-brief__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 0.8rem;
+}
+
+.mw-holdings-brief__empty,
+.mw-holdings-brief__note {
+  font-size: 0.85rem;
+  opacity: 0.75;
+}
+
+.mw-holdings-brief__table-wrap {
+  overflow-x: auto;
+  margin-top: 12px;
+}
+
+.mw-holdings-brief__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+}
+
+.mw-holdings-brief__table th,
+.mw-holdings-brief__table td {
+  padding: 8px 10px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.mw-holdings-brief__table thead th {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.mw-holdings-brief__table th[scope="row"],
+.mw-holdings-brief__table thead th:first-child {
+  text-align: left;
+}
+
+.mw-holdings-brief__table tr.is-near .mw-holdings-brief__dist--stop {
+  color: #ffb347;
+}
+
+.mw-holdings-brief__table tr.is-breached th,
+.mw-holdings-brief__table tr.is-breached .mw-holdings-brief__dist {
+  color: #ff6b6b;
+}
+
+.mw-holdings-brief__stale {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 400;
+  opacity: 0.6;
+}
+
+.mw-holdings-brief__unavailable {
+  text-align: left !important;
+  white-space: normal !important;
+  opacity: 0.7;
+}
+
+.mw-holdings-brief__changes h3 {
+  margin: 16px 0 6px;
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.mw-holdings-brief__changes ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.mw-holdings-brief__changes li {
+  display: flex;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+.mw-holdings-brief__changes time {
+  flex: none;
+  min-width: 64px;
+  opacity: 0.6;
+}
+
+.mw-holdings-brief__changes em {
+  flex: none;
+  margin-left: auto;
+  font-style: normal;
+  font-size: 0.7rem;
+  color: #ffb347;
+}
