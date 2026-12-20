@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { fetchHoldingsBrief, PortfolioApiError, sendHoldingsBriefTest } from "./portfolioApi.js";
 import "./HoldingsBriefPanel.css";
 
-const REFRESH_MS = 60 * 1000;
+const REFRESH_MS = 8 * 1000;
 
 const TEST_RESULT = {
   sent: "Test message sent. Check Telegram.",
@@ -60,6 +60,8 @@ function usd(value) {
 }
 
 function stopTone(entry, nearByTier) {
+  if (entry.feed_state && entry.feed_state !== "LIVE") return "";
+  if (entry.near_stop != null) return entry.near_stop ? "is-near" : entry.stop_distance_pct != null && entry.stop_distance_pct >= 0 ? "is-breached" : "";
   const d = Number(entry.stop_distance_pct);
   if (!entry.available || !Number.isFinite(d)) return "";
   if (d >= 0) return "is-breached";
@@ -165,6 +167,22 @@ export default function HoldingsBriefPanel() {
         </div>
       ) : null}
 
+      {brief?.observations?.length > 0 && (
+        <details className="mw-holdings-brief__changes">
+          <summary>Live alerts · evidence and outcomes</summary>
+          <ul>{brief.observations.map(o => (
+            <li key={o.alert_id + (o.symbol || "")}>
+              <time>{clock(o.created_at_ms / 1000)}</time>
+              <span>{o.verification_status || o.formula_tag} · {o.title_text} {o.suppressed_reason}
+                {o.urls.map((url,i) => <a key={url} href={url} target="_blank" rel="noopener noreferrer"> Source {i+1}</a>)}
+                {o.why_context && <small>{o.why_context}</small>}
+                {o.p_t0 != null && <small> {o.symbol} · Start {price(o.p_t0)}
+                  {[1,5,15,60].map(m => <span key={m}> · +{m}m {price(o["p_"+m+"m"])}</span>)}</small>}
+              </span>
+            </li>
+          ))}</ul>
+        </details>
+      )}
       {alerts.length ? (
         <div className="mw-holdings-brief__changes mw-holdings-brief__alerts">
           <h3>Live alerts</h3>
@@ -209,6 +227,12 @@ export default function HoldingsBriefPanel() {
                 <tr key={entry.symbol} className={stopTone(entry, nearByTier)}>
                   <th scope="row">
                     {entry.symbol}
+                    {entry.stop_state === "BREACHED" && (
+                      <small className="mw-holdings-brief__stale">
+                        {entry.active_mode === "shadow" ? "Shadow v2" : "Active v2"} · BREACHED
+                      </small>
+                    )}
+                    {entry.feed_state && entry.feed_state !== "LIVE" && <small>{entry.feed_state.replace("_", " ")}</small>}
                     {entry.stale ? <small className="mw-holdings-brief__stale">levels from {clock(entry.as_of)}</small> : null}
                   </th>
                   <td className="mw-holdings-brief__size">
@@ -219,10 +243,14 @@ export default function HoldingsBriefPanel() {
                   <td>{price(entry.price)}</td>
                   {entry.available ? (
                     <>
-                      <td>{price(entry.stop_trigger)}</td>
+                      <td>{price(entry.stop_trigger)}
+                        {entry.v2_ratchet_stop != null && <small style={{display:"block"}}>
+                          Active {entry.active_mode === "v2" ? "v2" : "v1"} · v1 {price(entry.v1_calc_stop)} · v2 {price(entry.v2_ratchet_stop)}
+                        </small>}
+                      </td>
                       <td>{price(entry.stop_limit)}</td>
                       <td className="mw-holdings-brief__dist mw-holdings-brief__dist--stop">{distance(entry.stop_distance_pct)}</td>
-                      <td>{price(entry.first_trim)}</td>
+                      <td>{price(entry.first_trim)}{entry.active_mode === "shadow" && entry.v2_breakout_trim != null && <small> · Shadow {price(entry.v2_breakout_trim)}</small>}</td>
                       <td className="mw-holdings-brief__dist">{distance(entry.trim_distance_pct)}</td>
                       <td>{price(entry.support_low)}–{price(entry.support_high)}</td>
                     </>
@@ -252,7 +280,7 @@ export default function HoldingsBriefPanel() {
       ) : null}
 
       <p className="mw-holdings-brief__note">
-        Levels come from BHABIT&apos;s sell-level formula (sell_levels_v1). They describe recent price structure, are not proven to predict anything, and are not orders. Alerts are messages only; nothing is ever placed for you. Small positions only alert when the stop is hit.
+        Levels come from BHABIT&apos;s sell-level formula. They describe recent price structure, are not proven to predict anything, and are not orders. Alerts are messages only; nothing is ever placed for you. Small positions only alert when the stop is hit.
       </p>
     </section>
   );

@@ -217,3 +217,48 @@ def test_watch_tick_never_raises(monkeypatch):
         holdings_brief, "get_store", Mock(side_effect=RuntimeError("boom"))
     )
     assert backend_app._holdings_watch_tick(now=1.0) == {"error": "RuntimeError"}
+
+
+def test_watch_and_owner_route_share_live_bands(api, monkeypatch):
+    import holdings_watch as watch
+
+    _sign_in(monkeypatch, owner=True)
+    now = int(time.time())
+    monkeypatch.setenv("MW_WATCH_SENSITIVITY", "2")
+    monkeypatch.setattr(
+        backend_app, "last_current_prices", dict(timestamp=now, data={"SOL-USD": 100})
+    )
+    entry = dict(
+        symbol="SOL",
+        quantity=60,
+        price=119,
+        stop_trigger=96,
+        first_trim=125,
+        available=True,
+        tier="small",
+    )
+    api.store.record([entry], [], now=now - 900, meta={"portfolio_total_usd": 100000})
+    row = api.get("/api/holdings-brief").get_json()["snapshot"]["entries"][0]
+    (event,) = watch.evaluate(
+        [entry], {"SOL": 100}, tape=watch.PriceTape(), now=now, total_usd=100000
+    )
+    assert row["price"] == event["price"] == 100
+    assert row["tier"] == event["tier"] == "large"
+    assert row["near_stop"] and event["kind"] == "near_stop"
+    assert row["stop_distance_pct"] == -event["stop_dist"] == -4
+
+
+@pytest.mark.parametrize(
+    "levels,volume,count",
+    [("v1", "v1", 20), ("shadow", "v1", 20), ("v2", "v1", 25), ("shadow", "v2", 25)],
+)
+def test_refresh_cap(monkeypatch, levels, volume, count):
+    monkeypatch.setenv("SELL_LEVELS_MODE", levels)
+    monkeypatch.setenv("VOLUME_FEED_MODE", volume)
+    monkeypatch.setitem(backend_app._HOLDINGS_WATCH_STATE, "volume_refresh_ts", 100)
+    read = Mock(return_value=[])
+    monkeypatch.setattr(backend_app, "_get_candle_volume_for_symbols", read)
+    backend_app._holdings_volume_ratios(
+        [dict(symbol=str(i), tier="large") for i in range(25)], 101
+    )
+    assert len(read.call_args.args[0]) == count

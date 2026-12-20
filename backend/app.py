@@ -326,6 +326,11 @@ try:
 except ImportError:
     COINBASE_PRODUCTS_URL = "https://api.exchange.coinbase.com/products"
 
+COINBASE_REST_HEADERS = {
+    "User-Agent": "Moonwalking-BHABIT/2.0",
+    "Accept": "application/json",
+}
+
 ERROR_NO_DATA = "No data available"
 
 # Cached Coinbase product ids (to verify a product exists before linking)
@@ -391,7 +396,9 @@ def _load_product_ids(timeout=10):
         ):
             return PRODUCT_IDS, PRODUCT_IDS_BY_BASE
 
-        resp = requests.get(COINBASE_PRODUCTS_URL, timeout=timeout)
+        resp = requests.get(
+            COINBASE_PRODUCTS_URL, headers=COINBASE_REST_HEADERS, timeout=timeout
+        )
         resp.raise_for_status()
         data = resp.json()
 
@@ -4873,6 +4880,7 @@ def _coinbase_http():
             # Public market data only: skip the per-call ~/.netrc and proxy
             # env lookups. TLS still verifies against certifi's bundle.
             session.trust_env = False
+            session.headers.update(COINBASE_REST_HEADERS)
             adapter = requests.adapters.HTTPAdapter(
                 pool_connections=_COINBASE_HTTP_POOL_SIZE,
                 pool_maxsize=_COINBASE_HTTP_POOL_SIZE,
@@ -7163,7 +7171,9 @@ def get_coinbase_prices():
             products_ok = True
         else:
             products_response = requests.get(
-                COINBASE_PRODUCTS_URL, timeout=products_timeout
+                COINBASE_PRODUCTS_URL,
+                headers=COINBASE_REST_HEADERS,
+                timeout=products_timeout,
             )
             products_ok = products_response.status_code == 200
             products = products_response.json() if products_ok else []
@@ -7992,7 +8002,9 @@ def get_coinbase_24h_top_movers():
     """Fetch 24h top movers from Coinbase (optimized)."""
     try:
         products_response = requests.get(
-            COINBASE_PRODUCTS_URL, timeout=CONFIG["API_TIMEOUT"]
+            COINBASE_PRODUCTS_URL,
+            headers=COINBASE_REST_HEADERS,
+            timeout=CONFIG["API_TIMEOUT"],
         )
         if products_response.status_code != 200:
             return []
@@ -8012,7 +8024,9 @@ def get_coinbase_24h_top_movers():
                 stats_url = (
                     f"https://api.exchange.coinbase.com/products/{product['id']}/stats"
                 )
-                stats_response = requests.get(stats_url, timeout=3)
+                stats_response = requests.get(
+                    stats_url, headers=COINBASE_REST_HEADERS, timeout=3
+                )
                 if stats_response.status_code != 200:
                     return None
 
@@ -8020,7 +8034,9 @@ def get_coinbase_24h_top_movers():
                 ticker_url = (
                     f"https://api.exchange.coinbase.com/products/{product['id']}/ticker"
                 )
-                ticker_response = requests.get(ticker_url, timeout=2)
+                ticker_response = requests.get(
+                    ticker_url, headers=COINBASE_REST_HEADERS, timeout=2
+                )
                 if ticker_response.status_code != 200:
                     return None
 
@@ -8351,7 +8367,12 @@ def get_historical_chart_data(symbol, days=7):
             "granularity": granularity,
         }
 
-        response = requests.get(url, params=params, timeout=CONFIG["API_TIMEOUT"])
+        response = requests.get(
+            url,
+            headers=COINBASE_REST_HEADERS,
+            params=params,
+            timeout=CONFIG["API_TIMEOUT"],
+        )
 
         if response.status_code == 200:
             data = response.json()
@@ -13938,12 +13959,29 @@ def get_holdings_brief():
     now = time.time()
     interval = holdings_brief.interval_seconds()
     latest = store.latest()
-    # Freshness: the brief is stale when a cycle was missed (allow one missed
-    # boundary plus 5 minutes); the live feed is stale past 2 minutes, matching
-    # the risk board's quote rule. The page dims values in either case.
     feed_as_of = timestamp(last_current_prices.get("timestamp"))
     feed_age = int(now - feed_as_of) if feed_as_of else None
-    feed_stale = feed_age is None or feed_age > 120
+    feed_stale = not feed_as_of or now - feed_as_of > 60
+    if latest:
+        prices = _live_price_map()
+        import holding_levels
+
+        latest["entries"] = holding_levels.rows(store, latest["entries"])
+        total = latest["meta"].get("portfolio_total_usd")
+        latest["entries"], prices = holdings_watch.feed.merge(
+            latest["entries"], prices, feed_as_of, now
+        )
+        if prices:
+            feed_stale = False
+        latest["entries"] = sorted(
+            [
+                holdings_watch.position(
+                    e, prices.get(e["symbol"]), e["quote_ts"], now, total
+                )
+                for e in latest["entries"]
+            ],
+            key=lambda e: -(e.get("value_usd") or 0),
+        )
     brief_age = int(now - latest["created_ts"]) if latest else None
     brief_stale = brief_age is not None and brief_age > 2 * interval + 300
     recent = [
@@ -13975,6 +14013,7 @@ def get_holdings_brief():
             ),
             "recent_changes": recent,
             "recent_alerts": store.recent_alerts(20),
+            "observations": holdings_watch.context.recent(store),
             "freshness": {
                 "server_now": int(now),
                 "brief_age_seconds": brief_age,
@@ -13989,6 +14028,7 @@ def get_holdings_brief():
             or holdings_brief.next_run_ts(now, interval),
             "last_result": _HOLDINGS_BRIEF_STATE.get("last_result"),
             "watch": {
+                "failures": holdings_watch.feed.health(),
                 "last_tick_ts": _HOLDINGS_WATCH_STATE.get("last_tick_ts"),
                 "cooldown_seconds": holdings_watch.cooldown_seconds(),
                 "sensitivity": holdings_watch.sensitivity(),
@@ -14015,7 +14055,7 @@ def get_holdings_brief():
             },
             "thresholds": {
                 "near_stop_pct": {
-                    t: r["near_stop_pct"]
+                    t: r["near_stop_pct"] * holdings_watch.sensitivity()
                     for t, r in holdings_watch.TIER_RULES.items()
                     if r
                 },
@@ -18049,11 +18089,11 @@ def _holdings_volume_ratios(entries, now):
     """Last hour's volume over the hour before, for medium and large positions.
 
     The candle volume cache normally covers only the dashboard's display set,
-    so the biggest positions are refreshed here every 5 minutes (at most 20).
+    so the biggest positions are refreshed here every 5 minutes.
     """
-    watched = [e["symbol"] for e in entries if e.get("tier") in ("large", "medium")][
-        :20
-    ]
+    watched = [e["symbol"] for e in entries if e.get("tier") in ("large", "medium")]
+    if os.getenv("SELL_LEVELS_MODE") != "v2" and os.getenv("VOLUME_FEED_MODE") != "v2":
+        watched = watched[:20]
     if not watched:
         return {}
     if now - _HOLDINGS_WATCH_STATE["volume_refresh_ts"] >= 300:
@@ -18088,6 +18128,17 @@ def _holdings_watch_tick(now=None):
     try:
         store = holdings_brief.get_store()
         latest = store.latest()
+        if latest:
+            try:
+                import market_sources
+
+                market_sources.start(store, telegram_sender)
+            except Exception as exc:
+                holdings_watch.feed.warn("market sources", exc)
+            try:
+                holdings_watch.feed.merge(latest["entries"], {}, None, now, start=True)
+            except Exception as exc:
+                holdings_watch.feed.warn("feed startup", exc)
         ratios = _holdings_volume_ratios(latest["entries"], now) if latest else {}
         result = holdings_watch.watcher.tick(
             store=store,

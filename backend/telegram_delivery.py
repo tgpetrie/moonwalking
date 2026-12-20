@@ -19,6 +19,63 @@ dispatcher, which stays off unless ``MW_ALERT_NOTIFY_ENABLED=1``.
 from __future__ import annotations
 
 import json
+import time
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+_outbound = ThreadPoolExecutor(max_workers=1, thread_name_prefix="telegram")
+_next = {}
+
+
+_backoff = {}
+
+
+def schedule(post, url, body, attempt):
+    def retry():
+        try:
+            status, _ = queued_post(post, url, body, attempt)
+            if status >= 400:
+                logging.warning("Telegram background request failed: HTTP %s", status)
+        except Exception as exc:
+            logging.warning("Telegram retry failed: %s", type(exc).__name__)
+
+    wait = max(0, _backoff[body["chat_id"]] - time.monotonic())
+    timer = threading.Timer(wait, _outbound.submit, args=(retry,))
+    timer.daemon = True
+    timer.start()
+    return 202, {"ok": True, "queued": True}
+
+
+def queued_post(post, url, body, attempt=0):
+    chat = body["chat_id"]
+    if _backoff.get(chat, 0) > time.monotonic():
+        return schedule(post, url, body, attempt)
+    time.sleep(max(0, _next.get(chat, 0) - time.monotonic()))
+    _next[chat] = time.monotonic() + 1
+    status, payload = post(url, dict(body))
+    description = str(payload.get("description", "")).lower()
+    if (
+        status == 400
+        and "message_id" in body
+        and "message is not modified" in description
+    ):
+        return 200, {"ok": True}
+    if (
+        status == 400
+        and "message_thread_id" in body
+        and ("thread" in description or "topic" in description)
+    ):
+        logging.warning("Telegram topic unavailable, retrying in General")
+        body.pop("message_thread_id")
+        return queued_post(post, url, body, attempt)
+    if status == 429:
+        delay = (payload.get("parameters") or {}).get("retry_after", 1)
+        _backoff[chat] = time.monotonic() + max(1, float(delay))
+        if attempt < 2:
+            return schedule(post, url, body, attempt + 1)
+    return status, payload
+
+
 import logging
 import os
 import re
@@ -90,6 +147,7 @@ class TelegramSender:
         post: Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]] | None = None,
     ):
         self._post = post or _post_json
+        self.local = threading.local()
 
     def configured(self) -> bool:
         return bool(_enabled() and _token() and _chat_id())
@@ -114,7 +172,10 @@ class TelegramSender:
         }
 
     def send_html(self, text: str) -> tuple[bool, str]:
-        """Send ``text`` (Telegram HTML). Returns ``(ok, short safe detail)``."""
+        return self.dispatch(text, "DIGEST")
+
+    def dispatch(self, text, topic, edit=None):
+        self.local.receipt = None
         if not self.configured():
             return False, "not_configured"
         text = str(text or "").strip()
@@ -128,13 +189,36 @@ class TelegramSender:
             "parse_mode": "HTML",
             "disable_web_page_preview": True,
         }
-        url = f"{API_BASE}/bot{_token()}/sendMessage"
+        thread = _env(f"TELEGRAM_TOPIC_{topic}_ID")
+        if edit:
+            if edit[0] != body["chat_id"] or not edit[2]:
+                return False, "chat_changed"
+            body["message_id"] = edit[2]
+        elif (
+            body["chat_id"].startswith("-100")
+            and re.fullmatch("[1-9][0-9]{0,14}", thread or "")
+            and int(thread) > 1
+        ):
+            body["message_thread_id"] = int(thread)
+        method = "editMessageText" if edit else "sendMessage"
+        url = f"{API_BASE}/bot{_token()}/{method}"
         try:
-            status, payload = self._post(url, body)
+            status, payload = _outbound.submit(
+                queued_post, self._post, url, body
+            ).result()
         except Exception as exc:  # network errors can carry the URL: log the type only
             logging.warning("Telegram send failed: %s", type(exc).__name__)
             return False, f"network:{type(exc).__name__}"
         if 200 <= status < 300 and payload.get("ok"):
+            if payload.get("queued"):
+                return True, "queued"
+            result = payload.get("result")
+            if isinstance(result, dict) and result.get("message_id"):
+                self.local.receipt = (
+                    body["chat_id"],
+                    body.get("message_thread_id"),
+                    result["message_id"],
+                )
             return True, "sent"
         code = payload.get("error_code") or status
         description = str(payload.get("description") or "")[:120]
