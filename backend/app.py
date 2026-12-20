@@ -222,6 +222,7 @@ from alert_events import (
     notification_candidates,
 )
 from alert_delivery import dispatcher as alert_delivery_dispatcher
+from paper_loop_watch import PaperLoopWatch
 from signal_context import build_signal_context
 from signal_outcomes import store as signal_outcome_store
 from sell_side_intelligence import build_sell_plan
@@ -715,6 +716,13 @@ _setup_logging()
 
 # Flask App Setup (final app instance)
 app = Flask(__name__)
+# Gzip JSON before it leaves the origin. Registered first so it runs after
+# every other after_request hook and compresses the final body.
+try:
+    from http_compression import install_gzip
+except ImportError:  # pragma: no cover - package-style import
+    from backend.http_compression import install_gzip
+install_gzip(app)
 # Railway and Cloudflare terminate HTTPS before forwarding to this process.
 # Trust one proxy hop so Flask/Talisman see the original scheme and host,
 # preventing redirect loops and keeping secure-cookie behavior correct.
@@ -5610,7 +5618,7 @@ def seed_volume_history_if_dev():
 
     try:
         result = load_dev_volume_fixture(
-            volume_history_24h, symbols=None, minutes=60, logger=logging
+            volume_history_24h, symbols=None, logger=logging
         )
         logging.info(f"Seeded dev volume history: {result}")
     except Exception as e:
@@ -12864,6 +12872,26 @@ def smart_alert_test():
     return _private_json({"status": "live", "alert": fired})
 
 
+def _paper_desk_id(user):
+    """Whose paper ledger this signed-in owner's paper controls act on.
+
+    While the unattended loop runs on the local desk's ledger (the default),
+    that is the ledger the owner sees and controls, so the mode switch and the
+    ticket buttons act on the loop they are looking at. Otherwise it is their
+    own. Another account's ledger is never used. Callers have already passed
+    ``_require_portfolio_owner``.
+    """
+    import paper_decision_loop
+
+    if not paper_decision_loop.loop_enabled():
+        return user["id"]
+    try:
+        loop_owner = paper_decision_loop.LoopConfig.from_env().owner_id
+    except paper_decision_loop.LoopConfigError:
+        return user["id"]
+    return _LOCAL_DESK_OWNER_ID if loop_owner == _LOCAL_DESK_OWNER_ID else user["id"]
+
+
 @app.route("/api/execution-agent/mode", methods=["GET", "POST"])
 def execution_agent_mode():
     """Owner-only paper mode; never changes exchange permissions."""
@@ -12872,6 +12900,7 @@ def execution_agent_mode():
         return error
     import paper_execution_store
 
+    desk_id = _paper_desk_id(user)
     if request.method == "POST":
         if not request.is_json:
             return jsonify({"error": "A JSON request is required."}), 415
@@ -12879,13 +12908,13 @@ def execution_agent_mode():
         if not isinstance(payload, dict):
             return jsonify({"error": "A JSON object is required."}), 400
         try:
-            paper_execution_store.set_mode(user["id"], payload.get("mode"))
+            paper_execution_store.set_mode(desk_id, payload.get("mode"))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
     response = jsonify(
         {
             "status": "live",
-            "mode": paper_execution_store.get_mode(user["id"]),
+            "mode": paper_execution_store.get_mode(desk_id),
             "paper": True,
         }
     )
@@ -12903,6 +12932,7 @@ def execution_agent_tickets():
     import paper_execution_store
     from coinbase_execution_agent import CoinbaseExecutionAgent
 
+    desk_id = _paper_desk_id(user)
     if request.method == "GET":
         product_id = str(request.args.get("product_id") or "").upper()
         if product_id and not re.fullmatch(r"[A-Z0-9]{1,15}-USD", product_id):
@@ -12912,7 +12942,7 @@ def execution_agent_tickets():
                 "status": "live",
                 "paper": True,
                 "tickets": paper_execution_store.list_tickets(
-                    user["id"], product_id or None
+                    desk_id, product_id or None
                 ),
             }
         )
@@ -12933,19 +12963,19 @@ def execution_agent_tickets():
                 raise ValueError("A paper ticket ID is required.")
             if action == "approve":
                 ticket = paper_execution_store.approve_ticket(
-                    user["id"], payload["ticket_id"]
+                    desk_id, payload["ticket_id"]
                 )
             elif action == "fill":
                 ticket = paper_execution_store.fill_ticket(
-                    user["id"], payload["ticket_id"], payload.get("fill_price")
+                    desk_id, payload["ticket_id"], payload.get("fill_price")
                 )
             elif action == "close":
                 ticket = paper_execution_store.close_position(
-                    user["id"], payload["ticket_id"], payload.get("exit_price")
+                    desk_id, payload["ticket_id"], payload.get("exit_price")
                 )
             else:
                 ticket = paper_execution_store.cancel_ticket(
-                    user["id"], payload["ticket_id"]
+                    desk_id, payload["ticket_id"]
                 )
         elif action in {"preview", "stage"}:
             intent = payload.get("ticket")
@@ -12966,7 +12996,7 @@ def execution_agent_tickets():
             intent["position_held"] = False
             # Paper only: nothing a caller sends can mark a ticket submitted.
             intent.pop("order_submitted", None)
-            mode = paper_execution_store.get_mode(user["id"])
+            mode = paper_execution_store.get_mode(desk_id)
             if (
                 mode == "guardian"
                 and intent.get("side") == "sell"
@@ -13063,12 +13093,12 @@ def execution_agent_tickets():
 
             if action == "stage":
                 ticket = paper_execution_store.stage_evaluated_ticket(
-                    user["id"], evaluate, risk_unit_usd=config.risk_unit_usd
+                    desk_id, evaluate, risk_unit_usd=config.risk_unit_usd
                 )
             else:
                 ticket = evaluate(
                     paper_execution_store.account_risk_snapshot(
-                        user["id"], risk_unit_usd=config.risk_unit_usd
+                        desk_id, risk_unit_usd=config.risk_unit_usd
                     ),
                     mode,
                 )
@@ -13121,11 +13151,45 @@ def _enforce_account_risk(ticket, mode, risk, config):
     return ticket
 
 
+def _sentiment_source_problems(sources):
+    """Why the required sentiment sources cannot be trusted; empty when they can."""
+    from catalyst_sentiment import is_mandatory_source
+
+    required = {
+        name: state
+        for name, state in (sources or {}).items()
+        if is_mandatory_source(name)
+    }
+    if not required:
+        return ["no_required_sources"]
+    states = {
+        name: state.get("status") if isinstance(state, dict) else None
+        for name, state in sorted(required.items())
+    }
+    return [
+        f"source:{name}:{status or 'unknown'}"
+        for name, status in states.items()
+        if status != "ok"
+    ]
+
+
+def _sentiment_structure_problems(structure):
+    """Why the chart structure cannot back a posture; empty when it can."""
+    if not isinstance(structure, dict):
+        return ["chart_structure_not_fresh"]
+    reads = structure.get("reads") or {}
+    return [
+        f"chart_structure_missing:{tf}"
+        for tf in ("15m", "1h", "4h")
+        if not reads.get(tf)
+    ]
+
+
 def _trusted_sentiment_posture(summary, sources, structure):
     """The trust policy for an autonomous sentiment posture key, or ``None``.
 
     A negative catalyst always vetoes. Otherwise every mandatory source (all
-    but ``fear_greed`` and ``optional_news:*``) must be ``ok`` and the chart
+    but ``fear_greed``, ``optional_news:*`` and Reddit) must be ``ok`` and the chart
     structure must carry 15m, 1h and 4h reads. ``structure`` may be a mapping
     or a zero-argument callable, which is only called once the feeds pass.
     """
@@ -13134,21 +13198,11 @@ def _trusted_sentiment_posture(summary, sources, structure):
     summary = summary if isinstance(summary, dict) else {}
     if summary.get("severe_negative") or summary.get("negative_catalyst_risk"):
         return "negative_catalyst_risk"
-    required = {
-        name: state
-        for name, state in (sources or {}).items()
-        if name != "fear_greed" and not name.startswith("optional_news:")
-    }
-    if not required or not all(
-        isinstance(source, dict) and source.get("status") == "ok"
-        for source in required.values()
-    ):
+    if _sentiment_source_problems(sources):
         return None
     if callable(structure):
         structure = structure()
-    if not isinstance(structure, dict) or not all(
-        (structure.get("reads") or {}).get(tf) for tf in ("15m", "1h", "4h")
-    ):
+    if _sentiment_structure_problems(structure):
         return None
     return structure_sentiment_posture(summary, structure=structure).get("key")
 
@@ -13156,12 +13210,14 @@ def _trusted_sentiment_posture(summary, sources, structure):
 def _mandatory_sentiment_fresh_until(sources):
     """Earliest ``fresh_until`` across the mandatory sources, or ``None``.
 
-    The same sources the trust policy requires (all but ``fear_greed`` and
-    ``optional_news:*``). ``None`` when any of them has no finite bound.
+    The same sources the trust policy requires (``is_mandatory_source``).
+    ``None`` when any of them has no finite bound.
     """
+    from catalyst_sentiment import is_mandatory_source
+
     bounds = []
     for name, state in (sources or {}).items():
-        if name == "fear_greed" or name.startswith("optional_news:"):
+        if not is_mandatory_source(name):
             continue
         value = state.get("fresh_until") if isinstance(state, dict) else None
         if (
@@ -13202,9 +13258,14 @@ def _trusted_execution_sentiment(symbol):
 _PAPER_LOOP_FEED = None
 _PAPER_LOOP_FEED_LOCK = threading.Lock()
 _PAPER_LOOP_FEED_LAST_ERROR = None
+_PAPER_LOOP_SENTIMENT_LEAD_SECONDS = 75.0
 
 
 def _paper_loop_fetch_candles(product_id, granularity, count):
+    if count > 300:  # catching up after downtime: page back through history
+        return _fetch_coinbase_candle_history(
+            product_id, granularity, pages=math.ceil(count / 300)
+        )
     return _fetch_coinbase_candles(product_id, granularity=granularity, count=count)
 
 
@@ -13212,7 +13273,9 @@ def _paper_loop_sentiment_refresh():
     """Keep the catalyst feeds warm from the feed thread, never a request."""
     from catalyst_sentiment import get_service
 
-    get_service().refresh_due()
+    # The feed thread wakes at least once a minute, so renew anything that would
+    # go stale before the next wake. Otherwise one lapsed feed blocks the loop.
+    get_service().refresh_due(lead_s=_PAPER_LOOP_SENTIMENT_LEAD_SECONDS)
 
 
 def _start_paper_loop_feed(env=None, *, start_thread=True):
@@ -13275,14 +13338,211 @@ def _stop_paper_loop_feed(timeout=5.0):
         return False
 
 
+_PAPER_LOOP_TICK_SECONDS = 60.0
+_PAPER_LOOP_TICKER = None
+_PAPER_LOOP_TICKER_LOCK = threading.Lock()
+_PAPER_LOOP_TICK_LAST = None
+_PAPER_LOOP_WATCH = PaperLoopWatch(dispatcher=alert_delivery_dispatcher)
+_PAPER_LOOP_LAST_EVIDENCE = None
+# How often one set of evidence may be put off (broker not up to date) or
+# retried (an evaluation failed) before the loop moves on.
+_PAPER_LOOP_MAX_ATTEMPTS = 3
+_PAPER_LOOP_ATTEMPTS = {"evidence": None, "deferred": 0, "failed": 0}
+
+
+def _paper_loop_decide(context, env, broker):
+    """Run the decision pass once per new evidence, with bounded retries."""
+    global _PAPER_LOOP_LAST_EVIDENCE, _PAPER_LOOP_ATTEMPTS
+    from agents.runner import run_paper_loop_pass
+
+    # The feed publishes once per candle close. Deciding again on the same
+    # evidence would only log duplicates every minute.
+    evidence = tuple(
+        sorted(
+            (
+                str(item.get("product_id")),
+                str(item.get("producer")),
+                str(item.get("evidence_cutoff_ts")),
+            )
+            for item in context.get("trade_evidence") or []
+            if isinstance(item, dict)
+        )
+    )
+    if evidence and evidence == _PAPER_LOOP_LAST_EVIDENCE:
+        return {"status": "unchanged", "order_submitted": False}
+    if _PAPER_LOOP_ATTEMPTS["evidence"] != evidence:
+        _PAPER_LOOP_ATTEMPTS = {"evidence": evidence, "deferred": 0, "failed": 0}
+    attempts = _PAPER_LOOP_ATTEMPTS
+    # Deciding before fills and exits are known would size new trades against
+    # stale risk, so wait for the broker. Bounded, so one dead product cannot
+    # stop the loop: an unresolved position still counts as open risk.
+    behind = (
+        any(broker.get(key) for key in ("no_candles", "history_gaps", "errors"))
+        or broker.get("status") == "error"
+    )
+    if evidence and behind and attempts["deferred"] < _PAPER_LOOP_MAX_ATTEMPTS:
+        attempts["deferred"] += 1
+        return {
+            "status": "deferred",
+            "reason": "broker_not_current",
+            "order_submitted": False,
+        }
+    try:
+        outcome = run_paper_loop_pass(context, env=env)
+    except Exception:
+        logging.exception("[PaperLoop] decision pass failed")
+        outcome = {"status": "error"}
+    outcome = outcome or {"status": "idle"}
+    if outcome.get("status") == "error" or outcome.get("evaluation_errors"):
+        attempts["failed"] += 1
+        if attempts["failed"] < _PAPER_LOOP_MAX_ATTEMPTS:
+            return outcome  # not marked as done: the next tick tries again
+    _PAPER_LOOP_LAST_EVIDENCE = evidence or None
+    return outcome
+
+
+def _paper_loop_tick(env=None, now=None):
+    """One unattended pass: fill and close first, then decide on new evidence.
+
+    Paper only. Uses the configured loop owner, so it needs no request or
+    login. A cold feed or a failed step is reported in the result and logged;
+    it never raises.
+    """
+    import paper_broker
+    import paper_decision_loop
+    import paper_execution_store
+
+    env = os.environ if env is None else env
+    if not paper_decision_loop.loop_enabled(env):
+        return None
+    try:
+        config = paper_decision_loop.LoopConfig.from_env(env)
+    except paper_decision_loop.LoopConfigError:
+        return {"status": "invalid_config"}
+    result = {"order_submitted": False}
+    try:
+        result["mode"] = paper_decision_loop.effective_mode(
+            paper_execution_store.get_mode(config.owner_id), config.mode
+        )
+    except Exception:
+        logging.exception("[PaperLoop] mode could not be read")
+    try:
+        result["broker"] = paper_broker.run_broker_pass(
+            config.owner_id,
+            _paper_loop_fetch_candles,
+            closed_filter=_closed_candles,
+            now=now,
+            allow_fills=not config.kill_switch,
+        )
+    except Exception:
+        logging.exception("[PaperLoop] broker pass failed")
+        result["broker"] = {"status": "error"}
+    context = {}
+    try:
+        result["inputs"] = _paper_loop_inputs({"id": config.owner_id}, context)
+        result["decisions"] = _paper_loop_decide(context, env, result["broker"])
+    except Exception:
+        logging.exception("[PaperLoop] decision pass failed")
+        result["decisions"] = {"status": "error"}
+    return result
+
+
+def _paper_loop_ticker_run(stop):
+    global _PAPER_LOOP_TICK_LAST
+    while not stop.wait(_PAPER_LOOP_TICK_SECONDS):
+        try:
+            outcome = _paper_loop_tick()
+            if outcome is not None:
+                _PAPER_LOOP_TICK_LAST = {"at": time.time(), **outcome}
+        except Exception:
+            logging.exception("[PaperLoop] tick failed")
+            outcome = {"status": "error"}
+        try:
+            _PAPER_LOOP_WATCH.observe(outcome)
+        except Exception:
+            logging.exception("[PaperLoop] blocked-loop alert failed")
+
+
+def _maybe_start_paper_loop_ticker():
+    """Run the paper loop on a timer while it is enabled (off by default)."""
+    global _PAPER_LOOP_TICKER
+    import paper_decision_loop
+
+    if _is_test_runtime() or not paper_decision_loop.loop_enabled():
+        return
+    with _PAPER_LOOP_TICKER_LOCK:
+        if _PAPER_LOOP_TICKER is not None and _PAPER_LOOP_TICKER[0].is_alive():
+            return
+        stop = threading.Event()
+        thread = threading.Thread(
+            target=_paper_loop_ticker_run,
+            args=(stop,),
+            name="paper-loop-ticker",
+            daemon=True,
+        )
+        _PAPER_LOOP_TICKER = (thread, stop)
+        thread.start()
+
+
 def _maybe_start_paper_loop_feed():
     feed = _PAPER_LOOP_FEED
     if _is_test_runtime() or (feed is not None and feed.running):
+        _maybe_start_paper_loop_ticker()
         return
     try:
         _start_paper_loop_feed()
     except Exception:
         logging.exception("[PaperLoopFeed] could not start")
+    try:
+        # Independent of the feed: open paper positions still need managing.
+        _maybe_start_paper_loop_ticker()
+    except Exception:
+        logging.exception("[PaperLoop] timer could not start")
+
+
+@app.get("/api/paper-loop/summary")
+def paper_loop_summary():
+    """Read-only: the paper loop's recent decisions, positions and net results."""
+    user, error = _require_portfolio_owner(allow_local_desk=True)
+    if error:
+        return error
+    import paper_broker
+    import paper_decision_loop
+    import paper_execution_store
+
+    limit = min(max(request.args.get("limit", default=50, type=int) or 50, 1), 200)
+    enabled = paper_decision_loop.loop_enabled()
+    owner_id = _paper_desk_id(user)
+    if (
+        not enabled
+        and not paper_execution_store.list_decisions(owner_id, limit=1)
+        and paper_execution_store.list_decisions(_LOCAL_DESK_OWNER_ID, limit=1)
+    ):
+        owner_id = _LOCAL_DESK_OWNER_ID  # paused: keep showing the loop's history
+    mode = paper_execution_store.get_mode(owner_id)
+    kill_switch = paper_execution_store.get_loop_kill_switch(owner_id)
+    try:
+        config = paper_decision_loop.LoopConfig.from_env()
+    except paper_decision_loop.LoopConfigError:
+        pass  # the last tick reports invalid_config
+    else:
+        # What the loop actually applies, not only what is stored.
+        mode = paper_decision_loop.effective_mode(mode, config.mode)
+        kill_switch = kill_switch or config.kill_switch
+    body = {
+        "status": "live",
+        "paper": True,
+        "order_submitted": False,
+        "enabled": enabled,
+        "mode": mode,
+        "kill_switch": kill_switch,
+        "feed_running": bool(_PAPER_LOOP_FEED is not None and _PAPER_LOOP_FEED.running),
+        "last_tick": _PAPER_LOOP_TICK_LAST,
+        "performance": paper_broker.performance_summary(owner_id),
+        "positions": paper_execution_store.list_positions(owner_id, limit=limit),
+        "decisions": paper_execution_store.list_decisions(owner_id, limit=limit),
+    }
+    return _private_json(body)
 
 
 def _paper_loop_inputs(user, context):
@@ -13320,9 +13580,16 @@ def _paper_loop_inputs(user, context):
     except Exception:
         sources = {}
     now = time.time()
-    evidence, postures = [], {}
+    evidence, postures, snapshots = [], {}, {}
+    unusable = dict.fromkeys(config.allowlist, "not_fetched")
     for product, entry in entries:
         envelopes = entry.get("trade_evidence") or {}
+        chart, errors = validate_envelope(envelopes.get("chart_read"))
+        problem = freshness_rejection(chart, now) if chart else f"invalid:{errors[0]}"
+        if problem:
+            unusable[product] = (chart and chart.failure_reason) or problem
+        else:
+            unusable.pop(product, None)
         evidence.extend(
             envelopes[name]
             for name in ("chart_read", "structure_posture")
@@ -13355,6 +13622,33 @@ def _paper_loop_inputs(user, context):
                 "key": posture,
                 "expires_at_ts": min(structure_expires, sentiment_expires),
             }
+        withheld = []
+        if product not in postures:
+            withheld = [
+                *(["sentiment_cache_unavailable"] if summary is None else []),
+                *_sentiment_source_problems(sources),
+                *_sentiment_structure_problems(structure),
+            ] or ["freshness_bound_missing"]
+        read = summary if isinstance(summary, dict) else {}
+        snapshots[product] = {
+            "read_at_ts": now,
+            "posture": posture,
+            "withheld_because": withheld,
+            **{
+                name: read.get(name)
+                for name in (
+                    "hype",
+                    "catalyst_tone",
+                    "mentions_24h",
+                    "severe_negative",
+                    "severe_headlines",
+                )
+            },
+            "sources": {
+                name: state.get("status") if isinstance(state, dict) else None
+                for name, state in sources.items()
+            },
+        }
     if evidence:
         context["trade_evidence"] = [
             *(context.get("trade_evidence") or []),
@@ -13365,11 +13659,23 @@ def _paper_loop_inputs(user, context):
             **(context.get("sentiment_postures") or {}),
             **postures,
         }
+    context["sentiment_snapshots"] = {
+        **(context.get("sentiment_snapshots") or {}),
+        **snapshots,
+    }
     return {
         "status": "attached",
         "products": [product for product, _ in entries],
         "envelopes": len(evidence),
         "sentiment_postures": sorted(postures),
+        # Allowlisted products with no chart read the loop could act on now.
+        "evidence_unusable": unusable,
+        # Products autonomous mode cannot trade right now, and why.
+        "sentiment_withheld": {
+            product: snapshot["withheld_because"]
+            for product, snapshot in snapshots.items()
+            if snapshot["withheld_because"]
+        },
     }
 
 
@@ -14958,15 +15264,17 @@ def get_chart_read(symbol):
             result["macro_industry_regime"] = regime
 
     try:
-        from catalyst_sentiment import get_service, structure_sentiment_posture
+        from catalyst_sentiment import (
+            get_service,
+            is_mandatory_source,
+            structure_sentiment_posture,
+        )
 
         service = get_service()
         summary = service.symbol(sym)
         sources = service.source_health()
         relevant = {
-            name: state
-            for name, state in sources.items()
-            if name != "fear_greed" and not name.startswith("optional_news:")
+            name: state for name, state in sources.items() if is_mandatory_source(name)
         }
         fresh = any(source.get("status") == "ok" for source in relevant.values())
         complete = bool(relevant) and all(
@@ -14994,7 +15302,8 @@ def get_chart_read(symbol):
     if not owner_error:
         import paper_execution_store
 
-        tickets = paper_execution_store.list_tickets(user["id"], product_id)
+        desk_id = _paper_desk_id(user)
+        tickets = paper_execution_store.list_tickets(desk_id, product_id)
         result["paper_order_ticket"] = tickets[0] if tickets else None
         if not tickets and horizon == "swing":
             import paper_decision_loop
@@ -15006,9 +15315,9 @@ def get_chart_read(symbol):
                 logging.warning("[ChartRead] paper risk settings invalid; no preview")
                 config = None
             if config is not None:
-                mode = paper_execution_store.get_mode(user["id"])
+                mode = paper_execution_store.get_mode(desk_id)
                 risk = paper_execution_store.account_risk_snapshot(
-                    user["id"], risk_unit_usd=config.risk_unit_usd
+                    desk_id, risk_unit_usd=config.risk_unit_usd
                 )
                 observations = CoinbaseExecutionAgent().run(
                     {
@@ -16242,8 +16551,40 @@ def mw_build_volume_snapshot(candle_volume_cache=None):
     return out
 
 
+class _StepTimer:
+    """Log where one slow cycle spent its time, step by step.
+
+    Silent unless the whole cycle takes at least MW_STEP_TIMING_LOG_S seconds
+    (default 2), so a healthy loop adds no log lines.
+    """
+
+    def __init__(self, name):
+        self.name = name
+        self._start = self._last = time.monotonic()
+        self._steps = []
+
+    def mark(self, label):
+        now = time.monotonic()
+        self._steps.append((label, now - self._last))
+        self._last = now
+
+    def finish(self):
+        total = time.monotonic() - self._start
+        try:
+            threshold = float(os.environ.get("MW_STEP_TIMING_LOG_S", "2"))
+        except ValueError:
+            threshold = 2.0
+        if total >= threshold:
+            parts = " ".join(
+                f"{label}={secs:.2f}s" for label, secs in self._steps if secs >= 0.05
+            )
+            logging.info("%s timing: total=%.2fs %s", self.name, total, parts)
+        return total
+
+
 def _compute_snapshots_from_cache():
     """Recompute snapshots using existing cached prices (fast, no network calls)."""
+    _t = _StepTimer("snapshot")
     try:
         # Throttle heavy snapshot work (volume banners/candles). The compute loop
         # runs frequently (e.g. every ~8s); keeping this function lightweight is
@@ -16275,6 +16616,7 @@ def _compute_snapshots_from_cache():
             except Exception as e:
                 logging.debug(f"Snapshot 1m recompute skipped: {e}")
 
+        _t.mark("price_tables")
         # Build component snapshots
         try:
             g1m = (
@@ -16430,6 +16772,7 @@ def _compute_snapshots_from_cache():
             except Exception:
                 banner_1h_volume = None
 
+        _t.mark("components_banners")
         # Candle volume snapshot (heaviest: involves per-symbol volume cache reads)
         display_symbols = set()
         try:
@@ -16470,6 +16813,7 @@ def _compute_snapshots_from_cache():
             logging.debug(f"Candle snapshot skip: {e}")
             volume_1h_candles = None
 
+        _t.mark("candle_volume")
         # 1h volume movers snapshot (SQLite-backed): compute in background only
         volume1h_snapshot = None
         if do_heavy:
@@ -16555,6 +16899,7 @@ def _compute_snapshots_from_cache():
         except Exception:
             pass
 
+        _t.mark("volume_1h")
         # Update snapshots.
         # IMPORTANT: avoid overwriting existing snapshots with None because that
         # can cause the UI to flap to "STALE" even though prior data exists.
@@ -16613,6 +16958,7 @@ def _compute_snapshots_from_cache():
         if do_heavy and isinstance(volume1h_snapshot, dict):
             updates["volume1h"] = volume1h_snapshot
 
+        _t.mark("snapshot_assembly")
         # --- Market Heat computation (closed-loop, no network) ---
         try:
             heat = _compute_market_heat()
@@ -16622,6 +16968,7 @@ def _compute_snapshots_from_cache():
         except Exception as e:
             logging.debug(f"Market heat compute skip: {e}")
 
+        _t.mark("market_heat")
         # --- Alert Engine: build canonical snapshots + compute_alerts() ---
         price_snapshot = {}
         volume_snapshot = {}
@@ -16692,6 +17039,7 @@ def _compute_snapshots_from_cache():
 
             # Run the canonical engine with impulse alerts enabled. The older
             # SWR impulse emitters remain disabled below.
+            _t.mark("alert_inputs")
             engine_alerts, _ALERT_ENGINE_STATE, engine_pressure = compute_alerts(
                 price_snapshot=price_snapshot,
                 volume_snapshot=volume_snapshot,
@@ -16708,6 +17056,7 @@ def _compute_snapshots_from_cache():
             # Append engine alerts through the shared stream-level dedupe gate
             _append_alerts_deduped(alerts_log_main, engine_alerts)
 
+            _t.mark("alert_engine")
             # Delivery consumes grouped event transitions, never the raw
             # detector batch. The dispatcher is disabled unless explicitly
             # configured and runs outside the scanner thread.
@@ -16718,6 +17067,7 @@ def _compute_snapshots_from_cache():
                 delivery_events,
                 include_history=False,
             )
+            _t.mark("event_evolution")
             # Observability only: the feature state as of the moment these
             # signal records are written. Deliberately a second, private
             # calculation rather than a reuse of the published ranking, which
@@ -16740,6 +17090,7 @@ def _compute_snapshots_from_cache():
                 except Exception as exc:
                     _signal_volatility = {}
                     logging.warning("Volatility snapshot skipped: %s", exc)
+                _t.mark("signal_volatility")
                 try:
                     _signal_liquidity = latest_quote_volume_by_product(
                         _signal_features_ts
@@ -16747,6 +17098,7 @@ def _compute_snapshots_from_cache():
                 except Exception as exc:
                     _signal_liquidity = {}
                     logging.warning("Liquidity snapshot skipped: %s", exc)
+                _t.mark("signal_liquidity")
                 _signal_features = {
                     str(row.get("symbol") or "").upper(): row
                     for row in build_live_rankings(
@@ -16759,6 +17111,7 @@ def _compute_snapshots_from_cache():
                         liquidity_snapshot=_signal_liquidity,
                     )
                 }
+                _t.mark("signal_rankings")
                 try:
                     # The actual transitions being recorded this scan — the
                     # population whose peer availability we need to measure.
@@ -16771,6 +17124,7 @@ def _compute_snapshots_from_cache():
                 _signal_features, _signal_features_ts = {}, None
                 logging.warning("Signal feature snapshot skipped: %s", exc)
 
+            _t.mark("dry_run_record")
             signal_outcome_store.observe(
                 delivery_events,
                 last_current_prices.get("data") or {},
@@ -16778,6 +17132,7 @@ def _compute_snapshots_from_cache():
                 ranking_snapshot=_signal_features,
                 ranking_captured_ts=_signal_features_ts,
             )
+            _t.mark("signal_outcomes_observe")
             delivery_events = _enrich_signal_events(delivery_events)
             alert_delivery_dispatcher.dispatch_async(
                 notification_candidates(
@@ -16790,6 +17145,7 @@ def _compute_snapshots_from_cache():
                 )
             )
 
+            _t.mark("signal_delivery")
             # Store market pressure for the UI
             updates["market_pressure"] = {
                 "component": "market_pressure",
@@ -16824,6 +17180,7 @@ def _compute_snapshots_from_cache():
         except Exception as e:
             logging.error(f"Alert engine error (non-fatal): {e}")
 
+        _t.mark("alert_publish")
         # --- All alert families now owned by the engine (Phase 6) ---
         # SWR impulse emitters disabled. Engine handles impulse (moonshot/crater/
         # breakout/dump), whale, stealth, divergence, and fomo/fear.
@@ -16841,6 +17198,7 @@ def _compute_snapshots_from_cache():
         except Exception:
             pass
 
+        _t.mark("alerts_snapshot")
         # Rank the complete cached-price universe from the same canonical tape
         # used by the detector engine. This is local computation only—no per-coin
         # network fan-out and no synthetic sentiment values.
@@ -16886,6 +17244,7 @@ def _compute_snapshots_from_cache():
             _board_features, _board_features_ts = {}, None
             logging.warning("Live ranking compute skipped: %s", exc)
 
+        _t.mark("live_rankings")
         # Measure what happens after a coin enters the exact top-eight cohorts
         # published by the dashboard.  Membership transitions and 5/15/30/60m
         # directional returns share the persistent signal database, so deploys
@@ -16915,6 +17274,7 @@ def _compute_snapshots_from_cache():
                 ranking_snapshot=_board_features,
                 ranking_captured_ts=_board_features_ts,
             )
+            _t.mark("board_outcomes_observe")
             updates["board_outcomes"] = {
                 "component": "board_outcomes",
                 "data": board_outcome_store.status(),
@@ -16923,6 +17283,7 @@ def _compute_snapshots_from_cache():
         except Exception as exc:
             logging.warning("Board outcome measurement skipped: %s", exc)
 
+        _t.mark("board_outcomes_status")
         if board_outcome_research_store is not None and observed_boards is not None:
             try:
                 quote_snapshot = {}
@@ -16941,6 +17302,7 @@ def _compute_snapshots_from_cache():
             except Exception as exc:
                 logging.warning("Expanded board research measurement skipped: %s", exc)
 
+        _t.mark("board_research_observe")
         watchlist_quotes = {}
         for key, quote in price_snapshot.items():
             symbol = str(key).removesuffix("-USD")
@@ -16956,13 +17318,17 @@ def _compute_snapshots_from_cache():
         if watchlist_quotes:
             updates["watchlist_quotes"] = watchlist_quotes
 
+        _t.mark("watchlist_quotes")
         _mw_set_component_snapshots(**updates)
         if do_heavy:
             _MW_LAST_HEAVY_SNAPSHOT_AT = now_s
         logging.debug("Snapshot recomputed from cached prices")
+        _t.mark("publish")
 
     except Exception as e:
         logging.error(f"Error in snapshot recompute: {e}")
+    finally:
+        _t.finish()
 
 
 def _fetch_prices_and_update_history():

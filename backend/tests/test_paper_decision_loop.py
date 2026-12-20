@@ -10,7 +10,12 @@ import paper_decision_loop
 import paper_execution_store as store
 from agents import runner
 from coinbase_execution_agent import CoinbaseExecutionAgent
-from paper_decision_loop import LoopConfig, run_paper_decision_pass
+from paper_decision_loop import (
+    LoopConfig,
+    LoopConfigError,
+    round_trip_cost_r,
+    run_paper_decision_pass,
+)
 from trade_input_contract import (
     CONTRACT_VERSION,
     TIMEFRAME_SECONDS,
@@ -588,6 +593,41 @@ def test_min_rr_compares_the_unrounded_reward_risk():
     assert store.list_tickets(OWNER) == []
 
 
+def test_round_trip_cost_is_recorded_and_only_capped_when_asked(monkeypatch):
+    for name in ("MW_CYCLE_FEE_BPS", "MW_CYCLE_SLIPPAGE_BPS"):
+        monkeypatch.delenv(name, raising=False)
+    # 0.30% fee and 0.10% slippage each way on entry 102, stop limit 98.6535.
+    expected = 0.008 * 102 / (102 - 98.6535)
+    decision = _only(_pass([_envelope()], mode="advisory"))
+    assert decision["verdict"] == "previewed"
+    assert decision["risk"]["round_trip_cost_r"] == pytest.approx(expected, abs=1e-4)
+    assert decision["risk"]["max_cost_r"] is None
+
+    blocked = _only(_pass([_envelope()], max_cost_r=0.20))
+    assert blocked["reasons"] == ["round_trip_cost_r_exceeded"]
+    assert store.list_tickets(OWNER) == []
+    allowed = _only(_pass([_envelope()], max_cost_r=0.25))
+    assert allowed["verdict"] == "staged_for_approval"
+
+
+def test_cost_cap_setting_is_off_by_default_and_validated():
+    name = "COINBASE_PAPER_LOOP_MAX_COST_R"
+    assert LoopConfig.from_env({}).max_cost_r is None
+    assert LoopConfig.from_env({name: "0.2"}).max_cost_r == 0.2
+    for bad in ("0", "-1", "nan", "lots"):
+        with pytest.raises(LoopConfigError):
+            LoopConfig.from_env({name: bad})
+
+
+def test_a_four_percent_stop_is_exactly_at_the_agreed_cap(monkeypatch):
+    for name in ("MW_CYCLE_FEE_BPS", "MW_CYCLE_SLIPPAGE_BPS"):
+        monkeypatch.delenv(name, raising=False)
+    ticket = {"entry_price": 100.0, "stop_limit_price": 96.0}
+    assert round_trip_cost_r(ticket) == pytest.approx(0.20)
+    assert round_trip_cost_r({"entry_price": 100.0}) is None
+    assert round_trip_cost_r({"entry_price": 96.0, "stop_limit_price": 100.0}) is None
+
+
 def test_execution_agent_breaker_also_uses_the_unrounded_reward_risk():
     ticket = {
         "product_id": "BTC-USD",
@@ -807,6 +847,85 @@ def test_malformed_timestamps_are_logged_and_do_not_stop_the_batch():
             "FROM paper_execution_decisions WHERE verdict='rejected'"
         ).fetchall()
     assert [tuple(row) for row in rows] == [(None, None, None, None)] * 2
+
+
+def test_no_setup_records_the_exact_conditions_that_failed():
+    decision = _only(_pass([_envelope(bias="bearish", status="awaiting_c_zone")]))
+    assert decision["verdict"] == "no_setup"
+    assert decision["reasons"] == [
+        "setup_conditions_not_met",
+        "setup:bias_not_bullish",
+        "setup:not_in_c_zone",
+    ]
+    assert store.list_decisions(OWNER)[0]["reasons"] == decision["reasons"]
+
+
+def test_every_decision_keeps_the_sentiment_reading_it_was_judged_against(
+    monkeypatch,
+):
+    def run(posture, snapshot, envelope=None, now=NOW):
+        summary = run_paper_decision_pass(
+            [envelope or _envelope(bias="bearish")],
+            config=_config(),
+            now=now,
+            sentiment_postures={"BTC-USD": posture} if posture else {},
+            sentiment_snapshots={"BTC-USD": snapshot} if snapshot else None,
+        )
+        assert store.list_decisions(OWNER, limit=1)[0]["sentiment"] == (
+            _only(summary)["sentiment"]
+        )
+        return _only(summary)["sentiment"]
+
+    used = run("quiet", {"sources": {"news:a": "ok"}, "withheld_because": []})
+    assert used["posture_used"] == "quiet" and used["withheld_because"] == []
+    assert used["sources"] == {"news:a": "ok"}
+    held = run(None, {"withheld_because": ["source:news:a:stale"]})
+    assert held["posture_used"] is None
+    assert held["withheld_because"] == ["source:news:a:stale"]
+    # Trusted when read, lapsed by the time the ledger lock was held.
+    lapsed = run({"key": "quiet", "expires_at_ts": NOW - 1}, {"withheld_because": []})
+    assert lapsed["posture_used"] is None
+    assert lapsed["withheld_because"] == ["expired_before_decision"]
+    assert run(None, None)["withheld_because"] == ["not_supplied"]
+
+    def explode(*args):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(paper_decision_loop, "_build_ticket", explode)
+    failed = run("quiet", {"sources": {"news:a": "ok"}})
+    assert failed["sources"] == {"news:a": "ok"}
+    assert failed["posture_used"] == "quiet" and failed["withheld_because"] == []
+
+
+def test_a_rejected_envelope_keeps_the_reading_for_the_product_it_names():
+    bad = {**_envelope(), "evidence_cutoff_ts": "not-a-time"}
+    for product, sources in (("btc-usd", {"news:a": "ok"}), (None, None), (7, None)):
+        decision = _only(
+            run_paper_decision_pass(
+                [{**bad, "product_id": product}],
+                config=_config(),
+                now=NOW,
+                sentiment_postures={"BTC-USD": "quiet"},
+                sentiment_snapshots={"BTC-USD": {"sources": {"news:a": "ok"}}},
+            )
+        )
+        assert decision["verdict"] == "rejected" and not decision.get("ticket")
+        assert decision["sentiment"].get("sources") == sources
+
+
+def test_an_unusable_sentiment_reading_still_leaves_an_error_row():
+    decision = _only(
+        run_paper_decision_pass(
+            [_envelope()],
+            config=_config(),
+            now=NOW,
+            sentiment_postures={"BTC-USD": "quiet"},
+            sentiment_snapshots={"BTC-USD": {"withheld_because": 5}},
+        )
+    )
+    assert decision["reasons"] == ["evaluation_error:TypeError"]
+    assert decision["sentiment"]["withheld_because"] == ["reading_unusable"]
+    assert store.list_decisions(OWNER)[0]["reasons"] == decision["reasons"]
 
 
 def test_an_evaluation_that_raises_is_logged_and_the_batch_continues(monkeypatch):

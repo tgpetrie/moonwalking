@@ -375,7 +375,7 @@ def _spec(**changes):
 def test_the_collector_defaults_the_fee_to_the_configured_cost_model(monkeypatch):
     monkeypatch.delenv("MW_CYCLE_FEE_BPS", raising=False)
     spec = _spec()
-    assert (spec["exit_fee_bps"], spec["fee_source"]) == ("60.0", "configured_default")
+    assert (spec["exit_fee_bps"], spec["fee_source"]) == ("30.0", "configured_default")
     monkeypatch.setenv("MW_CYCLE_FEE_BPS", "75")
     assert _spec()["exit_fee_bps"] == "75.0"
     declared = _spec(exit_fee_bps="40")

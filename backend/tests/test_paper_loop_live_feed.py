@@ -95,8 +95,15 @@ class Fetcher:
         self.kwargs = series_kwargs
         self.lag_15m = 0
         self.fail = set()
+        self.test_thread = threading.current_thread()
 
     def __call__(self, product_id, granularity=60, count=70):
+        # Once another test file has started the app's background updaters,
+        # they fetch through this same function from their own pool threads.
+        # Only the test itself and the loop's feed worker are the paper loop.
+        thread = threading.current_thread()
+        if thread is not self.test_thread and thread.name != "paper-loop-feed":
+            return None
         self.calls.append((product_id, granularity, count))
         if granularity in self.fail:
             return None
@@ -117,6 +124,9 @@ class CachedSentiment:
                 "news:outlet": {"status": "ok", "fresh_until": time.time() + 240},
                 "fear_greed": {"status": "unavailable"},
                 "optional_news:blog": {"status": "unavailable"},
+                # Dead since 2026-11-13; it must not block autonomous paper trades.
+                "reddit:Bitcoin": {"status": "unavailable"},
+                "reddit": {"status": "not_configured", "fresh_until": None},
             }
         )
         self.cached = []
@@ -131,8 +141,8 @@ class CachedSentiment:
     def source_health(self):
         return self.sources
 
-    def refresh_due(self):
-        pass
+    def refresh_due(self, *, lead_s=0.0):
+        self.lead_s = lead_s
 
 
 @pytest.fixture
@@ -193,6 +203,12 @@ def _run_pass(desk):
 
 
 # ── end to end through the desk pass ───────────────────────────────────────
+
+
+def test_feed_cycle_renews_sentiment_before_the_next_wake():
+    from paper_loop_feed import IDLE_WAKE_SECONDS
+
+    assert backend_app._PAPER_LOOP_SENTIMENT_LEAD_SECONDS > IDLE_WAKE_SECONDS
 
 
 def test_guardian_desk_pass_stages_from_the_cached_feed_without_a_cycle_scan(
@@ -269,6 +285,36 @@ def test_autonomous_desk_pass_fails_closed_without_trusted_sentiment(
     assert store.list_tickets(1) == []
 
 
+def test_decisions_record_which_source_withheld_the_posture(desk, monkeypatch):
+    _enable(monkeypatch, mode="autonomous")
+    desk["sentiment"].sources["news:outlet"] = {"status": "unavailable"}
+    _warm_feed()
+    body = _run_pass(desk)
+    why = ["source:news:outlet:unavailable"]
+    assert body["paper_loop_inputs"]["sentiment_withheld"] == {"BTC-USD": why}
+    (decision,) = store.list_decisions(1)
+    sentiment = decision["sentiment"]
+    assert sentiment["posture_used"] is None
+    assert sentiment["withheld_because"] == why
+    assert sentiment["sources"]["reddit"] == "not_configured"
+    assert sentiment["hype"] == "quiet"
+
+
+def test_decisions_record_the_headline_behind_a_veto(desk, monkeypatch):
+    _enable(monkeypatch, mode="autonomous")
+    headline = {"title": "BTC exchange hacked", "tags": ["hack"]}
+    desk["sentiment"].summary = {
+        "severe_negative": ["hack"],
+        "severe_headlines": [headline],
+    }
+    _warm_feed()
+    body = _run_pass(desk)
+    assert body["paper_loop_inputs"]["sentiment_withheld"] == {}
+    (decision,) = store.list_decisions(1)
+    assert decision["sentiment"]["posture_used"] == "negative_catalyst_risk"
+    assert decision["sentiment"]["severe_headlines"] == [headline]
+
+
 def test_stale_structure_is_not_trusted_for_autonomous_sentiment(desk, monkeypatch):
     # The 15m feed lags a bar: the structure envelope is stale, so the trusted
     # posture is withheld even though every feed is ok.
@@ -282,8 +328,32 @@ def test_stale_structure_is_not_trusted_for_autonomous_sentiment(desk, monkeypat
     assert posture["evidence_cutoff_ts"] == last_15m + 900
     body = _run_pass(desk)
     assert body["paper_loop_inputs"]["sentiment_postures"] == []
+    assert body["paper_loop_inputs"]["sentiment_withheld"] == {
+        "BTC-USD": ["chart_structure_not_fresh"]
+    }
     (decision,) = store.list_decisions(1)
     assert "circuit_breaker:sentiment_posture_unavailable" in decision["reasons"]
+
+
+def test_inputs_name_products_whose_chart_read_cannot_be_used(desk, monkeypatch):
+    _enable(monkeypatch, allowlist="BTC-USD,ETH-USD")
+    feed = _warm_feed()
+
+    def unusable():
+        return backend_app._paper_loop_inputs({"id": 1}, {})["evidence_unusable"]
+
+    assert unusable() == {}
+    # The feed stops: its last entries stay attached but run out.
+    real = time.time
+    with monkeypatch.context() as later:
+        later.setattr(time, "time", lambda: real() + 2 * 3600)
+        assert unusable() == dict.fromkeys(("BTC-USD", "ETH-USD"), "evidence_expired")
+    del feed._published["ETH-USD"]
+    feed._published["BTC-USD"]["trade_evidence"]["chart_read"] = None
+    assert unusable() == {
+        "BTC-USD": "invalid:envelope_not_a_mapping",
+        "ETH-USD": "not_fetched",
+    }
 
 
 def test_cold_cache_and_stopped_feed_keep_the_pass_idle(desk, monkeypatch):
@@ -342,6 +412,18 @@ def test_disabled_loop_starts_no_worker_and_does_no_extra_work(desk, monkeypatch
     assert "paper_decision_loop" not in body and "paper_loop_inputs" not in body
     assert desk["fetcher"].calls == []
     assert desk["sentiment"].cached == []
+
+
+def test_background_updaters_are_not_counted_as_paper_loop_fetches():
+    fetcher, results = Fetcher(), []
+    updater = threading.Thread(
+        target=lambda: results.append(fetcher("AAA-USD", granularity=60))
+    )
+    updater.start()
+    updater.join(5)
+    assert results == [None] and fetcher.calls == []
+    assert fetcher("BTC-USD", granularity=900)
+    assert fetcher.calls == [("BTC-USD", 900, 70)]
 
 
 def test_misconfigured_loop_starts_no_worker(desk, monkeypatch):

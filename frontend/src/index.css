@@ -135,7 +135,9 @@ html, body {
   width: 100%;
 }
 
-@media (max-width: 900px){
+/* 990px, not 900: between them each half is under ~400px and the fixed
+   price/change tracks leave the ticker too little room. */
+@media (max-width: 990px){
   .bh-3m-grid{
     grid-template-columns: 1fr;
     gap: var(--bh-gap-section);
@@ -962,8 +964,9 @@ body {
 
 /* A two-column mover row needs more room than the board has on tablets and
    narrow desktop windows. Collapse before the fixed price/change/action
-   tracks begin competing with the symbol and status text. */
-@media (max-width: 900px) {
+   tracks begin competing with the symbol and status text (below ~990px each
+   half is under ~400px, too narrow for the ticker). */
+@media (max-width: 990px) {
   .bh-1m-grid--two-col {
     grid-template-columns: 1fr;
     gap: 0;
@@ -4224,6 +4227,19 @@ html, body {
   --bh-row-gap: 10px;
 }
 
+/* Two boards side by side on a mid-width screen leave each row about 450px.
+   The fixed number tracks then squeezed the symbol track to ~50px, too narrow
+   for the ticker. The numbers never need the full desktop width (longest
+   price ~108px, longest change ~76px), so give the symbol that room back.
+   Set on :root so --bh-row-cols picks the values up. */
+@media (min-width: 991px) and (max-width: 1240px) {
+  :root {
+    --bh-col-price: 112px;
+    --bh-col-pct: 84px;
+    --bh-col-actions: 48px;
+  }
+}
+
 .bh-main,
 .dashboard-main {
   padding-left: 0 !important;
@@ -4282,6 +4298,47 @@ html, body {
 .bh-symbol-line {
   width: 100%;
   overflow: hidden;
+}
+
+/* Keep the symbol cell inside its grid track. With justify-self: start the
+   cell sized to its content (ticker + live-rank badge + cues), so on narrow
+   board columns it ran under the price cell. Stretched, it stays in its
+   track and the badges clip instead; the ticker keeps priority. */
+.bh-row.bh-row-grid > .bh-cell-symbol,
+.token-row.table-row.bh-row-grid > .bh-cell-symbol {
+  justify-self: stretch;
+}
+
+.bh-row.bh-row-grid .bh-symbol-stack {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.bh-row.bh-row-grid .bh-symbol-line > .bh-symbol {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+/* Badges and cues show whole or not at all. The marker group dissolves into
+   the one-line symbol row, which wraps: anything that does not fit after the
+   ticker drops to a second line that the fixed height hides. So a narrow
+   column shows the ticker, then as many markers as fit, never half a pill. */
+.bh-row.bh-row-grid .bh-symbol-line {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  height: 20px;
+  row-gap: 8px;
+}
+
+.bh-row.bh-row-grid .bh-symbol-markers {
+  display: contents;
+}
+
+.bh-row.bh-row-grid .bh-structure {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(11.5rem, 100%);
 }
 
 .bh-symbol {

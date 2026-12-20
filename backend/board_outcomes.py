@@ -193,6 +193,12 @@ class BoardOutcomeStore:
                         ON {self.table_name}(board, direction, outcome_15m, entered_ts);
                     CREATE INDEX IF NOT EXISTS idx_{self.table_name}_collecting
                         ON {self.table_name}(complete, entered_ts);
+                    -- _summary_for reads each board's newest 5000 graded rows.
+                    -- Without this the planner looks up every row of the board
+                    -- and sorts them: ~27 s on 173k rows in production, run on
+                    -- the price loop every 30 s.
+                    CREATE INDEX IF NOT EXISTS idx_{self.table_name}_board_recent
+                        ON {self.table_name}(board, entered_ts);
                     CREATE UNIQUE INDEX IF NOT EXISTS idx_{self.table_name}_active
                         ON {self.table_name}(board, product_id)
                         WHERE exited_ts IS NULL;
@@ -447,10 +453,16 @@ class BoardOutcomeStore:
             )
             with conn:
                 for board, current in normalized.items():
+                    # Pinned to the small partial index of open rows. Left to
+                    # itself the planner picks idx_..._board_recent (board,
+                    # entered_ts) and reads every row of the board: ~10 s a
+                    # board on the production database, 30 s of each cycle.
                     active = {
                         row["product_id"]: row
                         for row in conn.execute(
-                            f"SELECT id, product_id FROM {self.table_name} WHERE board = ? AND exited_ts IS NULL",
+                            f"SELECT id, product_id FROM {self.table_name} "
+                            f"INDEXED BY idx_{self.table_name}_active "
+                            "WHERE board = ? AND exited_ts IS NULL",
                             (board,),
                         ).fetchall()
                     }

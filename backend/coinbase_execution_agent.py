@@ -417,22 +417,32 @@ def _setup_ticket(
     return ticket
 
 
-def evaluate_1h_reclaim_ticket(
-    context: Mapping[str, Any] | None = None, **values: Any
-) -> dict[str, Any] | None:
-    """Create an entry ticket only for a confirmed bullish 1h Wave-C reclaim."""
-    data = _input(context, values)
+def _check_1h_reclaim(
+    data: dict[str, Any],
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """The 1h Wave-C reclaim rule: its ticket, or every condition that failed.
+
+    Conditions are judged in stages (wave read, turn bar, reclaim cue, price
+    levels) and the first stage with a failure ends the check, because the
+    later ones mean nothing without it.
+    """
     wave = _wave_for_timeframe(_mapping(data.get("wave_analysis")), "1h")
+    if not wave or wave.get("available") is False:
+        return None, ["wave_read_unavailable"]
+    failures = []
+    if wave.get("bias") != "bullish":
+        failures.append("bias_not_bullish")
+    if wave.get("active_pattern") != "abc_in_progress":
+        failures.append("no_abc_pattern")
+    if wave.get("status") != "in_c_zone":
+        failures.append("not_in_c_zone")
     if (
-        not wave
-        or wave.get("available") is False
-        or wave.get("bias") != "bullish"
-        or wave.get("active_pattern") != "abc_in_progress"
-        or wave.get("status") != "in_c_zone"
-        or str(wave.get("higher_tf_trend") or "").lower() == "opposed"
+        str(wave.get("higher_tf_trend") or "").lower() == "opposed"
         or _factor_state(wave, "higher_tf_trend") == "opposed"
     ):
-        return None
+        failures.append("higher_timeframe_opposed")
+    if failures:
+        return None, failures
 
     chart = _mapping(wave.get("chart"))
     candles = (
@@ -454,16 +464,20 @@ def evaluate_1h_reclaim_ticket(
         previous_close = _bar_value(prior_bar, "close")
     c_price = _c_price(wave)
     target = _target_price(wave)
-    if (
-        current_open is None
-        or current_close is None
-        or previous_close is None
-        or c_price is None
-        or target is None
-        or current_close <= current_open
-        or current_close <= previous_close
-    ):
-        return None
+    if current_open is None or current_close is None or previous_close is None:
+        failures.append("candles_unavailable")
+    if c_price is None:
+        failures.append("c_low_unavailable")
+    if target is None:
+        failures.append("target_unavailable")
+    if failures:
+        return None, failures
+    if current_close <= current_open:
+        failures.append("close_not_above_open")
+    if current_close <= previous_close:
+        failures.append("close_not_above_previous_close")
+    if failures:
+        return None, failures
 
     prior_cue = (
         data.get("prior_bar_c_low") is True or wave.get("prior_bar_c_low") is True
@@ -479,14 +493,18 @@ def evaluate_1h_reclaim_ticket(
         or prior_cue
     )
     if not has_reclaim:
-        return None
+        return None, ["no_reclaim_signal"]
 
     entry = _round_price(current_close)
     trigger = _round_price(c_price * 0.9985)
     limit = _round_price(c_price * 0.9965)
     target = _round_price(target)
-    if entry <= limit or target <= entry:
-        return None
+    if entry <= limit:
+        failures.append("entry_not_above_stop")
+    if target <= entry:
+        failures.append("target_not_above_entry")
+    if failures:
+        return None, failures
     ticket = _setup_ticket(
         data=data,
         intent_type="entry",
@@ -495,7 +513,21 @@ def evaluate_1h_reclaim_ticket(
         stop_limit_price=limit,
         target_price=target,
     )
-    return ticket or None
+    return (ticket, []) if ticket else (None, ["ticket_not_buildable"])
+
+
+def evaluate_1h_reclaim_ticket(
+    context: Mapping[str, Any] | None = None, **values: Any
+) -> dict[str, Any] | None:
+    """Create an entry ticket only for a confirmed bullish 1h Wave-C reclaim."""
+    return _check_1h_reclaim(_input(context, values))[0]
+
+
+def reclaim_1h_failures(
+    context: Mapping[str, Any] | None = None, **values: Any
+) -> list[str]:
+    """Why ``evaluate_1h_reclaim_ticket`` gives no ticket; empty when it does."""
+    return _check_1h_reclaim(_input(context, values))[1]
 
 
 def _a1_gate_passed(data: Mapping[str, Any]) -> bool:
@@ -932,6 +964,7 @@ __all__ = [
     "build_coinbase_v3_order_preview",
     "compute_position_size",
     "evaluate_1h_reclaim_ticket",
+    "reclaim_1h_failures",
     "exact_reward_risk",
     "meets_min_rr",
     "evaluate_a1_momentum_ticket",

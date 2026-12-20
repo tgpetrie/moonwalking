@@ -32,6 +32,12 @@ $env:MW_SELL_PLAN_OUTCOMES_DB = Join-Path $DataDir 'sell_plan_outcomes.sqlite'
 $env:MW_VOLUME_1H_DB          = Join-Path $DataDir 'volume_1h.sqlite'
 $env:MOONWALKING_PRICE_DB     = Join-Path $DataDir 'price_snapshots.db'
 $env:MW_AGENT_OBSERVATIONS_DB = Join-Path $DataDir 'agent_observations.sqlite'
+$env:MW_PAPER_EXECUTION_DB    = Join-Path $DataDir 'paper_execution.sqlite'
+# Paper decision loop: decides on closed candles for BTC/ETH/SOL, then fills and
+# closes its own paper tickets on a timer. Paper only; no order is ever sent.
+# The owner's stored mode still sets what it does (advisory previews only).
+$env:COINBASE_PAPER_LOOP_ENABLED = '1'
+$env:COINBASE_PAPER_LOOP_MODE    = 'autonomous'
 $env:LOG_DIR                  = $LogDir
 $env:SERVE_FRONTEND_DIST      = '1'
 
