@@ -227,6 +227,11 @@ export default function HoldingsBriefPanel() {
                 <tr key={entry.symbol} className={stopTone(entry, nearByTier)}>
                   <th scope="row">
                     {entry.symbol}
+                    {entry.stop_state === "BREACHED" && (
+                      <small className="mw-holdings-brief__stale">
+                        {entry.active_mode === "shadow" ? "Shadow v2" : "Active v2"} · BREACHED
+                      </small>
+                    )}
                     {entry.feed_state && entry.feed_state !== "LIVE" && <small>{entry.feed_state.replace("_", " ")}</small>}
                     {entry.stale ? <small className="mw-holdings-brief__stale">levels from {clock(entry.as_of)}</small> : null}
                   </th>

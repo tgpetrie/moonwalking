@@ -67,8 +67,8 @@ coin with no ATR yet uses 1.5 × the floor. Sharp drops on large positions are
 urgent; sharp rises never are. A coin whose levels are unavailable this cycle
 is still watched for sharp moves and volume.
 
-Volume uses the backend's candle volume cache. The watch refreshes it for all
-medium and large positions every 5 minutes; a coin without volume data
+Volume uses the backend's candle volume cache. The watch refreshes it for up to 20
+medium and large positions by default every 5 minutes; a coin without volume data
 is simply not checked for volume.
 
 `MW_WATCH_SENSITIVITY` (default 1.0) scales every band and line at once: 2.0
@@ -197,20 +197,38 @@ recorded. Both views use the brief quantity and portfolio denominator.
   holding_levels.reset_floor(holdings_brief.get_store(), "SOL") after importing
   both modules. This deletes the tracking row and the next seeded tick
   starts over. V2 batches upward changes of at least 1% per tick and uses
-  first limit crossing or half an ATR further down for stop repeats.
+  one STOP_HIT per breach episode. Both v2 modes freeze the breached floor.
+  One continuation is allowed on the first subsequent limit crossing or a
+  further half ATR decline from the hit. Reclaiming the stop by a quarter
+  ATR rearms it. After two consecutive hourly closes below the stop since
+  breach, a still-underwater holding starts a new episode with the live
+  high-water mark and the lower of support and price minus one ATR.
+  The panel distinguishes shadow and active breaches. Finalized shadow
+  alerts and their outcome records expire after 14 days.
 - COINBASE_WS_ENABLED defaults off. The REST backfill for shadow and v2
   runs in the background. It requires 50 contiguous closed hourly bars.
-  Volume compares two sets of 12 completed five-minute buckets. Missing
+  The REST seed covers 36 completed five-minute intervals and the current
+  bucket. Missing trades within the successfully seeded window count as
+  zero. Two sets of 12 closed buckets are compared. Missing
   history leaves the previous volume path available. V2 uses the larger
   of previous volume and the 24-hour median when both are available.
+  VOLUME_FEED_MODE=v2 explicitly opts into this volume rule without
+  changing the active stop. Otherwise v1 and shadow retain the existing
+  live ratios and 20-position refresh limit. The last status persists
+  until a new delta or disconnect. The owner endpoint exposes watch.failures
+  counters. Warning logs are limited to one per category per five minutes.
 - The five new tables are additive. Outcomes use the first valid price
   within 30 seconds after each horizon. Missed observations stay null.
   Only the owner endpoint reads the recent comparison list. Chat IDs
   are excluded from it. Monitor SQLite size during observation.
 - TELEGRAM_TOPIC_STOPS_ID, TELEGRAM_TOPIC_TRIMS_ID, TELEGRAM_TOPIC_MACRO_ID
   and TELEGRAM_TOPIC_DIGEST_ID are optional positive topic numbers for
-  a configured supergroup. The holdings sender serializes calls and retries
-  429 responses. The existing synchronous caller waits for its receipt.
+  a configured supergroup. General (1) is omitted. Topic errors fall back
+  to General once. Telegram 429 responses schedule a background retry.
+  Queued messages reserve capacity but are not confirmed deliveries.
+  The watch keeps a process-local cooldown and cap ledger and retries
+  failed SQLite transactions without resending. Pending writes and retries
+  cannot survive a restart.
   Leave the separate legacy signal dispatcher off.
 - MARKET_ALERTS_MODE and SOCIAL_ALERTS_MODE default to shadow. Explicit
   active allows eligible deliveries. Only delivered high-impact external

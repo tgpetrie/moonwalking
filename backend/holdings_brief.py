@@ -25,6 +25,7 @@ import math
 import os
 import re
 import sqlite3
+from collections import deque
 import threading
 import time
 from pathlib import Path
@@ -246,10 +247,14 @@ def detect_changes(
     if previous is None:
         return []
     from holdings_watch import position
+
     def within(e, side):
         if near is not None or not e.get("price"):
-            return (_near_stop if side == "stop" else _near_trim)(e, near if near is not None else near_pct())
+            return (_near_stop if side == "stop" else _near_trim)(
+                e, near if near is not None else near_pct()
+            )
         return position(e, e["price"], 1, 1, None)["near_" + side]
+
     move = move_pct() if move is None else move
     before = {e["symbol"]: e for e in previous}
     after = {e["symbol"]: e for e in current}
@@ -425,6 +430,9 @@ class HoldingsBriefStore:
         self.db_path = Path(db_path or configured or DEFAULT_DB_PATH)
         self._lock = threading.Lock()
         self._ready = False
+        self.delivery_lock = threading.RLock()
+        self.pending_alerts = deque()
+        self.recent_dispatches = deque()
 
     def _connect(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -437,6 +445,7 @@ class HoldingsBriefStore:
         if not self._ready:
             with self._lock:
                 import alert_state
+
                 alert_state.migrate(conn)
                 conn.executescript(
                     """
@@ -584,8 +593,9 @@ class HoldingsBriefStore:
         severity: float,
         text: str,
         delivery: str,
+        transaction=None,
     ) -> int:
-        conn = self._connect()
+        conn = transaction or self._connect()
         try:
             cur = conn.execute(
                 "INSERT INTO holdings_watch_alerts "
@@ -600,13 +610,15 @@ class HoldingsBriefStore:
                     float(severity),
                     text,
                     delivery[:200],
-                    1 if delivery == "sent" else 0,
+                    1 if delivery in ("sent", "queued") else 0,
                 ),
             )
-            conn.commit()
+            if transaction is None:
+                conn.commit()
             return int(cur.lastrowid)
         finally:
-            conn.close()
+            if transaction is None:
+                conn.close()
 
     def last_alert(self, symbol: str, kind: str) -> dict[str, Any] | None:
         conn = self._connect()

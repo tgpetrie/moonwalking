@@ -168,12 +168,26 @@ def move_threshold(
 
 def position(entry, price, ts, now, total):
     from alert_state import evaluate_position_state
-    tiers = [(name.lower(), hb.env_float(f"MW_WATCH_{name}_USD", usd, 0, 1e9),
-              hb.env_float(f"MW_WATCH_{name}_SHARE_PCT", share, 0, 100))
-             for name, usd, share in (("LARGE", 5000, 10), ("MEDIUM", 500, 2))]
-    quote = dict(price=price, ts_ms=(ts or 0)*1000, product_status=entry.get("product_status"))
-    return evaluate_position_state(entry, quote, {}, dict(tiers=tiers, rules=TIER_RULES,
-                                   sensitivity=sensitivity()), now*1000, dict(total_usd=total))
+
+    tiers = [
+        (
+            name.lower(),
+            hb.env_float(f"MW_WATCH_{name}_USD", usd, 0, 1e9),
+            hb.env_float(f"MW_WATCH_{name}_SHARE_PCT", share, 0, 100),
+        )
+        for name, usd, share in (("LARGE", 5000, 10), ("MEDIUM", 500, 2))
+    ]
+    quote = dict(
+        price=price, ts_ms=(ts or 0) * 1000, product_status=entry.get("product_status")
+    )
+    return evaluate_position_state(
+        entry,
+        quote,
+        {},
+        dict(tiers=tiers, rules=TIER_RULES, sensitivity=sensitivity()),
+        now * 1000,
+        dict(total_usd=total),
+    )
 
 
 def evaluate(
@@ -192,9 +206,18 @@ def evaluate(
     for entry in entries:
         symbol = entry.get("symbol")
         price = prices.get(symbol)
-        if not price and entry.get("product_status") not in (None,"online"):
-            events.append(dict(symbol=symbol,kind="pair_halted",price=None,tier=entry.get("tier") or "small",
-                               value_usd=entry.get("value_usd"),severity=1,urgent=True))
+        if not price and entry.get("product_status") not in (None, "online"):
+            events.append(
+                dict(
+                    symbol=symbol,
+                    kind="pair_halted",
+                    price=None,
+                    tier=entry.get("tier") or "small",
+                    value_usd=entry.get("value_usd"),
+                    severity=1,
+                    urgent=True,
+                )
+            )
             continue
         if not symbol or not price or price <= 0:
             continue
@@ -211,7 +234,7 @@ def evaluate(
             "price": price,
             "value_usd": value,
             "share_pct": share,
-            "move_15m": tape.change_pct(symbol,900,now),
+            "move_15m": tape.change_pct(symbol, 900, now),
             "active_mode": entry.get("active_mode") if entry.get("atr") else "v1",
             "stop_limit": entry.get("stop_limit"),
             "atr": entry.get("atr"),
@@ -239,7 +262,21 @@ def evaluate(
             add("pair_halted", 1)
             continue
         if stop and price <= stop:
-            add("stop_hit", 2.0 + (stop - price) / stop * 100.0)
+            signal = (
+                entry.get("episode_signal")
+                if entry.get("active_mode") == "v2"
+                else None
+            )
+            if (
+                entry.get("active_mode") != "v2"
+                or entry.get("stop_state") != "BREACHED"
+                or signal
+            ):
+                add(
+                    "stop_hit",
+                    2.0 + (stop - price) / stop * 100.0,
+                    episode_signal=signal,
+                )
         elif entry["near_stop"]:
             add("near_stop", (rule["near_stop_pct"] * sens) / max(stop_dist, 0.05))
         if not rule:
@@ -401,8 +438,10 @@ def explain(event: dict[str, Any]) -> list[str]:
             "Stop and trim come from BHABIT's sell-level formula, built from recent price "
             f"structure and volatility.{zone}{vol}"
         )
-    if kind=="stop_hit" and event.get("active_mode")=="v2":
-        out.append("During cooldown, the first limit breach or another half ATR decline can trigger a repeat.")
+    if kind == "stop_hit" and event.get("active_mode") == "v2":
+        out.append(
+            "During cooldown, the first limit breach or another half ATR decline can trigger a repeat."
+        )
         return out
     out.append(
         f"The same alert for {s} stays quiet for {cooldown_seconds() // 60} min unless it gets 50% worse."
@@ -460,77 +499,167 @@ def format_message(event: dict[str, Any], *, escalation: bool = False) -> str:
     return "\n".join(lines)
 
 
-def deliver(
-    events: list[dict[str, Any]],
-    *,
-    store: hb.HoldingsBriefStore,
-    sender: Any,
-    now: float,
-) -> list[dict[str, Any]]:
-    """Apply cooldown, escalation and caps; record and send what passes."""
-    results = []
-    cooldown = cooldown_seconds()
-    for event in events:
-        last = store.last_alert(event["symbol"], event["kind"])
-        escalation = False
-        if last and now - last["ts"] < cooldown:
-            if event["kind"] == "stop_hit" and event.get("active_mode")=="v2":
-                with closing(store._connect()) as db:
-                    prior = db.execute("SELECT baseline_price,stop_limit_breached FROM alert_cooldowns WHERE scope_key=? AND event_type='stop_hit'",(event["symbol"],)).fetchone()
-                if not prior or not ((not prior[1] and event["price"] <= event["stop_limit"]) or
-                                      event["price"] <= prior[0] - .5*event["atr"]):
-                    continue
-            elif event["severity"] < last["severity"] * ESCALATION_FACTOR:
-                continue
-            escalation = True
-        text = format_message(event, escalation=escalation)
-        receipt = None
-        bundle = context.bundle(store,sender,event,now)
-        if bundle:
-            delivery = "SHOCK_BUNDLED"
-        elif not sender.configured():
-            delivery = "skipped:not_configured"
-        elif (
-            event["urgent"]
-            and store.alerts_sent_since(now - 3600, urgent=True) + context.external_urgent(store,now)
-            >= max_urgent_per_hour()
-        ):
-            delivery = "skipped:urgent_hourly_cap"
-        elif (
-            not event["urgent"]
-            and store.alerts_sent_since(now - 86_400, urgent=False)
-            >= max_minor_per_day()
-        ):
-            delivery = "skipped:daily_cap"
-        else:
-            if hasattr(sender,"dispatch"):
-                topic = "STOPS" if event["kind"] in ("pair_halted","stop_hit","near_stop","sharp_drop") else "TRIMS"
-                ok, detail = sender.dispatch(text,topic)
-                receipt = sender.local.receipt
-            else:
-                ok, detail = sender.send_html(text)
-            delivery = "sent" if ok else f"failed:{detail}"
-        with closing(store._connect()) as db, db:
-            key = levels.record(db,event,now,None if delivery=="sent" else delivery,escalation=escalation,receipt=receipt,bundle=bundle)
-            if delivery=="sent":
-                db.execute("INSERT OR REPLACE INTO alert_cooldowns VALUES(?,?,?,?,?,?,?,?)",
-                           (event["symbol"],event["kind"],key,int(now*1000),int((now+cooldown)*1000),
-                            event["severity"],event["price"],int(bool(event["price"] and event["price"] <= (event.get("stop_limit") or 0)))))
-        store.record_alert(
-            now=now,
-            symbol=event["symbol"],
-            kind=event["kind"],
-            tier=event["tier"],
-            urgent=event["urgent"],
-            severity=event["severity"],
-            text=_headline(event) + (" (worse)" if escalation else ""),
-            delivery=delivery,
-        )
+def optional(scope, action, default=None):
+    try:
+        return action()
+    except Exception as exc:
+        feed.warn(scope, exc)
+        return default
+
+
+def flush(store, sender):
+    """Retry persistence only. Neither dispatch nor enrichment is replayed on rollback."""
+    while store.pending_alerts:
+        item = store.pending_alerts[0]
+        event, now, delivery, receipt, bundle, escalation, text = item
+        sent = delivery in ("sent", "queued")
+        try:
+            with closing(store._connect()) as db, db:
+                key = levels.record(
+                    db,
+                    event,
+                    now,
+                    None if sent else delivery,
+                    escalation=escalation,
+                    receipt=receipt,
+                    bundle=bundle,
+                )
+                if sent:
+                    db.execute(
+                        "INSERT OR REPLACE INTO alert_cooldowns VALUES(?,?,?,?,?,?,?,?)",
+                        (
+                            event["symbol"],
+                            event["kind"],
+                            key,
+                            int(now * 1000),
+                            int((now + cooldown_seconds()) * 1000),
+                            event["severity"],
+                            event["price"],
+                            int(
+                                bool(
+                                    event["price"]
+                                    and event["price"] <= (event.get("stop_limit") or 0)
+                                )
+                            ),
+                        ),
+                    )
+                store.record_alert(
+                    now=now,
+                    symbol=event["symbol"],
+                    kind=event["kind"],
+                    tier=event["tier"],
+                    urgent=event["urgent"],
+                    severity=event["severity"],
+                    text=_headline(event) + (" (worse)" if escalation else ""),
+                    delivery=delivery,
+                    transaction=db,
+                )
+        except Exception as exc:
+            feed.warn("alert persistence", exc)
+            return False
+        store.pending_alerts.popleft()
         if receipt:
-            context.background.submit(context.enrich,store,sender,event,now,key,text,receipt)
-        results.append(
-            {"symbol": event["symbol"], "kind": event["kind"], "delivery": delivery}
+            optional(
+                "context submit",
+                lambda: context.background.submit(
+                    optional,
+                    "enrichment",
+                    lambda ev=event, t=now, k=key, msg=text, r=receipt: context.enrich(
+                        store, sender, ev, t, k, msg, r
+                    ),
+                ),
+            )
+    return True
+
+
+def at_cap(store, urgent, now):
+    since = now - (3600 if urgent else 86400)
+
+    def count(rows):
+        return sum(
+            1
+            for e, t, d, *_ in rows
+            if t >= since and e["urgent"] == urgent and d in ("sent", "queued")
         )
+
+    saved = optional("cap read", lambda: store.alerts_sent_since(since, urgent=urgent))
+    used = (
+        count(store.recent_dispatches)
+        if saved is None
+        else max(count(store.recent_dispatches), saved + count(store.pending_alerts))
+    )
+    if urgent:
+        used += optional("external cap", lambda: context.external_urgent(store, now), 0)
+    return used >= (max_urgent_per_hour() if urgent else max_minor_per_day())
+
+
+def deliver(events, *, store, sender, now):
+    results = []
+    with store.delivery_lock:
+        writable = flush(store, sender)
+        recent = store.recent_dispatches
+        while recent and recent[0][1] < now - 86400:
+            recent.popleft()
+        for event in events:
+            symbol, kind = event["symbol"], event["kind"]
+            signal = event.get("episode_signal")
+            escalation = signal == "continuation"
+            last = optional("cooldown read", lambda: store.last_alert(symbol, kind))
+            for prior, t, *_ in reversed(recent):
+                if prior["symbol"] == symbol and prior["kind"] == kind:
+                    if not last or t >= last["ts"]:
+                        last = dict(ts=t, severity=prior["severity"])
+                    break
+            if not signal and last and now - last["ts"] < cooldown_seconds():
+                if event["severity"] < last["severity"] * ESCALATION_FACTOR:
+                    continue
+                escalation = True
+            text = format_message(event, escalation=escalation)
+            receipt = None
+            bundle = optional(
+                "shock grouping", lambda: context.bundle(store, sender, event, now)
+            )
+            if bundle:
+                delivery = "SHOCK_BUNDLED"
+            elif not sender.configured():
+                delivery = "skipped:not_configured"
+            elif at_cap(store, event["urgent"], now):
+                delivery = (
+                    "skipped:urgent_hourly_cap"
+                    if event["urgent"]
+                    else "skipped:daily_cap"
+                )
+            else:
+                # Reserve before the network call. Hold the gate through receipt capture.
+                reservation = (event, now, "queued", None, None, escalation, text)
+                recent.append(reservation)
+                try:
+                    if hasattr(sender, "dispatch"):
+                        topic = (
+                            "STOPS"
+                            if kind
+                            in ("pair_halted", "stop_hit", "near_stop", "sharp_drop")
+                            else "TRIMS"
+                        )
+                        ok, detail = sender.dispatch(text, topic)
+                        receipt = sender.local.receipt
+                    else:
+                        ok, detail = sender.send_html(text)
+                    delivery = (
+                        ("queued" if detail == "queued" else "sent")
+                        if ok
+                        else f"failed:{detail}"
+                    )
+                except Exception as exc:
+                    feed.warn("telegram", exc)
+                    delivery = "failed:transport"
+                recent.pop()
+            item = (event, now, delivery, receipt, bundle, escalation, text)
+            recent.append(item)
+            store.pending_alerts.append(item)
+            if writable:
+                writable = flush(store, sender)
+            results.append(dict(symbol=symbol, kind=kind, delivery=delivery))
     return results
 
 
@@ -553,22 +682,38 @@ class HoldingsWatcher:
 
         latest = store.latest()
         if not latest or not latest["entries"]:
-            return {"skipped": "no_brief_yet" if prices_ts and now-prices_ts<=60 else "prices_stale"}
-        entries, prices = feed.merge(latest["entries"],prices,prices_ts,now)
-        if not prices and not any(e.get("product_status") not in (None,"online") for e in entries):
+            return {
+                "skipped": (
+                    "no_brief_yet"
+                    if prices_ts and now - prices_ts <= 60
+                    else "prices_stale"
+                )
+            }
+        entries, prices = feed.merge(latest["entries"], prices, prices_ts, now)
+        if not prices and not any(
+            e.get("product_status") not in (None, "online") for e in entries
+        ):
             return {"skipped": "prices_stale"}
         volume_ratios = dict(volume_ratios or {})
         for entry in entries:
             price = prices.get(entry["symbol"])
             if price:
                 self.tape.add(entry["symbol"], entry["quote_ts"], price)
-                _, pair = feed.history(entry["symbol"],now)
-                if pair and pair[1]>0:
-                    volume_ratios[entry["symbol"]] = pair[0]/pair[1]
-        entries, volume_ratios = levels.compare(
-            store, entries, prices, volume_ratios, now,
-            (latest.get("meta") or {}).get("portfolio_total_usd"), self.tape,
-            feed.history, sender)
+        entries, volume_ratios = optional(
+            "levels comparison",
+            lambda: levels.compare(
+                store,
+                entries,
+                prices,
+                volume_ratios,
+                now,
+                (latest.get("meta") or {}).get("portfolio_total_usd"),
+                self.tape,
+                feed.history,
+                sender,
+            ),
+            (entries, volume_ratios),
+        )
         events = evaluate(
             entries,
             prices,

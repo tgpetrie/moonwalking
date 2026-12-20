@@ -1,4 +1,5 @@
 """Additive migration and position state for the owner brief."""
+
 import sqlite3
 
 SCHEMA = """
@@ -105,21 +106,48 @@ CREATE INDEX IF NOT EXISTS outcome_time ON event_price_outcomes(t0_ms);
 
 
 def migrate(db):
-    db.executescript(SCHEMA.format(strict=" STRICT" if sqlite3.sqlite_version_info >= (3, 37) else ""))
+    db.executescript(
+        SCHEMA.format(
+            strict=" STRICT" if sqlite3.sqlite_version_info >= (3, 37) else ""
+        )
+    )
+
+    existing = {r[1] for r in db.execute("PRAGMA table_info(holding_level_state)")}
+    for name, definition in {
+        "stop_state": "TEXT NOT NULL DEFAULT 'ARMED' CHECK(stop_state IN ('ARMED','BREACHED'))",
+        "breached_at_ms": "INTEGER",
+        "breach_followup_sent": "INTEGER NOT NULL DEFAULT 0",
+        "breach_price": "REAL",
+        "rebased_at_ms": "INTEGER",
+    }.items():
+        if name not in existing:
+            db.execute(
+                f"ALTER TABLE holding_level_state ADD COLUMN {name} {definition}"
+            )
 
 
-def evaluate_position_state(holding, live_quote, saved_levels, settings, now_ms, context):
+def evaluate_position_state(
+    holding, live_quote, saved_levels, settings, now_ms, context
+):
     p = live_quote.get("price")
     age = now_ms - (live_quote.get("ts_ms") or 0)
     halted = live_quote.get("product_status") not in (None, "", "online")
     stale = not p or p <= 0 or age > 60000 or age < 0
     state = "PAIR_HALTED" if halted else "STALE_FEED" if stale else "LIVE"
-    row = dict(holding, **saved_levels, feed_state=state, near_stop=False, near_trim=False)
+    row = dict(
+        holding, **saved_levels, feed_state=state, near_stop=False, near_trim=False
+    )
     if stale:
         return row
-    value = holding["quantity"] * p if holding.get("quantity") is not None else holding.get("value_usd")
+    value = (
+        holding["quantity"] * p
+        if holding.get("quantity") is not None
+        else holding.get("value_usd")
+    )
     total = context.get("total_usd")
-    share = value * 100 / total if total and value is not None else holding.get("share_pct")
+    share = (
+        value * 100 / total if total and value is not None else holding.get("share_pct")
+    )
     tier = "small"
     for name, usd, pct in settings["tiers"]:
         if (value or 0) >= usd or (share or 0) >= pct:
@@ -133,5 +161,9 @@ def evaluate_position_state(holding, live_quote, saved_levels, settings, now_ms,
         row[side + "_distance_pct"] = d
         if d is not None and not halted:
             gap = -d if side == "stop" else d
-            row["near_" + side] = 0 < gap <= rule.get("near_" + side + "_pct", 0) * settings["sensitivity"]
+            row["near_" + side] = (
+                0
+                < gap
+                <= rule.get("near_" + side + "_pct", 0) * settings["sensitivity"]
+            )
     return row
