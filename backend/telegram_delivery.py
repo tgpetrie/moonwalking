@@ -11,6 +11,7 @@ Settings (in the server's .env, entered by the owner):
 - ``MW_TELEGRAM_BOT_TOKEN``           the token @BotFather gave
 - ``MW_TELEGRAM_CHAT_ID``             your own chat id (see scripts/telegram_chat_id.py)
 - ``MW_HOLDINGS_TELEGRAM_ENABLED``    default 1; set 0 to stop holdings messages
+- ``MW_NEWS_TELEGRAM_ENABLED``        default 1; set 0 to stop news and buzz messages
 
 The same token and chat id names are used by the older signal-alert
 dispatcher, which stays off unless ``MW_ALERT_NOTIFY_ENABLED=1``.
@@ -60,8 +61,8 @@ def _chat_id() -> str | None:
     return value if _CHAT_RE.fullmatch(value) else None
 
 
-def _enabled() -> bool:
-    return (_env("MW_HOLDINGS_TELEGRAM_ENABLED") or "1") in {"1", "true", "yes", "on"}
+def _enabled(name: str = "MW_HOLDINGS_TELEGRAM_ENABLED") -> bool:
+    return (_env(name) or "1") in {"1", "true", "yes", "on"}
 
 
 def _post_json(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -83,16 +84,25 @@ def _post_json(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
 
 
 class TelegramSender:
-    """HTML messages to the single configured chat."""
+    """HTML messages to the single configured chat.
+
+    ``enabled_env`` names the on/off switch, so holdings and news alerts can be
+    turned off separately while sharing one bot and one chat.
+    """
 
     def __init__(
         self,
         post: Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]] | None = None,
+        *,
+        enabled_env: str = "MW_HOLDINGS_TELEGRAM_ENABLED",
+        test_text: str | None = None,
     ):
         self._post = post or _post_json
+        self.enabled_env = enabled_env
+        self._test_text = test_text or _TEST_TEXT
 
     def configured(self) -> bool:
-        return bool(_enabled() and _token() and _chat_id())
+        return bool(_enabled(self.enabled_env) and _token() and _chat_id())
 
     def status(self) -> dict[str, Any]:
         """Readiness without secrets: only the chat id's last 4 digits."""
@@ -102,7 +112,7 @@ class TelegramSender:
             for name, ok in (
                 ("MW_TELEGRAM_BOT_TOKEN", bool(_token())),
                 ("MW_TELEGRAM_CHAT_ID", bool(chat)),
-                ("MW_HOLDINGS_TELEGRAM_ENABLED", _enabled()),
+                (self.enabled_env, _enabled(self.enabled_env)),
             )
             if not ok
         ]
@@ -142,7 +152,7 @@ class TelegramSender:
         return False, f"http{code}"
 
     def send_test(self) -> tuple[bool, str]:
-        return self.send_html(_TEST_TEXT)
+        return self.send_html(self._test_text)
 
 
 sender = TelegramSender()
