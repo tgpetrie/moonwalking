@@ -117,7 +117,7 @@ class Pipeline(unittest.TestCase):
         MW_TELEGRAM_BOT_TOKEN="123456:" + ("A" * 34),
         MW_TELEGRAM_CHAT_ID="99999",
         MARKET_ALERTS_MODE="active",
-        NEYNAR_API_KEY="test",
+        NEYNAR_API_KEY="test",  # pragma: allowlist secret
     )
     def test_context(self):
         import telegram_delivery as td
