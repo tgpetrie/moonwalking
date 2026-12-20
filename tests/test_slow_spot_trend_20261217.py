@@ -173,6 +173,24 @@ def test_the_lookahead_check_catches_leaky_rules():
         assert len(failing) > cuts * 0.9
 
 
+def test_the_lookahead_check_covers_exit_signals():
+    """An exit that reads the next close must be caught at its own time."""
+    daily, hourly = walk(450, 7)
+
+    def leaky_exit(daily, hourly):
+        return ss.Signals(
+            {},
+            frozenset(
+                a.ts + DAY
+                for a, b in zip(daily[200:], daily[201:])
+                if b.close < a.close
+            ),
+        )
+
+    cuts, failing = ss.lookahead_failures(leaky_exit, daily, hourly, random_cuts=0)
+    assert cuts > 100 and len(failing) > cuts * 0.9
+
+
 def test_past_trades_survive_a_corrupted_future():
     daily, hourly = walk(700, 8)
     cut = 600 * DAY
@@ -327,6 +345,25 @@ def test_always_holding_one_coin_earns_the_matched_return():
     assert row["net_usd"] == pytest.approx(row["matched_holding_usd"], rel=1e-6)
     assert hold["return"] == pytest.approx(1.0001**200 - 1)
     assert row["by_regime"]["bull"]["account_usd"] == pytest.approx(row["net_usd"])
+
+
+def test_matched_holding_ignores_moves_before_the_period():
+    daily = flat(300)
+    put(daily, 249, close=50.0, low=50.0)
+    days = ss.eligible_days(daily, (250 * DAY, 300 * DAY))
+    assert days[0][0].ts == 250 * DAY and days[0][1] == 0.0
+    assert ss.eligible_days(daily, (0, 300 * DAY))[0][1] == 0.0
+
+
+def test_buy_and_hold_curve_ends_after_the_exit_costs():
+    daily = flat(300)
+    candles = {"BTC-USD": (daily, [])}
+    hold = ss.buy_and_hold(candles, ["BTC-USD"], (250 * DAY, 300 * DAY), TAKER)
+    assert hold["curve"][-1][1] == pytest.approx(1000 * (1 + hold["return"]))
+    labels = {ss.quarter(i * DAY): ("bear", -0.2) for i in range(300)}
+    result = {"equity": [], "trades": []}
+    split = ss.split_by_regime(result, hold["curve"], {}, labels)
+    assert split["bear"]["buy_and_hold_return"] == pytest.approx(hold["return"])
 
 
 def test_verdict_needs_both_intervals_and_enough_trades():

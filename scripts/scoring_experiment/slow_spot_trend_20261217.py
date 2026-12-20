@@ -6,10 +6,16 @@ Standard library only. Reads public candles; never places or previews an order.
     python slow_spot_trend_20261217.py fetch --data DIR
     python slow_spot_trend_20261217.py score --data DIR --period historical
     python slow_spot_trend_20261217.py score --data DIR --period holdout
+    python slow_spot_trend_20261217.py recheck --data DIR
 
 ``historical`` drops every candle at or after the holdout start on load.
 ``holdout`` refuses to run before the historical result exists, with a changed
 script, or a second time.
+
+``recheck`` (added after scoring, for three review findings) repeats the
+lookahead check with exit signals included and recomputes the comparison figures
+with corrected code. It confirms the saved trades are unchanged, writes
+RECHECK_20261219.json beside them and never touches the saved results.
 """
 
 from __future__ import annotations
@@ -297,7 +303,8 @@ def lookahead_failures(function, daily, hourly, *, random_cuts=200, seed=1):
     rng = random.Random(seed)
     base = function(daily, hourly)
     span = range(daily[0].ts + DAY, daily[-1].ts + DAY, HOUR)
-    cuts = set(base.entries) | {rng.choice(span) for _ in range(random_cuts)}
+    cuts = set(base.entries) | set(base.exits)
+    cuts |= {rng.choice(span) for _ in range(random_cuts)}
     failing = []
     for cut in sorted(cuts):
         for surge in (True, False):
@@ -518,12 +525,18 @@ def regimes(btc_daily):
 
 
 def eligible_days(daily, period):
-    """Days in the period a rule could have held this coin, with daily returns."""
+    """Days in the period a rule could have held this coin, with daily returns.
+
+    The first day's return runs from its own open, so no move from before the
+    period is counted.
+    """
     start, end = period
+    days = [
+        (i, b) for i, b in enumerate(daily) if i >= SMA_DAYS and start <= b.ts < end
+    ]
     return [
-        (b, b.close / (daily[i - 1].close if i > SMA_DAYS else b.open) - 1)
-        for i, b in enumerate(daily)
-        if i >= SMA_DAYS and start <= b.ts < end
+        (b, b.close / (daily[i - 1].close if k else b.open) - 1)
+        for k, (i, b) in enumerate(days)
     ]
 
 
@@ -537,7 +550,10 @@ def buy_and_hold(candles, products, period, cost):
     days = sorted(set.intersection(*(set(leg) for leg in legs)))
     curve = [(d, sum(leg[d] for leg in legs)) for d in days]
     final = curve[-1][1] * (1 - slip) * (1 - fee)
-    values = [EQUITY] + [v for _, v in curve[:-1]] + [final]
+    # The last point is after the closing sale, so the curve reconciles with
+    # the total return and the regime split includes the exit costs.
+    curve[-1] = (curve[-1][0], final)
+    values = [EQUITY] + [v for _, v in curve]
     return {
         "from": iso(days[0])[:10],
         "return": final / EQUITY - 1,
@@ -701,14 +717,114 @@ def score(data, name):
     print(f"wrote {output}")
 
 
+def _same_trades(saved, fresh):
+    def key(trades):
+        return [
+            (t["product"], t["entry"], t["exit"], t["why"], round(t["r"], 9))
+            for t in trades
+        ]
+
+    return key(saved) == key(fresh)
+
+
+def recheck(data):
+    """Rerun the lookahead check with exits and recompute comparisons only."""
+    output = RESULTS / "RECHECK_20261219.json"
+    if output.exists():
+        raise SystemExit(f"{output.name} already exists")
+    saved = {
+        n: json.loads((RESULTS / f"{n.upper()}.json").read_text()) for n in PERIODS
+    }
+    report, checks = {}, {}
+    for name, period in PERIODS.items():
+        candles, _ = load(data, period[1])
+        jobs = [(rule, p, *candles[p]) for rule in RULES for p in PRODUCTS]
+        with Pool() as pool:
+            checked = pool.map(_lookahead_job, jobs, chunksize=1)
+        start_coins = saved[name]["buy_and_hold_basket"]["products"]
+        labels = regimes(candles["BTC-USD"][0])
+        hold = buy_and_hold(candles, start_coins, period, COSTS["taker"])
+        rules = {}
+        for rule in RULES:
+            signals = {p: RULE_FUNCTIONS[rule](*candles[p]) for p in PRODUCTS}
+            rows = {}
+            for scenario in COSTS:
+                old = saved[name]["rules"][rule][scenario]
+                new = score_rule(rule, candles, signals, period, scenario, hold, labels)
+                if not _same_trades(old["trade_list"], new["trade_list"]):
+                    raise SystemExit(f"{name} {rule} {scenario}: trades changed")
+                rows[scenario] = {
+                    "trades_unchanged": True,
+                    "matched_holding_usd": [
+                        old["matched_holding_usd"],
+                        new["matched_holding_usd"],
+                    ],
+                    "beats_matched_holding": [
+                        old["beats_matched_holding"],
+                        new["beats_matched_holding"],
+                    ],
+                    "by_regime": {
+                        k: {
+                            f: [old["by_regime"][k][f], new["by_regime"][k][f]]
+                            for f in (
+                                "matched_holding_usd_before_costs",
+                                "buy_and_hold_return",
+                            )
+                        }
+                        for k in new["by_regime"]
+                    },
+                }
+                if scenario == "taker":
+                    main = new
+            found = (
+                historical_checks(main)
+                if name == "historical"
+                else holdout_checks(main)
+            )
+            checks.setdefault(rule, {}).update(found)
+            rules[rule] = rows
+        report[name] = {
+            "lookahead_check_with_exits": {
+                f"{r} {p}": {"cuts": n, "failures": len(f)} for r, p, n, f in checked
+            },
+            "rules": rules,
+        }
+    verdicts = {
+        rule: {
+            "checks": found,
+            "passes": all(found.values()),
+            "saved_passes": saved["holdout"]["rules"][rule]["passes"],
+        }
+        for rule, found in checks.items()
+    }
+    payload = {
+        "note": "Pairs are [saved, corrected]. Trades are confirmed unchanged.",
+        "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "verdicts": verdicts,
+        **report,
+    }
+    output.write_text(json.dumps(payload, indent=1) + "\n")
+    print(json.dumps(verdicts, indent=1))
+    failures = [
+        k
+        for n in PERIODS
+        for k, v in report[n]["lookahead_check_with_exits"].items()
+        if v["failures"]
+    ]
+    print("lookahead failures:", failures or "none")
+    print(f"wrote {output}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("fetch", "score"))
+    parser.add_argument("command", choices=("fetch", "score", "recheck"))
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--period", choices=tuple(PERIODS))
     args = parser.parse_args()
     if args.command == "fetch":
         fetch(args.data)
+    elif args.command == "recheck":
+        recheck(args.data)
     elif args.period:
         score(args.data, args.period)
     else:

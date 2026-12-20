@@ -131,6 +131,15 @@ Historical trades opened in sideways quarters lost on average under every rule: 
   (73, 53, 2 and 6) with the same dates and net R. **R3's account result was not
   independently recalculated**; only its entry signals have a separate test.
 - 30 synthetic tests pass.
+- **Review fixes, 2026-12-19:** a code review found three gaps. The lookahead check
+  skipped exit-signal times. The first day of matched holding counted the move from
+  the previous close rather than that day's open. The regime split of bought-and-held
+  left out the final sale's costs. All three are fixed, with a test for each that fails
+  on the scored code. `recheck` reran everything without overwriting the saved results:
+  [RECHECK_20261219.json](results/slow_spot_trend_20261217/RECHECK_20261219.json).
+  Every saved trade is unchanged. With exits included, the lookahead check passed 6,248
+  historical and 7,193 holdout times. No comparison figure moved by more than one cent.
+  The holdout bear-period holding return moved from -65.0% to -65.4%. No verdict changed.
 - **Formatting after scoring:** both periods were scored with the script at commit
   `39c0cda5`, whose hash is in both result files. Black 24.8.0 then added one pair of
   parentheses. The parsed code is identical, so nothing was rescored, but the current
