@@ -5,10 +5,12 @@ import "./HoldingsBriefPanel.css";
 const REFRESH_MS = 60 * 1000;
 
 const TEST_RESULT = {
-  sent: "Test message sent. Check WhatsApp.",
-  not_configured: "WhatsApp is not set up on the server yet.",
-  daily_cap: "Today's message limit is used up.",
+  sent: "Test message sent. Check Telegram.",
+  not_configured: "Telegram is not set up on the server yet.",
+  daily_cap: "Today's limit for minor messages is used up.",
 };
+
+const TIER_LABEL = { large: "Large", medium: "Medium", small: "Small" };
 
 function price(value) {
   const n = Number(value);
@@ -51,11 +53,18 @@ function staleText(freshness, snapshotTs) {
   return `Data is stale: ${parts.join(", and ")}. Values are dimmed until it recovers.`;
 }
 
-function stopTone(entry, nearPct) {
+function usd(value) {
+  const n = Number(value);
+  if (value === null || value === undefined || !Number.isFinite(n)) return "—";
+  return `$${n.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+}
+
+function stopTone(entry, nearByTier) {
   const d = Number(entry.stop_distance_pct);
   if (!entry.available || !Number.isFinite(d)) return "";
   if (d >= 0) return "is-breached";
-  if (d >= -nearPct) return "is-near";
+  const near = Number(nearByTier?.[entry.tier]);
+  if (Number.isFinite(near) && d >= -near) return "is-near";
   return "";
 }
 
@@ -63,12 +72,12 @@ function DeliveryChip({ delivery }) {
   if (!delivery) return null;
   if (delivery.configured) {
     return (
-      <span className="mw-status-chip mw-status-chip--accent">
-        WhatsApp on · …{delivery.recipient_last4} · {delivery.sent_last_24h}/{delivery.max_per_day} today
+      <span className="mw-status-chip mw-status-chip--accent" title="Urgent alerts are not limited by the daily count.">
+        Telegram on · …{delivery.chat_last4} · {delivery.minor_sent_last_24h}/{delivery.max_minor_per_day} minor today
       </span>
     );
   }
-  return <span className="mw-status-chip" title={`Missing: ${(delivery.missing || []).join(", ")}`}>WhatsApp not set up</span>;
+  return <span className="mw-status-chip" title={`Missing: ${(delivery.missing || []).join(", ")}`}>Telegram not set up</span>;
 }
 
 export default function HoldingsBriefPanel() {
@@ -76,6 +85,7 @@ export default function HoldingsBriefPanel() {
   const [hidden, setHidden] = useState(false);
   const [error, setError] = useState(null);
   const [testState, setTestState] = useState(null);
+  const [scope, setScope] = useState("all");
 
   const load = useCallback(async () => {
     try {
@@ -105,9 +115,11 @@ export default function HoldingsBriefPanel() {
 
   if (hidden) return null;
 
-  const entries = brief?.snapshot?.entries || [];
-  const nearPct = Number(brief?.thresholds?.near_pct) || 2;
+  const allEntries = brief?.snapshot?.entries || [];
+  const entries = scope === "watchlist" ? allEntries.filter((entry) => entry.on_watchlist) : allEntries;
+  const nearByTier = brief?.thresholds?.near_stop_pct;
   const recent = (brief?.recent_changes || []).slice(0, 5);
+  const alerts = (brief?.recent_alerts || []).slice(0, 8);
   const freshness = brief?.freshness;
   const stale = Boolean(freshness?.stale);
   const staleNote = staleText(freshness, brief?.snapshot?.created_ts);
@@ -118,7 +130,7 @@ export default function HoldingsBriefPanel() {
         <div>
           <p className="mw-eyebrow">Holdings brief</p>
           <h2>Sell levels now</h2>
-          <p className="mw-holdings-brief__lede">Watchlist coins you hold. Checked every 30 minutes; WhatsApp only when a level moves or price nears a stop or trim.</p>
+          <p className="mw-holdings-brief__lede">Every coin you hold, biggest first. Levels refresh every 30 minutes; live prices are checked every few seconds, and Telegram alerts you at once when a big position nears or hits its stop or trim, moves sharply, or trades on unusual volume.</p>
         </div>
         <div className="mw-holdings-brief__meta">
           <span className="mw-holdings-brief__asof">
@@ -142,18 +154,47 @@ export default function HoldingsBriefPanel() {
       {error ? <p className="mw-auth-feedback mw-auth-feedback--error">{error}</p> : null}
       {staleNote ? <p className="mw-holdings-brief__stale-note" role="status">{staleNote}</p> : null}
 
+      {allEntries.length ? (
+        <div className="mw-holdings-brief__scope" role="group" aria-label="Which coins to show">
+          <button type="button" className="mw-button mw-button--ghost" aria-pressed={scope === "all"} onClick={() => setScope("all")}>
+            All holdings ({allEntries.length})
+          </button>
+          <button type="button" className="mw-button mw-button--ghost" aria-pressed={scope === "watchlist"} onClick={() => setScope("watchlist")}>
+            On my watchlist ({allEntries.filter((entry) => entry.on_watchlist).length})
+          </button>
+        </div>
+      ) : null}
+
+      {alerts.length ? (
+        <div className="mw-holdings-brief__changes mw-holdings-brief__alerts">
+          <h3>Live alerts</h3>
+          <ul>
+            {alerts.map((alert) => (
+              <li key={`${alert.ts}-${alert.symbol}-${alert.kind}`} className={alert.urgent ? "is-urgent" : ""}>
+                <time>{clock(alert.ts)}</time>
+                <span>{alert.text}</span>
+                {alert.delivery === "sent" ? <em>sent</em> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       {!brief ? (
         <p className="mw-holdings-brief__empty">Loading the holdings brief…</p>
       ) : brief.status === "pending" ? (
         <p className="mw-holdings-brief__empty">The first brief runs at {clock(brief.next_run_ts)}.</p>
       ) : entries.length === 0 ? (
-        <p className="mw-holdings-brief__empty">None of your watchlist coins are in your Coinbase holdings. Add a coin you hold to a watchlist to brief it.</p>
+        <p className="mw-holdings-brief__empty">
+          {scope === "watchlist" ? "None of the coins you hold are on a watchlist." : "No coin holdings found in Coinbase."}
+        </p>
       ) : (
         <div className="mw-holdings-brief__table-wrap">
           <table className="mw-holdings-brief__table">
             <thead>
               <tr>
                 <th scope="col">Coin</th>
+                <th scope="col">Position</th>
                 <th scope="col">Price</th>
                 <th scope="col">Stop trigger</th>
                 <th scope="col">Stop limit</th>
@@ -165,11 +206,16 @@ export default function HoldingsBriefPanel() {
             </thead>
             <tbody>
               {entries.map((entry) => (
-                <tr key={entry.symbol} className={stopTone(entry, nearPct)}>
+                <tr key={entry.symbol} className={stopTone(entry, nearByTier)}>
                   <th scope="row">
                     {entry.symbol}
                     {entry.stale ? <small className="mw-holdings-brief__stale">levels from {clock(entry.as_of)}</small> : null}
                   </th>
+                  <td className="mw-holdings-brief__size">
+                    {usd(entry.value_usd)}
+                    {entry.share_pct !== null && entry.share_pct !== undefined ? ` · ${Number(entry.share_pct).toFixed(0)}%` : ""}
+                    {entry.tier ? <small className={`mw-holdings-brief__tier mw-holdings-brief__tier--${entry.tier}`}>{TIER_LABEL[entry.tier] || entry.tier}</small> : null}
+                  </td>
                   <td>{price(entry.price)}</td>
                   {entry.available ? (
                     <>
@@ -206,7 +252,7 @@ export default function HoldingsBriefPanel() {
       ) : null}
 
       <p className="mw-holdings-brief__note">
-        Levels come from BHABIT&apos;s sell-level formula (sell_levels_v1). They describe recent price structure, are not proven to predict anything, and are not orders.
+        Levels come from BHABIT&apos;s sell-level formula (sell_levels_v1). They describe recent price structure, are not proven to predict anything, and are not orders. Alerts are messages only; nothing is ever placed for you. Small positions only alert when the stop is hit.
       </p>
     </section>
   );

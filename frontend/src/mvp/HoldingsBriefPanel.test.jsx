@@ -30,17 +30,33 @@ const BRIEF = {
         trim_distance_pct: 14.58,
         support_low: 93.1,
         support_high: 95.95,
+        value_usd: 9600,
+        share_pct: 48,
+        tier: "large",
+        on_watchlist: true,
       },
-      { symbol: "ETH", available: false, price: 3000, reason: "Not enough completed candle history yet." },
+      {
+        symbol: "ETH",
+        available: false,
+        price: 3000,
+        reason: "Not enough completed candle history yet.",
+        value_usd: 300,
+        share_pct: 1.5,
+        tier: "small",
+        on_watchlist: false,
+      },
     ],
   },
   recent_changes: [
     { created_ts: 1_800_000_000, delivery: "sent", items: [{ kind: "near_stop", symbol: "SOL", text: "SOL 96.00 is 1.0% above its stop 95.00" }] },
   ],
+  recent_alerts: [
+    { ts: 1_800_000_100, symbol: "SOL", kind: "near_stop", tier: "large", urgent: true, text: "SOL is 1.0% above its stop", delivery: "sent" },
+  ],
   next_run_ts: 1_800_001_800,
   freshness: { stale: false, brief_stale: false, price_feed_stale: false, brief_age_seconds: 720, price_feed_age_seconds: 5 },
-  thresholds: { near_pct: 2, move_pct: 1 },
-  delivery: { configured: true, recipient_last4: "0199", sent_last_24h: 1, max_per_day: 6, missing: [] },
+  thresholds: { near_stop_pct: { large: 3, medium: 1.5 } },
+  delivery: { channel: "telegram", configured: true, chat_last4: "4321", minor_sent_last_24h: 1, max_minor_per_day: 10, missing: [] },
 };
 
 describe("HoldingsBriefPanel", () => {
@@ -61,8 +77,12 @@ describe("HoldingsBriefPanel", () => {
     const ethRow = screen.getByRole("rowheader", { name: "ETH" }).closest("tr");
     expect(within(ethRow).getByText(/not enough completed candle history/i)).toBeInTheDocument();
 
+    expect(within(solRow).getByText(/\$9,600 · 48%/)).toBeInTheDocument();
+    expect(within(solRow).getByText("Large")).toBeInTheDocument();
+
     expect(screen.getByText(/SOL 96.00 is 1.0% above its stop/)).toBeInTheDocument();
-    expect(screen.getByText(/WhatsApp on · …0199 · 1\/6 today/)).toBeInTheDocument();
+    expect(screen.getByText("SOL is 1.0% above its stop").closest("li")).toHaveClass("is-urgent");
+    expect(screen.getByText(/Telegram on · …4321 · 1\/10 minor today/)).toBeInTheDocument();
     expect(screen.getByText(/not proven to predict anything/i)).toBeInTheDocument();
   });
 
@@ -93,13 +113,31 @@ describe("HoldingsBriefPanel", () => {
     await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
 
-  it("says when WhatsApp is not set up and offers no test button", async () => {
+  it("does not flag a small position near its stop", async () => {
+    const small = { ...BRIEF.snapshot.entries[0], tier: "small" };
+    fetchHoldingsBrief.mockResolvedValue({ ...BRIEF, snapshot: { ...BRIEF.snapshot, entries: [small] } });
+    render(<HoldingsBriefPanel />);
+    const row = (await screen.findByRole("rowheader", { name: "SOL" })).closest("tr");
+    expect(row).not.toHaveClass("is-near");
+  });
+
+  it("filters to watchlist coins", async () => {
+    fetchHoldingsBrief.mockResolvedValue(BRIEF);
+    render(<HoldingsBriefPanel />);
+    expect(await screen.findByRole("rowheader", { name: "ETH" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "On my watchlist (1)" }));
+    expect(screen.queryByRole("rowheader", { name: "ETH" })).not.toBeInTheDocument();
+    expect(screen.getByRole("rowheader", { name: "SOL" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "On my watchlist (1)" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("says when Telegram is not set up and offers no test button", async () => {
     fetchHoldingsBrief.mockResolvedValue({
       ...BRIEF,
-      delivery: { configured: false, missing: ["MW_WHATSAPP_ACCESS_TOKEN"], sent_last_24h: 0, max_per_day: 6 },
+      delivery: { configured: false, missing: ["MW_TELEGRAM_BOT_TOKEN"], minor_sent_last_24h: 0, max_minor_per_day: 10 },
     });
     render(<HoldingsBriefPanel />);
-    expect(await screen.findByText("WhatsApp not set up")).toBeInTheDocument();
+    expect(await screen.findByText("Telegram not set up")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /send test message/i })).not.toBeInTheDocument();
   });
 
@@ -113,8 +151,8 @@ describe("HoldingsBriefPanel", () => {
   });
 
   it("explains an empty brief", async () => {
-    fetchHoldingsBrief.mockResolvedValue({ ...BRIEF, snapshot: { created_ts: 1, entries: [] }, recent_changes: [] });
+    fetchHoldingsBrief.mockResolvedValue({ ...BRIEF, snapshot: { created_ts: 1, entries: [] }, recent_changes: [], recent_alerts: [] });
     render(<HoldingsBriefPanel />);
-    expect(await screen.findByText(/None of your watchlist coins are in your Coinbase holdings/)).toBeInTheDocument();
+    expect(await screen.findByText(/No coin holdings found in Coinbase/)).toBeInTheDocument();
   });
 });

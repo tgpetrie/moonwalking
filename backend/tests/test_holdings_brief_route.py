@@ -10,7 +10,7 @@ import app as backend_app
 import holdings_brief
 import portfolio_mode
 import watchlist
-import whatsapp_delivery
+import telegram_delivery
 
 LEVELS = {
     "support": 95,
@@ -32,7 +32,7 @@ def api(monkeypatch, tmp_path):
     store = holdings_brief.HoldingsBriefStore(tmp_path / "brief.sqlite")
     monkeypatch.setattr(holdings_brief, "get_store", lambda: store)
     monkeypatch.setattr(watchlist, "get_authenticated_user", lambda: None)
-    for name in ("MW_WHATSAPP_ENABLED", "MW_WHATSAPP_ACCESS_TOKEN"):
+    for name in ("MW_TELEGRAM_BOT_TOKEN", "MW_TELEGRAM_CHAT_ID", "MW_WATCH_MAX_MINOR_PER_DAY"):
         monkeypatch.delenv(name, raising=False)
     client = backend_app.app.test_client()
     client.store = store
@@ -60,7 +60,8 @@ def test_owner_sees_pending_then_latest_snapshot(api, monkeypatch):
     payload = api.get("/api/holdings-brief").get_json()
     assert payload["status"] == "pending" and payload["snapshot"] is None
     assert payload["delivery"]["configured"] is False
-    assert "MW_WHATSAPP_ACCESS_TOKEN" in payload["delivery"]["missing"]
+    assert payload["delivery"]["channel"] == "telegram"
+    assert "MW_TELEGRAM_BOT_TOKEN" in payload["delivery"]["missing"]
 
     api.store.record([{"symbol": "SOL", "available": True}], [], now=time.time())
     api.store.record(
@@ -72,8 +73,10 @@ def test_owner_sees_pending_then_latest_snapshot(api, monkeypatch):
     assert payload["status"] == "live"
     assert payload["snapshot"]["entries"][0]["symbol"] == "SOL"
     assert payload["recent_changes"][0]["items"] == [
-        {"kind": "removed", "symbol": "ETH", "text": "ETH no longer in the brief"}
+        {"kind": "removed", "symbol": "ETH", "text": "ETH no longer held"}
     ]
+    assert payload["recent_alerts"] == []
+    assert payload["watch"]["tiers"]["large_usd"] == 5000
     assert payload["methodology"]["outcome_validated"] is False
     assert payload["freshness"]["brief_stale"] is False
 
@@ -104,16 +107,30 @@ def test_test_send_gates(api, monkeypatch):
     fake = Mock()
     fake.configured.return_value = True
     fake.send_test.return_value = (True, "sent")
-    monkeypatch.setattr(whatsapp_delivery, "sender", fake)
-    monkeypatch.setenv("MW_HOLDINGS_BRIEF_MAX_PER_DAY", "1")
+    fake.status.return_value = {"channel": "telegram", "configured": True, "missing": []}
+    monkeypatch.setattr(telegram_delivery, "sender", fake)
+    monkeypatch.setenv("MW_WATCH_MAX_MINOR_PER_DAY", "1")
     first = api.post("/api/holdings-brief/test", json={})
     assert first.status_code == 200 and first.get_json()["ok"] is True
     second = api.post("/api/holdings-brief/test", json={})
     assert second.status_code == 429
     assert fake.send_test.call_count == 1
+    # test sends count toward the cap but are not shown as alerts
+    assert api.get("/api/holdings-brief").get_json()["recent_alerts"] == []
 
 
-def test_rows_cover_only_held_watchlist_coins(monkeypatch):
+def test_recent_alerts_are_listed(api, monkeypatch):
+    _sign_in(monkeypatch, owner=True)
+    api.store.record_alert(
+        now=time.time(), symbol="SOL", kind="stop_hit", tier="large", urgent=True,
+        severity=2.5, text="SOL is at or below its stop", delivery="sent",
+    )
+    alerts = api.get("/api/holdings-brief").get_json()["recent_alerts"]
+    assert alerts[0]["symbol"] == "SOL" and alerts[0]["urgent"] is True
+    assert alerts[0]["text"] == "SOL is at or below its stop"
+
+
+def test_rows_cover_all_holdings_and_mark_the_watchlist(monkeypatch):
     monkeypatch.setattr(backend_app, "_holdings_brief_owner_user_id", lambda: 7)
     service = Mock()
     service.snapshot.return_value = {
@@ -123,6 +140,7 @@ def test_rows_cover_only_held_watchlist_coins(monkeypatch):
             {"symbol": "DOGE", "quantity": 100, "price_usd": 0.1},
             {"symbol": "USD", "quantity": 50, "is_cash": True},
         ],
+        "summary": {"total_value_usd": 360},
     }
     monkeypatch.setattr(portfolio_mode, "get_portfolio_service", lambda: service)
     monkeypatch.setattr(watchlist, "_db_connect", lambda: Mock())
@@ -140,12 +158,16 @@ def test_rows_cover_only_held_watchlist_coins(monkeypatch):
     gather = Mock(return_value={"SOL": LEVELS})
     monkeypatch.setattr(backend_app, "_gather_levels_for_symbols", gather)
 
-    rows, skipped = backend_app._holdings_brief_rows()
+    data, skipped = backend_app._holdings_brief_rows()
     assert skipped is None
-    assert [row["symbol"] for row in rows] == ["SOL"]
-    assert rows[0]["price_usd"] == 100
-    assert rows[0]["plan"]["available"] is True
-    gather.assert_called_once_with({"SOL"}, {"SOL": 100}, include_chart=False)
+    rows = {row["symbol"]: row for row in data["rows"]}
+    assert set(rows) == {"SOL", "DOGE"}
+    assert rows["SOL"]["price_usd"] == 100
+    assert rows["SOL"]["plan"]["available"] is True
+    assert data["total_usd"] == 360
+    assert data["watchlist"] == ["SOL-USD", "ETH"]
+    symbols, prices = gather.call_args.args
+    assert symbols == {"SOL", "DOGE"} and prices["SOL"] == 100
 
 
 def test_unavailable_portfolio_skips_the_cycle(monkeypatch):
@@ -162,3 +184,10 @@ def test_cycle_never_raises(monkeypatch):
         backend_app, "_holdings_brief_rows", Mock(side_effect=RuntimeError("boom"))
     )
     assert backend_app._holdings_brief_cycle(now=1.0) == {"error": "RuntimeError"}
+
+
+def test_watch_tick_never_raises(monkeypatch):
+    import holdings_brief
+
+    monkeypatch.setattr(holdings_brief, "get_store", Mock(side_effect=RuntimeError("boom")))
+    assert backend_app._holdings_watch_tick(now=1.0) == {"error": "RuntimeError"}

@@ -13925,15 +13925,15 @@ def _holdings_brief_owner_or_error():
 
 @app.get("/api/holdings-brief")
 def get_holdings_brief():
-    """Latest half-hourly sell levels for watchlist coins the owner holds."""
+    """Sell levels for the owner's holdings, recent changes and live alerts."""
     import holdings_brief
-    from whatsapp_delivery import sender as whatsapp_sender
+    import holdings_watch
+    from portfolio_risk import timestamp
+    from telegram_delivery import sender as telegram_sender
 
     _user, error = _holdings_brief_owner_or_error()
     if error:
         return error
-    from portfolio_risk import timestamp
-
     store = holdings_brief.get_store()
     now = time.time()
     interval = holdings_brief.interval_seconds()
@@ -13965,11 +13965,16 @@ def get_holdings_brief():
         {
             "status": "live" if latest else "pending",
             "snapshot": (
-                {"created_ts": latest["created_ts"], "entries": latest["entries"]}
+                {
+                    "created_ts": latest["created_ts"],
+                    "entries": latest["entries"],
+                    "portfolio_total_usd": latest["meta"].get("portfolio_total_usd"),
+                }
                 if latest
                 else None
             ),
             "recent_changes": recent,
+            "recent_alerts": store.recent_alerts(20),
             "freshness": {
                 "server_now": int(now),
                 "brief_age_seconds": brief_age,
@@ -13983,19 +13988,30 @@ def get_holdings_brief():
             "next_run_ts": _HOLDINGS_BRIEF_STATE.get("next_run_ts")
             or holdings_brief.next_run_ts(now, interval),
             "last_result": _HOLDINGS_BRIEF_STATE.get("last_result"),
+            "watch": {
+                "last_tick_ts": _HOLDINGS_WATCH_STATE.get("last_tick_ts"),
+                "cooldown_seconds": holdings_watch.cooldown_seconds(),
+                "sensitivity": holdings_watch.sensitivity(),
+                "tiers": {
+                    "large_usd": holdings_brief.env_float("MW_WATCH_LARGE_USD", holdings_brief.DEFAULT_LARGE_USD, 0, 1e9),
+                    "large_share_pct": holdings_brief.env_float("MW_WATCH_LARGE_SHARE_PCT", holdings_brief.DEFAULT_LARGE_SHARE_PCT, 0, 100),
+                    "medium_usd": holdings_brief.env_float("MW_WATCH_MEDIUM_USD", holdings_brief.DEFAULT_MEDIUM_USD, 0, 1e9),
+                    "medium_share_pct": holdings_brief.env_float("MW_WATCH_MEDIUM_SHARE_PCT", holdings_brief.DEFAULT_MEDIUM_SHARE_PCT, 0, 100),
+                },
+            },
             "thresholds": {
-                "near_pct": holdings_brief.near_pct(),
-                "move_pct": holdings_brief.move_pct(),
+                "near_stop_pct": {t: r["near_stop_pct"] for t, r in holdings_watch.TIER_RULES.items() if r},
             },
             "delivery": {
-                **whatsapp_sender.status(),
-                "max_per_day": holdings_brief.max_per_day(),
-                "sent_last_24h": store.sent_since(now - 86_400),
+                **telegram_sender.status(),
+                "max_minor_per_day": holdings_watch.max_minor_per_day(),
+                "minor_sent_last_24h": store.alerts_sent_since(now - 86_400, urgent=False),
+                "urgent_sent_last_hour": store.alerts_sent_since(now - 3600, urgent=True),
             },
             "methodology": {
                 "version": "sell_levels_v1",
                 "outcome_validated": False,
-                "note": "Levels are descriptive and recorded forward; they are not orders or guarantees.",
+                "note": "Levels are BHABIT's sell-level formula: descriptive, recorded forward, not proven to predict. Alerts are messages only; no orders are placed.",
             },
         }
     )
@@ -14005,24 +14021,33 @@ def get_holdings_brief():
 
 @app.post("/api/holdings-brief/test")
 def post_holdings_brief_test():
-    """Send one WhatsApp test message to the configured number."""
+    """Send one Telegram test message to the configured chat."""
     import holdings_brief
-    from whatsapp_delivery import sender as whatsapp_sender
+    import holdings_watch
+    from telegram_delivery import sender as telegram_sender
 
     _user, error = _holdings_brief_owner_or_error()
     if error:
         return error
     if not request.is_json:
         return jsonify({"ok": False, "detail": "json_required"}), 400
-    if not whatsapp_sender.configured():
+    if not telegram_sender.configured():
         return jsonify({"ok": False, "detail": "not_configured"}), 409
     store = holdings_brief.get_store()
     now = time.time()
-    if store.sent_since(now - 86_400) >= holdings_brief.max_per_day():
+    if store.alerts_sent_since(now - 86_400, urgent=False) >= holdings_watch.max_minor_per_day():
         return jsonify({"ok": False, "detail": "daily_cap"}), 429
-    ok, detail = whatsapp_sender.send_test()
-    if ok:
-        store.record_test_send(now=now)
+    ok, detail = telegram_sender.send_test()
+    store.record_alert(
+        now=now,
+        symbol="-",
+        kind="test",
+        tier="-",
+        urgent=False,
+        severity=0,
+        text="test message",
+        delivery="sent" if ok else f"failed:{detail}",
+    )
     return jsonify({"ok": ok, "detail": detail}), (200 if ok else 502)
 
 
@@ -17858,13 +17883,14 @@ atexit.register(_MW_PORTFOLIO_STOP.set)
 
 
 # =============================================================================
-# HOLDINGS BRIEF (half-hourly sell levels for watchlist coins the owner holds)
+# HOLDINGS BRIEF AND WATCH (half-hourly level map, real-time alerts on holdings)
 # =============================================================================
 
 _HOLDINGS_BRIEF_THREAD = None
 _HOLDINGS_BRIEF_LOCK = threading.Lock()
 _HOLDINGS_BRIEF_STOP = threading.Event()
 _HOLDINGS_BRIEF_STATE = {"last_run_ts": None, "last_result": None, "next_run_ts": None}
+_HOLDINGS_WATCH_STATE = {"last_tick_ts": None, "last_result": None, "volume_refresh_ts": 0}
 
 
 def _holdings_brief_owner_user_id():
@@ -17886,15 +17912,35 @@ def _holdings_brief_owner_user_id():
     return row[0] if row else None
 
 
-def _holdings_brief_rows():
-    """Risk-board rows for watchlist coins the owner holds.
+def _live_price_map():
+    prices = (
+        last_current_prices.get("data")
+        if isinstance(last_current_prices.get("data"), dict)
+        else {}
+    )
+    out = {}
+    for key, value in prices.items():
+        try:
+            price = float(value)
+        except (TypeError, ValueError):
+            continue
+        symbol = str(key).upper()
+        if symbol.endswith("-USD"):
+            out[symbol[:-4]] = price
+        else:
+            out.setdefault(symbol, price)
+    return out
 
-    Returns ``(rows, None)`` or ``(None, reason)`` when a cycle must be skipped
-    rather than recorded (a skipped cycle never reports coins as removed).
+
+def _holdings_brief_rows():
+    """Risk-board rows for every coin the owner holds.
+
+    Returns ``({"rows", "total_usd", "watchlist"}, None)`` or ``(None, reason)``
+    when a cycle must be skipped rather than recorded (a skipped cycle never
+    reports coins as sold).
     """
-    import holdings_brief
     from portfolio_mode import get_portfolio_service
-    from portfolio_risk import normalize_holdings, timestamp
+    from portfolio_risk import timestamp
     from watchlist import _db_connect, _serialize_watchlists
 
     user_id = _holdings_brief_owner_user_id()
@@ -17907,57 +17953,58 @@ def _holdings_brief_rows():
     if snapshot.get("status") not in ("live", "stale"):
         return None, "portfolio_unavailable"
     holdings = snapshot.get("holdings") or []
-    held = {row["symbol"] for row in normalize_holdings(holdings, positions=True)}
 
     conn = _db_connect()
     try:
         watchlists = _serialize_watchlists(conn, user_id)
     finally:
         conn.close()
-    watched = {
+    watched = [
         str(item.get("itemKey") or "")
         for watchlist in watchlists
         for item in watchlist.get("items", [])
-    }
-    selected = set(holdings_brief.select_symbols(held, watched))
+    ]
 
-    prices = (
-        last_current_prices.get("data")
-        if isinstance(last_current_prices.get("data"), dict)
-        else {}
-    )
+    live = _live_price_map()
     chosen = []
     for holding in holdings:
-        symbol = str(holding.get("symbol") or "").upper().split("-")[0]
-        if symbol not in selected or holding.get("is_cash"):
+        if holding.get("is_cash"):
             continue
-        live = prices.get(f"{symbol}-USD", prices.get(symbol))
-        chosen.append({**holding, "price_usd": live if live else holding.get("price_usd")})
+        symbol = str(holding.get("symbol") or "").upper().split("-")[0]
+        price = live.get(symbol)
+        chosen.append({**holding, "price_usd": price if price else holding.get("price_usd")})
     payload = _portfolio_risk_payload(
         chosen,
         source="portfolio",
         quote_as_of=timestamp(last_current_prices.get("timestamp")),
         include_chart=False,
     )
-    return payload["rows"], None
+    summary = snapshot.get("summary") or {}
+    return {
+        "rows": payload["rows"],
+        "total_usd": summary.get("total_value_usd"),
+        "watchlist": watched,
+    }, None
 
 
 def _holdings_brief_cycle(now=None):
-    """One brief cycle. Never raises."""
+    """One half-hourly brief cycle. Never raises."""
     import holdings_brief
-    from whatsapp_delivery import sender as whatsapp_sender
+    from telegram_delivery import sender as telegram_sender
 
     now = float(now if now is not None else time.time())
     try:
-        rows, skipped = _holdings_brief_rows()
+        data, skipped = _holdings_brief_rows()
         if skipped:
             result = {"skipped": skipped}
         else:
             result = holdings_brief.run_cycle(
                 store=holdings_brief.get_store(),
-                rows=rows,
-                sender=whatsapp_sender,
+                rows=data["rows"],
+                sender=telegram_sender,
                 now=now,
+                total_usd=data["total_usd"],
+                watchlist=data["watchlist"],
             )
     except Exception as exc:
         logging.exception("Holdings brief cycle failed")
@@ -17967,18 +18014,84 @@ def _holdings_brief_cycle(now=None):
     return result
 
 
+def _holdings_volume_ratios(entries, now):
+    """Last hour's volume over the hour before, for medium and large positions.
+
+    The candle volume cache normally covers only the dashboard's display set,
+    so the biggest positions are refreshed here every 5 minutes (at most 20).
+    """
+    watched = [e["symbol"] for e in entries if e.get("tier") in ("large", "medium")][:20]
+    if not watched:
+        return {}
+    if now - _HOLDINGS_WATCH_STATE["volume_refresh_ts"] >= 300:
+        _HOLDINGS_WATCH_STATE["volume_refresh_ts"] = now
+        # Off the watch thread: up to 20 candle requests must not delay a tick.
+        threading.Thread(
+            target=_run_candle_volume_refresh,
+            args=([f"{s}-USD" for s in watched],),
+            name="holdings-volume-refresh",
+            daemon=True,
+        ).start()
+    ratios = {}
+    for row in _get_candle_volume_for_symbols(watched):
+        pct = row.get("vol1h_pct_change")
+        with _CANDLE_VOLUME_CACHE_LOCK:
+            computed = (_CANDLE_VOLUME_CACHE.get(row["product_id"]) or {}).get("ts_computed", 0)
+        if pct is not None and now - computed <= 600:
+            ratios[row["symbol"]] = 1.0 + float(pct) / 100.0
+    return ratios
+
+
+def _holdings_watch_tick(now=None):
+    """One real-time check of holdings against live prices. Never raises."""
+    import holdings_brief
+    import holdings_watch
+    from portfolio_risk import timestamp
+    from telegram_delivery import sender as telegram_sender
+
+    now = float(now if now is not None else time.time())
+    try:
+        store = holdings_brief.get_store()
+        latest = store.latest()
+        ratios = _holdings_volume_ratios(latest["entries"], now) if latest else {}
+        result = holdings_watch.watcher.tick(
+            store=store,
+            sender=telegram_sender,
+            prices=_live_price_map(),
+            prices_ts=timestamp(last_current_prices.get("timestamp")),
+            now=now,
+            volume_ratios=ratios,
+        )
+    except Exception as exc:
+        logging.exception("Holdings watch tick failed")
+        result = {"error": type(exc).__name__}
+    _HOLDINGS_WATCH_STATE.update(last_tick_ts=int(now), last_result=result)
+    if result.get("recorded"):
+        logging.info("Holdings watch: %s", result["recorded"])
+    return result
+
+
 def _holdings_brief_loop(stop_event):
+    """Half-hourly brief on :00/:30, real-time watch every few seconds."""
     import holdings_brief
 
     # Let prices and the owner portfolio warm up after a restart.
     if stop_event.wait(120):
         return
+    _holdings_brief_cycle()
+    interval = holdings_brief.interval_seconds()
+    next_brief = holdings_brief.next_run_ts(time.time(), interval)
+    _HOLDINGS_BRIEF_STATE["next_run_ts"] = next_brief
+    watch_every = holdings_brief.env_float("MW_HOLDINGS_WATCH_INTERVAL_SECONDS", 8.0, 2.0, 300.0)
     while not stop_event.is_set():
-        _holdings_brief_cycle()
-        interval = holdings_brief.interval_seconds()
-        next_ts = holdings_brief.next_run_ts(time.time(), interval)
-        _HOLDINGS_BRIEF_STATE["next_run_ts"] = next_ts
-        stop_event.wait(max(1.0, next_ts - time.time()))
+        if time.time() >= next_brief:
+            _holdings_brief_cycle()
+            interval = holdings_brief.interval_seconds()
+            next_brief = holdings_brief.next_run_ts(time.time(), interval)
+            _HOLDINGS_BRIEF_STATE["next_run_ts"] = next_brief
+        if os.environ.get("MW_HOLDINGS_WATCH_ENABLED", "1") == "1":
+            _holdings_watch_tick()
+        stop_event.wait(watch_every)
 
 
 def _maybe_start_holdings_brief():

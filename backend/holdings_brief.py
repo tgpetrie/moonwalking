@@ -1,19 +1,25 @@
-"""Half-hourly holdings brief: sell levels for watchlist coins the owner holds.
+"""Half-hourly holdings brief: sell levels for every coin the owner holds.
 
-The brief is the intersection of the owner's watchlists and the owner's live
-Coinbase holdings. Every cycle records one snapshot of the published sell plan
-for each of those coins (stop trigger and limit, first trim, support zone) and
-compares it with the previous snapshot. Only *transitions* count as changes —
-a level that moved, or price that has just come close to (or through) a stop or
-trim level — so a coin sitting near its stop does not re-alert every cycle.
+Every cycle records one snapshot of the published sell plan for each held coin
+(stop trigger and limit, first trim, support zone, volatility), with the
+position's size, its share of the portfolio and whether it is on one of the
+owner's watchlists. The snapshot is the page's source of truth and the level
+map the real-time watcher (:mod:`holdings_watch`) checks live prices against.
 
-The levels come from :mod:`sell_side_intelligence` unchanged. They are
-descriptive and not outcome-validated; this module only selects, records and
-compares them. It never places an order.
+Each snapshot is compared with the previous one. Only *transitions* count as
+changes, so a coin sitting near its stop is not reported every cycle. From this
+half-hourly comparison only stop moves on medium and large positions go to
+Telegram by default; touches of a stop or trim are the watcher's job, in real
+time.
+
+The levels come from :mod:`sell_side_intelligence` unchanged. They describe
+recent price structure, are not outcome-validated, and are never placed as
+orders.
 """
 
 from __future__ import annotations
 
+import html
 import json
 import math
 import os
@@ -29,9 +35,17 @@ DEFAULT_INTERVAL_SECONDS = 1800
 DEFAULT_NEAR_PCT = 2.0
 DEFAULT_MOVE_PCT = 1.0
 DEFAULT_MAX_PER_DAY = 6
-MESSAGE_PARAM_MAX_CHARS = 700
+MESSAGE_MAX_CHARS = 3500
 
-# Order in which changes are listed in a message: most urgent first.
+# Position tiers. A position is "large" if either its USD value or its share of
+# the portfolio reaches the large threshold, "medium" likewise, else "small".
+DEFAULT_LARGE_USD = 5000.0
+DEFAULT_LARGE_SHARE_PCT = 10.0
+DEFAULT_MEDIUM_USD = 500.0
+DEFAULT_MEDIUM_SHARE_PCT = 2.0
+TIERS = ("large", "medium", "small")
+
+# Order in which changes are listed: most urgent first.
 CHANGE_PRIORITY = (
     "stop_breached",
     "trim_reached",
@@ -42,6 +56,8 @@ CHANGE_PRIORITY = (
     "added",
     "removed",
 )
+DEFAULT_NOTIFY_KINDS = ("stop_moved",)
+NOTIFY_TIERS = ("large", "medium")
 
 
 def _number(value: Any) -> float | None:
@@ -54,14 +70,14 @@ def _number(value: Any) -> float | None:
         return None
 
 
-def _env_float(name: str, default: float, minimum: float, maximum: float) -> float:
+def env_float(name: str, default: float, minimum: float, maximum: float) -> float:
     value = _number(os.getenv(name))
     if value is None:
         return default
     return max(minimum, min(value, maximum))
 
 
-def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+def env_int(name: str, default: int, minimum: int, maximum: int) -> int:
     try:
         value = int(str(os.getenv(name, "")).strip())
     except ValueError:
@@ -70,21 +86,21 @@ def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
 
 
 def near_pct() -> float:
-    return _env_float("MW_HOLDINGS_BRIEF_NEAR_PCT", DEFAULT_NEAR_PCT, 0.1, 20.0)
+    return env_float("MW_HOLDINGS_BRIEF_NEAR_PCT", DEFAULT_NEAR_PCT, 0.1, 20.0)
 
 
 def move_pct() -> float:
-    return _env_float("MW_HOLDINGS_BRIEF_MOVE_PCT", DEFAULT_MOVE_PCT, 0.1, 50.0)
+    return env_float("MW_HOLDINGS_BRIEF_MOVE_PCT", DEFAULT_MOVE_PCT, 0.1, 50.0)
 
 
 def max_per_day() -> int:
-    return _env_int("MW_HOLDINGS_BRIEF_MAX_PER_DAY", DEFAULT_MAX_PER_DAY, 0, 48)
+    return env_int("MW_HOLDINGS_BRIEF_MAX_PER_DAY", DEFAULT_MAX_PER_DAY, 0, 48)
 
 
-# Changes that go to WhatsApp by default. Trim moves and coins joining or
-# leaving the brief are shown on the page only, so a large brief does not use
-# up the daily cap on minor news.
-DEFAULT_NOTIFY_KINDS = ("stop_breached", "trim_reached", "near_stop", "near_trim", "stop_moved")
+def interval_seconds() -> int:
+    return env_int(
+        "MW_HOLDINGS_BRIEF_INTERVAL_SECONDS", DEFAULT_INTERVAL_SECONDS, 300, 86_400
+    )
 
 
 def notify_kinds() -> set[str]:
@@ -94,10 +110,23 @@ def notify_kinds() -> set[str]:
     return {k.strip() for k in raw.split(",") if k.strip() in CHANGE_PRIORITY}
 
 
-def interval_seconds() -> int:
-    return _env_int(
-        "MW_HOLDINGS_BRIEF_INTERVAL_SECONDS", DEFAULT_INTERVAL_SECONDS, 300, 86_400
-    )
+def app_url() -> str:
+    base = str(os.getenv("MW_APP_BASE_URL") or "https://bhabit.net").strip().rstrip("/")
+    return f"{base}/app/portfolio"
+
+
+def position_tier(value_usd: float | None, share_pct: float | None) -> str:
+    value = value_usd or 0.0
+    share = share_pct or 0.0
+    if value >= env_float("MW_WATCH_LARGE_USD", DEFAULT_LARGE_USD, 0, 1e9) or share >= env_float(
+        "MW_WATCH_LARGE_SHARE_PCT", DEFAULT_LARGE_SHARE_PCT, 0, 100
+    ):
+        return "large"
+    if value >= env_float("MW_WATCH_MEDIUM_USD", DEFAULT_MEDIUM_USD, 0, 1e9) or share >= env_float(
+        "MW_WATCH_MEDIUM_SHARE_PCT", DEFAULT_MEDIUM_SHARE_PCT, 0, 100
+    ):
+        return "medium"
+    return "small"
 
 
 def next_run_ts(now: float, interval: int) -> int:
@@ -109,13 +138,10 @@ def _symbol(value: Any) -> str:
     return str(value or "").upper().split("-")[0]
 
 
-def select_symbols(held: Iterable[str], watchlist: Iterable[str]) -> list[str]:
-    """Watchlist coins the owner holds, sorted. Both sides normalised."""
-    held_set = {_symbol(s) for s in held if _symbol(s)}
-    watch_set = {_symbol(s) for s in watchlist if _symbol(s)}
-    return sorted(
-        s for s in held_set & watch_set if re.fullmatch(r"[A-Z0-9]{1,20}", s)
-    )
+def normalize_symbols(values: Iterable[str]) -> set[str]:
+    return {
+        s for s in (_symbol(v) for v in values) if re.fullmatch(r"[A-Z0-9]{1,20}", s)
+    }
 
 
 def _pct_from(price: float | None, level: float | None) -> float | None:
@@ -124,8 +150,15 @@ def _pct_from(price: float | None, level: float | None) -> float | None:
     return round((level - price) / price * 100.0, 2)
 
 
-def entries_from_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Compact, JSON-safe brief entries from risk-board rows."""
+def entries_from_rows(
+    rows: Iterable[dict[str, Any]],
+    *,
+    total_usd: float | None = None,
+    watchlist: Iterable[str] = (),
+) -> list[dict[str, Any]]:
+    """Compact, JSON-safe brief entries from risk-board rows, biggest first."""
+    watched = normalize_symbols(watchlist)
+    total = _number(total_usd)
     entries = []
     for row in rows or []:
         symbol = _symbol(row.get("symbol") or row.get("product_id"))
@@ -137,16 +170,25 @@ def entries_from_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         stop = plan.get("stop") or {}
         profit = plan.get("profit") or {}
         zone = plan.get("support_zone") or {}
+        structure = plan.get("market_structure") or {}
         stop_trigger = _number(stop.get("trigger_price")) if available else None
         first_trim = _number(profit.get("first_trim_price")) if available else None
+        quantity = _number(row.get("quantity"))
+        value = _number(row.get("market_value_usd"))
+        if value is None and quantity is not None and price is not None:
+            value = quantity * price
+        share = round(value / total * 100.0, 2) if value is not None and total else None
         entries.append(
             {
                 "symbol": symbol,
                 "available": available and stop_trigger is not None,
                 "reason": None if available else plan.get("reason"),
                 "price": price,
-                "quantity": _number(row.get("quantity")),
-                "market_value_usd": _number(row.get("market_value_usd")),
+                "quantity": quantity,
+                "value_usd": round(value, 2) if value is not None else None,
+                "share_pct": share,
+                "tier": position_tier(value, share),
+                "on_watchlist": symbol in watched,
                 "stop_trigger": stop_trigger,
                 "stop_limit": _number(stop.get("limit_price")) if available else None,
                 "stop_distance_pct": _pct_from(price, stop_trigger),
@@ -154,16 +196,17 @@ def entries_from_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
                 "trim_distance_pct": _pct_from(price, first_trim),
                 "support_low": _number(zone.get("low")) if available else None,
                 "support_high": _number(zone.get("high")) if available else None,
+                "atr_pct": _number(structure.get("atr_pct")) if available else None,
                 "status": row.get("status"),
             }
         )
-    entries.sort(key=lambda e: e["symbol"])
+    entries.sort(key=lambda e: (-(e["value_usd"] or 0.0), e["symbol"]))
     return entries
 
 
 def _near_stop(entry: dict[str, Any], near: float) -> bool:
     d = entry.get("stop_distance_pct")
-    return entry.get("available") and d is not None and -near <= d < 0
+    return bool(entry.get("available")) and d is not None and -near <= d < 0
 
 
 def _breached(entry: dict[str, Any]) -> bool:
@@ -227,28 +270,18 @@ def detect_changes(
         ):
             changes.append({"kind": "near_trim", "symbol": symbol, "entry": entry})
         if both:
-            stop_change = _moved(prior.get("stop_trigger"), entry.get("stop_trigger"), move)
-            if stop_change is not None:
-                changes.append(
-                    {
-                        "kind": "stop_moved",
-                        "symbol": symbol,
-                        "entry": entry,
-                        "from": prior.get("stop_trigger"),
-                        "change_pct": stop_change,
-                    }
-                )
-            trim_change = _moved(prior.get("first_trim"), entry.get("first_trim"), move)
-            if trim_change is not None:
-                changes.append(
-                    {
-                        "kind": "trim_moved",
-                        "symbol": symbol,
-                        "entry": entry,
-                        "from": prior.get("first_trim"),
-                        "change_pct": trim_change,
-                    }
-                )
+            for kind, key in (("stop_moved", "stop_trigger"), ("trim_moved", "first_trim")):
+                change = _moved(prior.get(key), entry.get(key), move)
+                if change is not None:
+                    changes.append(
+                        {
+                            "kind": kind,
+                            "symbol": symbol,
+                            "entry": entry,
+                            "from": prior.get(key),
+                            "change_pct": change,
+                        }
+                    )
 
     for symbol in before.keys() - after.keys():
         changes.append({"kind": "removed", "symbol": symbol})
@@ -265,8 +298,8 @@ def carry_forward(
 
     A candle or quote outage would otherwise blank a coin's levels and, when
     they came back, replay "near stop" as if it were new. The kept entry is
-    marked ``stale`` and keeps its original ``as_of``, so the page can say the
-    levels are from an earlier cycle.
+    marked ``stale``, keeps its original ``as_of`` and its levels, and takes
+    this cycle's position size.
     """
     if not previous:
         return current
@@ -280,6 +313,11 @@ def carry_forward(
                     **prior,
                     "stale": True,
                     "reason": entry.get("reason"),
+                    "quantity": entry.get("quantity"),
+                    "value_usd": entry.get("value_usd"),
+                    "share_pct": entry.get("share_pct"),
+                    "tier": entry.get("tier"),
+                    "on_watchlist": entry.get("on_watchlist"),
                 }
             )
         else:
@@ -299,7 +337,14 @@ def fmt_price(value: float | None) -> str:
     return f"{value:.8f}".rstrip("0")
 
 
+def fmt_usd(value: float | None) -> str:
+    if value is None:
+        return "$?"
+    return f"${value:,.0f}"
+
+
 def describe_change(change: dict[str, Any]) -> str:
+    """Plain text, for the page."""
     kind = change["kind"]
     symbol = change["symbol"]
     entry = change.get("entry") or {}
@@ -325,44 +370,35 @@ def describe_change(change: dict[str, Any]) -> str:
             return f"{symbol} added: stop {stop}, first trim {trim}"
         return f"{symbol} added"
     if kind == "removed":
-        return f"{symbol} no longer in the brief"
+        return f"{symbol} no longer held"
     return f"{symbol} changed"
 
 
-def sanitize_param(text: str, limit: int = MESSAGE_PARAM_MAX_CHARS) -> str:
-    """WhatsApp template text: no newlines or tabs, no 4+ space runs, capped."""
-    flat = re.sub(r"[\r\n\t]+", " ", str(text or ""))
-    flat = re.sub(r" {2,}", " ", flat).strip()
-    if len(flat) > limit:
-        flat = flat[: limit - 1].rstrip(" ;,") + "…"
-    return flat
-
-
-def message_summary(changes: list[dict[str, Any]], limit: int = MESSAGE_PARAM_MAX_CHARS) -> str:
-    """One line for the template's single parameter, most urgent first.
-
-    Whole items only; what does not fit is counted as "+N more on the page".
-    """
-    parts = [sanitize_param(describe_change(c), limit) for c in changes]
-    kept: list[str] = []
-    for index, part in enumerate(parts):
-        remaining = len(parts) - index - 1
-        tail = f" (+{remaining} more on the page)" if remaining else ""
-        candidate = "; ".join([*kept, part])
-        if len(candidate) + len(tail) > limit:
+def brief_message(changes: list[dict[str, Any]], limit: int = MESSAGE_MAX_CHARS) -> str:
+    """Telegram HTML for the half-hourly level changes, most urgent first."""
+    header = "<b>BHABIT · sell levels moved</b>"
+    footer = (
+        f'\n<a href="{html.escape(app_url())}">Open the Portfolio page</a>'
+        "\n<i>Levels are BHABIT's sell-level formula, not proven to predict. No orders are placed.</i>"
+    )
+    lines: list[str] = []
+    for index, change in enumerate(changes):
+        entry = change.get("entry") or {}
+        size = ""
+        if entry.get("value_usd") is not None:
+            size = f" ({entry.get('tier')} position, {fmt_usd(entry.get('value_usd'))})"
+        line = "• " + html.escape(describe_change(change) + size)
+        remaining = len(changes) - index - 1
+        more = f"\n…and {remaining} more on the page" if remaining else ""
+        if len(header) + sum(len(x) + 1 for x in lines) + len(line) + len(more) + len(footer) > limit:
+            lines.append(f"…and {len(changes) - index} more on the page")
             break
-        kept.append(part)
-    if not kept and parts:
-        return sanitize_param(parts[0], limit)
-    dropped = len(parts) - len(kept)
-    text = "; ".join(kept)
-    if dropped:
-        text += f" (+{dropped} more on the page)"
-    return text
+        lines.append(line)
+    return "\n".join([header, *lines]) + footer
 
 
 class HoldingsBriefStore:
-    """One row per cycle: the entries, the changes, and what delivery did."""
+    """Brief snapshots and real-time alerts, in one SQLite file."""
 
     def __init__(self, db_path: str | Path | None = None):
         configured = os.getenv("MW_HOLDINGS_BRIEF_DB")
@@ -376,26 +412,48 @@ class HoldingsBriefStore:
         conn.row_factory = sqlite3.Row
         if not self._ready:
             with self._lock:
-                conn.execute(
+                conn.executescript(
                     """
                     CREATE TABLE IF NOT EXISTS holdings_brief_snapshots (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         created_ts INTEGER NOT NULL,
                         entries_json TEXT NOT NULL,
                         changes_json TEXT NOT NULL,
+                        meta_json TEXT NOT NULL DEFAULT '{}',
                         delivery TEXT NOT NULL DEFAULT 'none',
                         delivered_ts INTEGER
-                    )
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_holdings_brief_created
+                        ON holdings_brief_snapshots (created_ts);
+                    CREATE INDEX IF NOT EXISTS idx_holdings_brief_delivered
+                        ON holdings_brief_snapshots (delivered_ts);
+                    CREATE TABLE IF NOT EXISTS holdings_watch_alerts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        ts INTEGER NOT NULL,
+                        symbol TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        tier TEXT NOT NULL,
+                        urgent INTEGER NOT NULL,
+                        severity REAL NOT NULL,
+                        text TEXT NOT NULL,
+                        delivery TEXT NOT NULL,
+                        delivered INTEGER NOT NULL DEFAULT 0
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_holdings_watch_key
+                        ON holdings_watch_alerts (symbol, kind, ts);
+                    CREATE INDEX IF NOT EXISTS idx_holdings_watch_ts
+                        ON holdings_watch_alerts (ts);
                     """
                 )
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_holdings_brief_created "
-                    "ON holdings_brief_snapshots (created_ts)"
-                )
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_holdings_brief_delivered "
-                    "ON holdings_brief_snapshots (delivered_ts)"
-                )
+                columns = {
+                    row[1]
+                    for row in conn.execute("PRAGMA table_info(holdings_brief_snapshots)")
+                }
+                if "meta_json" not in columns:  # databases from the first build
+                    conn.execute(
+                        "ALTER TABLE holdings_brief_snapshots "
+                        "ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'"
+                    )
                 conn.commit()
                 self._ready = True
         return conn
@@ -407,17 +465,16 @@ class HoldingsBriefStore:
             "created_ts": row["created_ts"],
             "entries": json.loads(row["entries_json"]),
             "changes": json.loads(row["changes_json"]),
+            "meta": json.loads(row["meta_json"] or "{}"),
             "delivery": row["delivery"],
             "delivered_ts": row["delivered_ts"],
         }
 
     def latest(self) -> dict[str, Any] | None:
-        """The latest real snapshot; test-send rows are skipped."""
         conn = self._connect()
         try:
             row = conn.execute(
-                "SELECT * FROM holdings_brief_snapshots "
-                "WHERE delivery NOT LIKE 'test:%' ORDER BY id DESC LIMIT 1"
+                "SELECT * FROM holdings_brief_snapshots ORDER BY id DESC LIMIT 1"
             ).fetchone()
         finally:
             conn.close()
@@ -441,13 +498,14 @@ class HoldingsBriefStore:
         changes: list[dict[str, Any]],
         *,
         now: float,
+        meta: dict[str, Any] | None = None,
     ) -> int:
         conn = self._connect()
         try:
             cur = conn.execute(
                 "INSERT INTO holdings_brief_snapshots "
-                "(created_ts, entries_json, changes_json) VALUES (?, ?, ?)",
-                (int(now), json.dumps(entries), json.dumps(changes)),
+                "(created_ts, entries_json, changes_json, meta_json) VALUES (?, ?, ?, ?)",
+                (int(now), json.dumps(entries), json.dumps(changes), json.dumps(meta or {})),
             )
             conn.commit()
             return int(cur.lastrowid)
@@ -466,12 +524,7 @@ class HoldingsBriefStore:
         finally:
             conn.close()
 
-    def record_test_send(self, *, now: float) -> None:
-        """A test message counts against the daily cap like a real one."""
-        snapshot_id = self.record([], [], now=now)
-        self.set_delivery(snapshot_id, "test:sent", now=now)
-
-    def sent_since(self, since_ts: float) -> int:
+    def brief_sent_since(self, since_ts: float) -> int:
         conn = self._connect()
         try:
             row = conn.execute(
@@ -482,6 +535,81 @@ class HoldingsBriefStore:
         finally:
             conn.close()
         return int(row[0] if row else 0)
+
+    # --- real-time alerts -------------------------------------------------
+
+    def record_alert(
+        self,
+        *,
+        now: float,
+        symbol: str,
+        kind: str,
+        tier: str,
+        urgent: bool,
+        severity: float,
+        text: str,
+        delivery: str,
+    ) -> int:
+        conn = self._connect()
+        try:
+            cur = conn.execute(
+                "INSERT INTO holdings_watch_alerts "
+                "(ts, symbol, kind, tier, urgent, severity, text, delivery, delivered) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    int(now),
+                    symbol,
+                    kind,
+                    tier,
+                    1 if urgent else 0,
+                    float(severity),
+                    text,
+                    delivery[:200],
+                    1 if delivery == "sent" else 0,
+                ),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+        finally:
+            conn.close()
+
+    def last_alert(self, symbol: str, kind: str) -> dict[str, Any] | None:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM holdings_watch_alerts WHERE symbol = ? AND kind = ? "
+                "ORDER BY id DESC LIMIT 1",
+                (symbol, kind),
+            ).fetchone()
+        finally:
+            conn.close()
+        return dict(row) if row else None
+
+    def alerts_sent_since(self, since_ts: float, *, urgent: bool) -> int:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM holdings_watch_alerts "
+                "WHERE delivered = 1 AND urgent = ? AND ts >= ?",
+                (1 if urgent else 0, int(since_ts)),
+            ).fetchone()
+        finally:
+            conn.close()
+        return int(row[0] if row else 0)
+
+    def recent_alerts(self, limit: int = 20) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT ts, symbol, kind, tier, urgent, text, delivery "
+                "FROM holdings_watch_alerts WHERE kind != 'test' ORDER BY id DESC LIMIT ?",
+                (max(1, min(int(limit), 200)),),
+            ).fetchall()
+        finally:
+            conn.close()
+        return [
+            {**dict(row), "urgent": bool(row["urgent"])} for row in rows
+        ]
 
 
 _STORE: HoldingsBriefStore | None = None
@@ -502,32 +630,39 @@ def run_cycle(
     rows: list[dict[str, Any]],
     sender: Any,
     now: float | None = None,
+    total_usd: float | None = None,
+    watchlist: Iterable[str] = (),
 ) -> dict[str, Any]:
-    """Record one snapshot from risk-board rows and deliver its changes."""
+    """Record one snapshot from risk-board rows and deliver its level moves."""
     now = float(now if now is not None else time.time())
-    entries = entries_from_rows(rows)
+    entries = entries_from_rows(rows, total_usd=total_usd, watchlist=watchlist)
     for entry in entries:
         entry["as_of"] = int(now)
     latest = store.latest()
     previous = latest["entries"] if latest else None
     entries = carry_forward(previous, entries)
     changes = detect_changes(previous, entries)
-    snapshot_id = store.record(entries, changes, now=now)
+    snapshot_id = store.record(
+        entries, changes, now=now, meta={"portfolio_total_usd": _number(total_usd)}
+    )
     delivery = "none"
     delivered_ts = None
     kinds = notify_kinds()
-    to_send = [c for c in changes if c["kind"] in kinds]
+    to_send = [
+        c
+        for c in changes
+        if c["kind"] in kinds and (c.get("entry") or {}).get("tier") in NOTIFY_TIERS
+    ]
     if changes and not to_send:
         delivery = "page_only"
         store.set_delivery(snapshot_id, delivery, now=None)
     elif to_send:
-        cap = max_per_day()
         if not sender.configured():
             delivery = "skipped:not_configured"
-        elif store.sent_since(now - 86_400) >= cap:
+        elif store.brief_sent_since(now - 86_400) >= max_per_day():
             delivery = "skipped:daily_cap"
         else:
-            ok, detail = sender.send_text(message_summary(to_send))
+            ok, detail = sender.send_html(brief_message(to_send))
             delivery = "sent" if ok else f"failed:{detail}"
             delivered_ts = now if ok else None
         store.set_delivery(snapshot_id, delivery, now=delivered_ts)
@@ -537,4 +672,3 @@ def run_cycle(
         "changes": len(changes),
         "delivery": delivery,
     }
-
