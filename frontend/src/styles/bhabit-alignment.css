@@ -1,7 +1,7 @@
 /* =========================================================
    BHABIT DESIGN-SYSTEM ALIGNMENT (Lane 3) — loaded last from main.jsx.
-   1. One fixed-centre rabbit stencil behind the boards; rows reveal the
-      slice beneath them on hover with pure CSS compositing (no JS).
+   1. One fixed-centre rabbit stencil, always faintly visible behind the
+      boards; a hovered row slightly brightens the part behind it (no JS).
    2. CTAs and badges: 4px radius, 1px hairline border, uppercase mono.
    3. Tabbed headers: borderless text with a 2px underline on the active tab.
    4. Coin dossier identity header and tabular live rows.
@@ -19,8 +19,8 @@
   pointer-events: none;
   z-index: 0;
   background: var(--bh-rabbit-stencil) center / contain no-repeat;
-  /* Invisible at rest: only a hovered row shows the slice of rabbit behind it. */
-  opacity: 0;
+  /* Always there, almost blended into the page. */
+  opacity: 0.011;
 }
 
 /* The stencil above replaces every earlier rabbit layer. */
@@ -51,26 +51,24 @@
   z-index: 1 !important;
 }
 
-/* Rabbit slice: each row paints the stencil itself with a viewport-fixed
-   background sized and centred exactly like .bh-rabbit-stencil, so the row
-   shows only the part of the rabbit that sits behind it. */
+/* Hover reveal: the row brightens whatever is really behind it. It must never
+   paint its own copy of the rabbit: `background-attachment: fixed` copies lose
+   their alignment, and every row then shows the same wrong slice. The
+   page itself is tinted pink on the right and blue on the left, so a plain
+   brighten turns right-hand gainers purple; the wash keeps each row its own
+   colour across its full width. */
 .board-core .bh-row.bh-row-grid::after,
 .board-core .bh-row.bh-row-grid[data-side="loser"]::after,
 .board-core .bh-row.bh-row-grid[data-side="loss"]::after {
   content: "" !important;
   inset: 1px 4px !important;
-  z-index: 1 !important;
+  z-index: -1 !important; /* under the glass, so the glass isn't brightened too */
   border-radius: var(--r-1) !important;
-  background-color: transparent !important;
-  background-image: var(--bh-rabbit-stencil) !important;
-  background-repeat: no-repeat !important;
-  background-position: center center !important;
-  background-size: min(960px, 82vw) min(960px, 82vw) !important;
-  background-attachment: fixed !important;
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  filter: drop-shadow(0 0 6px rgba(192, 132, 252, 0.35)) !important;
-  mix-blend-mode: screen !important;
+  background: var(--bh-row-wash) !important;
+  -webkit-backdrop-filter: saturate(0.6) brightness(1.2) !important;
+  backdrop-filter: saturate(0.6) brightness(1.2) !important;
+  filter: none !important;
+  mix-blend-mode: normal !important;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent) !important;
   mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent) !important;
   box-shadow: none !important;
@@ -81,7 +79,7 @@
 
 .board-core .bh-row.bh-row-grid:hover::after,
 .board-core .bh-row.bh-row-grid:focus-visible::after {
-  opacity: 0.18 !important;
+  opacity: 1 !important;
 }
 
 /* Hover glass: a crisp diagonal sheet that starts at the row's inner edge
@@ -94,6 +92,8 @@
   --bh-glass-2: rgba(255, 158, 36, 0.11);
   --bh-glass-3: rgba(255, 158, 36, 0.035);
   --bh-glass-edge: rgba(255, 184, 77, 0.38);
+  --bh-row-rail: rgba(255, 176, 46, 0.22);
+  --bh-row-wash: rgba(255, 150, 30, 0.03);
   background: transparent !important;
 }
 
@@ -103,6 +103,14 @@
   --bh-glass-2: rgba(150, 72, 235, 0.12);
   --bh-glass-3: rgba(150, 72, 235, 0.04);
   --bh-glass-edge: rgba(192, 132, 252, 0.4);
+  --bh-row-rail: rgba(176, 96, 255, 0.22);
+  --bh-row-wash: rgba(150, 80, 255, 0.045);
+}
+
+/* Bottom rail in the row's own colour; the older one runs orange to purple on
+   every row, which put gold on losers and purple on gainers. */
+.board-core .bh-row.bh-row-grid::before {
+  background: linear-gradient(90deg, transparent, var(--bh-row-rail) 15%, var(--bh-row-rail) 85%, transparent) !important;
 }
 
 /* Right-hand lanes: the 3m losers panel and the 1m rail's second column. */
@@ -130,8 +138,8 @@
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.05),
     inset 0 -1px 0 rgba(0, 0, 0, 0.25) !important;
-  -webkit-backdrop-filter: saturate(1.15) !important;
-  backdrop-filter: saturate(1.15) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
   filter: none !important;
   transform: none !important;
   opacity: 0 !important;
@@ -159,7 +167,8 @@
 .board-core .bh-row.bh-row-grid[data-side]:focus-visible .bh-row-breathe,
 .board-core .bh-row.bh-row-grid:hover .bh-row-breathe,
 .board-core .bh-row.bh-row-grid:focus-visible .bh-row-breathe {
-  opacity: 1 !important;
+  /* A hint of the glass colours above, so the sheet never outshines the row. */
+  opacity: 0.1 !important;
   filter: none !important;
   transform: none !important;
 }
