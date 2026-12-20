@@ -34,10 +34,15 @@ _TOKEN_RE = re.compile(r"[0-9]{5,15}:[A-Za-z0-9_-]{30,64}")
 _CHAT_RE = re.compile(r"-?[0-9]{3,20}")
 
 _TEST_TEXT = (
-    "<b>BHABIT holdings alerts</b>\n"
+    "<b>✅ BHABIT holdings alerts</b>\n"
+    "\n"
     "Test message from the BHABIT server. Delivery works.\n"
-    "Real alerts arrive when a held coin nears or hits its stop or trim, "
-    "moves sharply, or trades on unusual volume."
+    "\n"
+    "<b>You'll hear from me when a held coin:</b>\n"
+    "• nears or hits its stop\n"
+    "• nears or reaches its first trim\n"
+    "• moves sharply in 5 or 15 minutes\n"
+    "• trades on unusual volume"
 )
 
 

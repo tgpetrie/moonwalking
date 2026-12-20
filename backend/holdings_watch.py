@@ -294,34 +294,45 @@ def _headline(event: dict[str, Any]) -> str:
 
 
 def format_message(event: dict[str, Any], *, escalation: bool = False) -> str:
-    """Telegram HTML: coin, size, what happened, price, distances, link."""
+    """Telegram HTML, laid out to scan: alert level, what happened, the
+    position, an aligned block of levels, then the link and the caveat."""
     tier = event["tier"]
     if tier == "large":
         lead = "🔴 LOOK NOW" if event["urgent"] else "🟠 LOOK NOW"
     elif tier == "medium":
         lead = "🔴 Heads up" if event["urgent"] else "🟡 Heads up"
     else:
-        lead = "🔴 Stop hit (small position)"
-    if escalation:
-        lead += " · worse than the last alert"
-    size = f"{tier} position {hb.fmt_usd(event['value_usd'])}"
+        lead = "🔴 Stop hit · small position"
+    size = f"{tier.capitalize()} position · {hb.fmt_usd(event['value_usd'])}"
     if event.get("share_pct") is not None:
-        size += f" ({event['share_pct']:.0f}% of portfolio)"
-    levels = [f"Price {hb.fmt_price(event['price'])}"]
+        size += f" · {event['share_pct']:.0f}% of portfolio"
+
+    rows = [("Price", hb.fmt_price(event["price"]), "")]
     if event.get("stop"):
-        levels.append(
-            f"stop {hb.fmt_price(event['stop'])} ({-event['stop_dist']:+.1f}%)"
+        rows.append(
+            ("Stop", hb.fmt_price(event["stop"]), f"{-event['stop_dist']:+.1f}%")
         )
     if event.get("trim"):
-        levels.append(
-            f"first trim {hb.fmt_price(event['trim'])} ({event['trim_dist']:+.1f}%)"
+        rows.append(
+            ("Trim", hb.fmt_price(event["trim"]), f"{event['trim_dist']:+.1f}%")
         )
-    lines = [
-        f"<b>{html.escape(lead)}: {html.escape(_headline(event))}</b>",
-        html.escape(f"{event['symbol']} · {size}"),
-        html.escape(" · ".join(levels)),
-        f'<a href="{html.escape(hb.app_url())}">Open the Portfolio page</a>',
-        "<i>Levels are BHABIT's sell-level formula, not proven to predict. Alert only: no orders placed.</i>",
+    width = max(len(price) for _, price, _ in rows)
+    table = "\n".join(
+        f"{label:<6}{price:>{width}}  {dist}".rstrip() for label, price, dist in rows
+    )
+
+    lines = [f"<b>{html.escape(lead)}</b>"]
+    if escalation:
+        lines.append("<i>⚠️ worse than the last alert</i>")
+    lines += [
+        "",
+        f"<b>{html.escape(_headline(event))}</b>",
+        html.escape(size),
+        "",
+        f"<pre>{html.escape(table)}</pre>",
+        "",
+        f'<a href="{html.escape(hb.app_url())}">Open the Portfolio page →</a>',
+        "<i>Sell-level formula, not proven to predict. Alert only: no orders placed.</i>",
     ]
     return "\n".join(lines)
 

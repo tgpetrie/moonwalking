@@ -385,18 +385,18 @@ def describe_change(change: dict[str, Any]) -> str:
 
 def brief_message(changes: list[dict[str, Any]], limit: int = MESSAGE_MAX_CHARS) -> str:
     """Telegram HTML for the half-hourly level changes, most urgent first."""
-    header = "<b>BHABIT · sell levels moved</b>"
+    header = "<b>📋 BHABIT · sell levels moved</b>\n"
     footer = (
-        f'\n<a href="{html.escape(app_url())}">Open the Portfolio page</a>'
-        "\n<i>Levels are BHABIT's sell-level formula, not proven to predict. No orders are placed.</i>"
+        f'\n\n<a href="{html.escape(app_url())}">Open the Portfolio page →</a>'
+        "\n<i>Sell-level formula, not proven to predict. No orders are placed.</i>"
     )
     lines: list[str] = []
     for index, change in enumerate(changes):
         entry = change.get("entry") or {}
         size = ""
         if entry.get("value_usd") is not None:
-            size = f" ({entry.get('tier')} position, {fmt_usd(entry.get('value_usd'))})"
-        line = "• " + html.escape(describe_change(change) + size)
+            size = f"\n   {str(entry.get('tier') or '').capitalize()} position · {fmt_usd(entry.get('value_usd'))}"
+        line = "• " + html.escape(describe_change(change)) + html.escape(size)
         remaining = len(changes) - index - 1
         more = f"\n…and {remaining} more on the page" if remaining else ""
         if (
