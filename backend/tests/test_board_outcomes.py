@@ -238,3 +238,35 @@ def test_index_is_added_to_an_existing_database(tmp_path):
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
         }
     assert "idx_board_outcomes_v2_board_recent" in names
+
+
+def test_open_rows_are_read_through_the_partial_index(tmp_path, monkeypatch):
+    """observe() runs every cycle; finding a board's open rows must not read
+    the whole board (it took ~30 s a cycle once idx_board_recent existed)."""
+    store = BoardOutcomeStore(tmp_path / "board.sqlite")
+    seen = []
+    real_connect = store._connect
+
+    def tracing_connect():
+        conn = real_connect()
+        conn.set_trace_callback(seen.append)
+        return conn
+
+    monkeypatch.setattr(store, "_connect", tracing_connect)
+    boards = {
+        "ignition_1m": [row()],
+        "confirmation_3m_up": [],
+        "confirmation_3m_down": [],
+    }
+    store.observe(boards, {"SOL-USD": 100.0}, now_ts=1_000)
+
+    open_row_sql = [s for s in seen if "exited_ts IS NULL" in s and "SELECT" in s]
+    assert open_row_sql
+    # On a small database SQLite picks this index by itself; on production's
+    # it did not. Naming the index is what keeps the plan stable.
+    for sql in open_row_sql:
+        assert f"INDEXED BY idx_{store.table_name}_active" in sql, sql
+    with closing(sqlite3.connect(store.db_path)) as conn:
+        for sql in open_row_sql:
+            plan = " ".join(r[-1] for r in conn.execute("EXPLAIN QUERY PLAN " + sql))
+            assert f"idx_{store.table_name}_active" in plan, plan
