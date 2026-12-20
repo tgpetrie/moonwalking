@@ -347,3 +347,16 @@ def test_tick_uses_latest_brief_and_total(store):
     )
     assert result["events"] == 1 and result["recorded"][0]["kind"] == "stop_hit"
     assert len(sender.sent) == 1
+
+
+def test_alert_explains_why_in_a_folded_block():
+    events = hw.evaluate(
+        [_entry()], {"SOL": 97.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
+    )
+    reasons = hw.explain(events[0])
+    assert any("warn inside 3.0%" in r for r in reasons)
+    assert any("Large means at least $5,000" in r for r in reasons)
+    assert any("sell-level formula" in r for r in reasons)
+    text = hw.format_message(events[0])
+    assert "<blockquote expandable><b>Why this alert</b>" in text
+    assert text.count("<blockquote") == text.count("</blockquote>") == 1

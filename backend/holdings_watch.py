@@ -209,6 +209,9 @@ def evaluate(
             "trim": trim,
             "stop_dist": stop_dist,
             "trim_dist": trim_dist,
+            "atr_pct": entry.get("atr_pct"),
+            "support_low": entry.get("support_low"),
+            "support_high": entry.get("support_high"),
         }
 
         def add(kind: str, severity: float, **detail: Any) -> None:
@@ -252,11 +255,18 @@ def evaluate(
                 move_pct=round(change, 2),
                 window_minutes=window // 60,
                 line_pct=round(line, 2),
+                move_k=rule["move_atr_k"],
+                move_floor=rule[f"move_floor_{window}"] / sens,
             )
 
         ratio = volume_ratios.get(symbol)
         if ratio is not None and ratio >= rule["volume_x"] / sens:
-            add("volume_spike", ratio, volume_ratio=round(ratio, 2))
+            add(
+                "volume_spike",
+                ratio,
+                volume_ratio=round(ratio, 2),
+                volume_line=round(rule["volume_x"] / sens, 2),
+            )
 
     rank = {k: i for i, k in enumerate(KIND_ORDER)}
     tier_rank = {t: i for i, t in enumerate(hb.TIERS)}
@@ -291,6 +301,97 @@ def _headline(event: dict[str, Any]) -> str:
     if kind == "volume_spike":
         return f"{s} traded {event['volume_ratio']:.1f}× the previous hour's volume"
     return f"{s} alert"
+
+
+def _tier_rule_text(tier: str) -> str:
+    if tier == "large":
+        usd = hb.env_float("MW_WATCH_LARGE_USD", hb.DEFAULT_LARGE_USD, 0, 1e9)
+        share = hb.env_float(
+            "MW_WATCH_LARGE_SHARE_PCT", hb.DEFAULT_LARGE_SHARE_PCT, 0, 100
+        )
+        return f"Large means at least {hb.fmt_usd(usd)} or {share:.0f}% of the portfolio, so it gets the widest warning bands."
+    if tier == "medium":
+        usd = hb.env_float("MW_WATCH_MEDIUM_USD", hb.DEFAULT_MEDIUM_USD, 0, 1e9)
+        share = hb.env_float(
+            "MW_WATCH_MEDIUM_SHARE_PCT", hb.DEFAULT_MEDIUM_SHARE_PCT, 0, 100
+        )
+        return (
+            f"Medium means at least {hb.fmt_usd(usd)} or {share:.0f}% of the portfolio."
+        )
+    return "Small positions only alert when the stop is hit."
+
+
+def explain(event: dict[str, Any]) -> list[str]:
+    """Plain-text reasons for an alert: which rule fired, why that line, where
+    the levels come from. Shown folded under the alert."""
+    tier = event["tier"]
+    rule = TIER_RULES.get(tier) or {}
+    sens = sensitivity()
+    kind = event["kind"]
+    s = event["symbol"]
+    out: list[str] = []
+    if kind == "stop_hit":
+        out.append(
+            f"Price {hb.fmt_price(event['price'])} is at or below the stop trigger {hb.fmt_price(event['stop'])}."
+        )
+    elif kind == "near_stop":
+        out.append(
+            f"Price is {event['stop_dist']:.1f}% above the stop. {tier.capitalize()} positions "
+            f"warn inside {rule['near_stop_pct'] * sens:.1f}% of it."
+        )
+    elif kind == "trim_hit":
+        out.append(
+            f"Price {hb.fmt_price(event['price'])} is at or above the first trim {hb.fmt_price(event['trim'])}."
+        )
+    elif kind == "near_trim":
+        out.append(
+            f"Price is {event['trim_dist']:.1f}% below the first trim. {tier.capitalize()} positions "
+            f"warn inside {rule['near_trim_pct'] * sens:.1f}% of it."
+        )
+    elif kind in {"sharp_drop", "sharp_rise"}:
+        minutes = event["window_minutes"]
+        moved = f"{s} moved {event['move_pct']:+.1f}% in {minutes} min; its alert line is {event['line_pct']:.1f}%."
+        out.append(moved)
+        atr = event.get("atr_pct")
+        if atr:
+            normal = atr * math.sqrt(minutes / 60.0)
+            out.append(
+                f"A normal {minutes}-min swing for {s} is about {normal:.1f}% (hourly ATR {atr:.1f}%). "
+                f"The line is {event['move_k']:g}× that, never below {event['move_floor']:.1f}%."
+            )
+        else:
+            out.append("No volatility history yet, so it uses a fixed line.")
+    elif kind == "volume_spike":
+        out.append(
+            f"Last hour's volume was {event['volume_ratio']:.1f}× the hour before. "
+            f"{tier.capitalize()} positions alert at {event['volume_line']:g}×."
+        )
+    size = hb.fmt_usd(event.get("value_usd"))
+    share = event.get("share_pct")
+    out.append(
+        f"Position: {size}"
+        + (f", {share:.0f}% of the portfolio. " if share is not None else ". ")
+        + _tier_rule_text(tier)
+    )
+    if event.get("stop") or event.get("trim"):
+        lo, hi = event.get("support_low"), event.get("support_high")
+        zone = (
+            f" Support zone {hb.fmt_price(lo)}–{hb.fmt_price(hi)}." if lo and hi else ""
+        )
+        atr = event.get("atr_pct")
+        vol = (
+            f" Hourly ATR {atr:.1f}%."
+            if atr and kind not in {"sharp_drop", "sharp_rise"}
+            else ""
+        )
+        out.append(
+            "Stop and trim come from BHABIT's sell-level formula, built from recent price "
+            f"structure and volatility.{zone}{vol}"
+        )
+    out.append(
+        f"The same alert for {s} stays quiet for {cooldown_seconds() // 60} min unless it gets 50% worse."
+    )
+    return out
 
 
 def format_message(event: dict[str, Any], *, escalation: bool = False) -> str:
@@ -330,6 +431,10 @@ def format_message(event: dict[str, Any], *, escalation: bool = False) -> str:
         html.escape(size),
         "",
         f"<pre>{html.escape(table)}</pre>",
+        "",
+        "<blockquote expandable><b>Why this alert</b>\n"
+        + "\n".join("• " + html.escape(reason) for reason in explain(event))
+        + "</blockquote>",
         "",
         f'<a href="{html.escape(hb.app_url())}">Open the Portfolio page →</a>',
         "<i>Sell-level formula, not proven to predict. Alert only: no orders placed.</i>",
