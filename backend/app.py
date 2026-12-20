@@ -13938,12 +13938,20 @@ def get_holdings_brief():
     now = time.time()
     interval = holdings_brief.interval_seconds()
     latest = store.latest()
-    # Freshness: the brief is stale when a cycle was missed (allow one missed
-    # boundary plus 5 minutes); the live feed is stale past 2 minutes, matching
-    # the risk board's quote rule. The page dims values in either case.
     feed_as_of = timestamp(last_current_prices.get("timestamp"))
     feed_age = int(now - feed_as_of) if feed_as_of else None
-    feed_stale = feed_age is None or feed_age > 120
+    feed_stale = not feed_as_of or now - feed_as_of > 60
+    if latest:
+        prices = _live_price_map()
+        import holding_levels
+        latest["entries"] = holding_levels.rows(store, latest["entries"])
+        total = latest["meta"].get("portfolio_total_usd")
+        latest["entries"], prices = holdings_watch.feed.merge(latest["entries"],prices,feed_as_of,now)
+        if prices:
+            feed_stale = False
+        latest["entries"] = sorted(
+            [holdings_watch.position(e, prices.get(e["symbol"]), e["quote_ts"], now, total)
+             for e in latest["entries"]], key=lambda e: -(e.get("value_usd") or 0))
     brief_age = int(now - latest["created_ts"]) if latest else None
     brief_stale = brief_age is not None and brief_age > 2 * interval + 300
     recent = [
@@ -13975,6 +13983,7 @@ def get_holdings_brief():
             ),
             "recent_changes": recent,
             "recent_alerts": store.recent_alerts(20),
+            "observations": holdings_watch.context.recent(store),
             "freshness": {
                 "server_now": int(now),
                 "brief_age_seconds": brief_age,
@@ -14015,7 +14024,7 @@ def get_holdings_brief():
             },
             "thresholds": {
                 "near_stop_pct": {
-                    t: r["near_stop_pct"]
+                    t: r["near_stop_pct"] * holdings_watch.sensitivity()
                     for t, r in holdings_watch.TIER_RULES.items()
                     if r
                 },
@@ -18049,11 +18058,9 @@ def _holdings_volume_ratios(entries, now):
     """Last hour's volume over the hour before, for medium and large positions.
 
     The candle volume cache normally covers only the dashboard's display set,
-    so the biggest positions are refreshed here every 5 minutes (at most 20).
+    so the biggest positions are refreshed here every 5 minutes.
     """
-    watched = [e["symbol"] for e in entries if e.get("tier") in ("large", "medium")][
-        :20
-    ]
+    watched = [e["symbol"] for e in entries if e.get("tier") in ("large", "medium")]
     if not watched:
         return {}
     if now - _HOLDINGS_WATCH_STATE["volume_refresh_ts"] >= 300:
@@ -18088,6 +18095,10 @@ def _holdings_watch_tick(now=None):
     try:
         store = holdings_brief.get_store()
         latest = store.latest()
+        if latest:
+            import market_sources
+            market_sources.start(store,telegram_sender)
+            holdings_watch.feed.merge(latest["entries"],{},None,now,start=True)
         ratios = _holdings_volume_ratios(latest["entries"], now) if latest else {}
         result = holdings_watch.watcher.tick(
             store=store,

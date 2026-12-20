@@ -245,7 +245,11 @@ def detect_changes(
     """Transitions between two snapshots. The first snapshot has none."""
     if previous is None:
         return []
-    near = near_pct() if near is None else near
+    from holdings_watch import position
+    def within(e, side):
+        if near is not None or not e.get("price"):
+            return (_near_stop if side == "stop" else _near_trim)(e, near if near is not None else near_pct())
+        return position(e, e["price"], 1, 1, None)["near_" + side]
     move = move_pct() if move is None else move
     before = {e["symbol"]: e for e in previous}
     after = {e["symbol"]: e for e in current}
@@ -263,14 +267,14 @@ def detect_changes(
         both = bool(prior.get("available"))
         if _breached(entry) and not (both and _breached(prior)):
             changes.append({"kind": "stop_breached", "symbol": symbol, "entry": entry})
-        elif _near_stop(entry, near) and not (
-            both and (_near_stop(prior, near) or _breached(prior))
+        elif within(entry, "stop") and not (
+            both and (within(prior, "stop") or _breached(prior))
         ):
             changes.append({"kind": "near_stop", "symbol": symbol, "entry": entry})
         if _trim_reached(entry) and not (both and _trim_reached(prior)):
             changes.append({"kind": "trim_reached", "symbol": symbol, "entry": entry})
-        elif _near_trim(entry, near) and not (
-            both and (_near_trim(prior, near) or _trim_reached(prior))
+        elif within(entry, "trim") and not (
+            both and (within(prior, "trim") or _trim_reached(prior))
         ):
             changes.append({"kind": "near_trim", "symbol": symbol, "entry": entry})
         if both:
@@ -426,8 +430,14 @@ class HoldingsBriefStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.db_path, timeout=5, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
         if not self._ready:
             with self._lock:
+                import alert_state
+                alert_state.migrate(conn)
                 conn.executescript(
                     """
                     CREATE TABLE IF NOT EXISTS holdings_brief_snapshots (
@@ -671,6 +681,8 @@ def run_cycle(
     delivery = "none"
     delivered_ts = None
     kinds = notify_kinds()
+    if os.getenv("SELL_LEVELS_MODE") == "v2":
+        kinds = kinds - {"stop_moved"}
     to_send = [
         c
         for c in changes

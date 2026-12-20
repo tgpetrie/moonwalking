@@ -19,6 +19,26 @@ dispatcher, which stays off unless ``MW_ALERT_NOTIFY_ENABLED=1``.
 from __future__ import annotations
 
 import json
+import time
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+_outbound = ThreadPoolExecutor(max_workers=1, thread_name_prefix="telegram")
+_next = {}
+
+
+def queued_post(post, url, body):
+    chat = body["chat_id"]
+    for attempt in range(3):
+        time.sleep(max(0,_next.get(chat,0)-time.monotonic()))
+        _next[chat] = time.monotonic()+1
+        status, payload = post(url,body)
+        if status != 429:
+            break
+        delay = (payload.get("parameters") or {}).get("retry_after",1)
+        _next[chat] = time.monotonic()+max(1,float(delay))
+    return status,payload
+
 import logging
 import os
 import re
@@ -90,6 +110,7 @@ class TelegramSender:
         post: Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]] | None = None,
     ):
         self._post = post or _post_json
+        self.local = threading.local()
 
     def configured(self) -> bool:
         return bool(_enabled() and _token() and _chat_id())
@@ -114,7 +135,10 @@ class TelegramSender:
         }
 
     def send_html(self, text: str) -> tuple[bool, str]:
-        """Send ``text`` (Telegram HTML). Returns ``(ok, short safe detail)``."""
+        return self.dispatch(text, "DIGEST")
+
+    def dispatch(self, text, topic, edit=None):
+        self.local.receipt = None
         if not self.configured():
             return False, "not_configured"
         text = str(text or "").strip()
@@ -128,13 +152,24 @@ class TelegramSender:
             "parse_mode": "HTML",
             "disable_web_page_preview": True,
         }
-        url = f"{API_BASE}/bot{_token()}/sendMessage"
+        thread = _env(f"TELEGRAM_TOPIC_{topic}_ID")
+        if edit:
+            if edit[0] != body["chat_id"] or not edit[2]:
+                return False,"chat_changed"
+            body["message_id"] = edit[2]
+        elif body["chat_id"].startswith("-100") and re.fullmatch("[1-9][0-9]{0,14}",thread or ""):
+            body["message_thread_id"] = int(thread)
+        method = "editMessageText" if edit else "sendMessage"
+        url = f"{API_BASE}/bot{_token()}/{method}"
         try:
-            status, payload = self._post(url, body)
+            status, payload = _outbound.submit(queued_post,self._post,url,body).result()
         except Exception as exc:  # network errors can carry the URL: log the type only
             logging.warning("Telegram send failed: %s", type(exc).__name__)
             return False, f"network:{type(exc).__name__}"
         if 200 <= status < 300 and payload.get("ok"):
+            result = payload.get("result")
+            if isinstance(result,dict) and result.get("message_id"):
+                self.local.receipt = (body["chat_id"],body.get("message_thread_id"),result["message_id"])
             return True, "sent"
         code = payload.get("error_code") or status
         description = str(payload.get("description") or "")[:120]

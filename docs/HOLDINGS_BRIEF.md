@@ -27,7 +27,7 @@ server never places, prepares or suggests an order.
 | Brief | every 30 min, on :00 and :30 | Recomputes the level map for every held coin (needs candle history), records it, and shows it on the page. Sends Telegram only when a stop **moved** on a medium or large position. |
 | Watch | every backend price cycle (about 8 s) | Checks each held coin's live price against the latest level map and its own recent moves. Alerts immediately. |
 
-The watch skips a tick when the live price feed is more than 60 seconds old,
+The watch pauses price checks for quotes older than 60 seconds,
 and does nothing until the first brief has run (about 2 minutes after a
 restart).
 
@@ -67,8 +67,8 @@ coin with no ATR yet uses 1.5 × the floor. Sharp drops on large positions are
 urgent; sharp rises never are. A coin whose levels are unavailable this cycle
 is still watched for sharp moves and volume.
 
-Volume uses the backend's candle volume cache. The watch refreshes it for up
-to 20 medium and large positions every 5 minutes; a coin without volume data
+Volume uses the backend's candle volume cache. The watch refreshes it for all
+medium and large positions every 5 minutes; a coin without volume data
 is simply not checked for volume.
 
 `MW_WATCH_SENSITIVITY` (default 1.0) scales every band and line at once: 2.0
@@ -168,6 +168,72 @@ in the same chat.
 The page shows when the brief was made, how long ago, and when the next one
 runs. It marks the brief **Stale** and dims its values when a run was missed
 (older than two intervals plus 5 minutes) or the live price feed is more than
-2 minutes old. When a coin's levels can't be computed in a cycle (for example
+60 seconds old. When a coin's levels can't be computed in a cycle (for example
 a candle outage), the last published levels stay on the page marked "levels
 from hh:mm" instead of disappearing.
+
+## Shared watch and experimental comparisons
+
+Audit baseline 44e18ce4. A new available brief replaces the previous v1
+threshold. Only unavailable plans carry forward. With support 97, no band_low
+and resistance 109, build_sell_plan returns 95 at price 100 and ATR 2, then
+90.20 at price 95.20 and ATR 2.50. The fallback uses price minus ATR as
+support before applying the buffer. The synthetic v2 case holds 95. No Mac
+snapshots were available to estimate frequency or outcomes.
+
+The owner panel polls every eight seconds. A quote aged exactly 60 seconds
+is valid. Each row distinguishes a stale feed from an explicit non-online
+product status. Stale prices are historical. New brief transitions use the
+watch bands multiplied by sensitivity. Historical change rows remain as
+recorded. Both views use the brief quantity and portfolio denominator.
+
+- SELL_LEVELS_MODE defaults to shadow. v1 disables v2 evaluation. shadow
+  records both with v1 active. v2 selects the ratchet once seeded and falls
+  back to the brief before then. Keep shadow until results are reviewed.
+  The trailing distance is 2.5 hourly ATR or 2 in breakout. The first
+  projected breakout target remains fixed during a breakout so it can be
+  reached. A 25% unit increase resets the floor. To request a local reset
+  from the backend Python environment, call
+  holding_levels.reset_floor(holdings_brief.get_store(), "SOL") after importing
+  both modules. This deletes the tracking row and the next seeded tick
+  starts over. V2 batches upward changes of at least 1% per tick and uses
+  first limit crossing or half an ATR further down for stop repeats.
+- COINBASE_WS_ENABLED defaults off. The REST backfill for shadow and v2
+  runs in the background. It requires 50 contiguous closed hourly bars.
+  Volume compares two sets of 12 completed five-minute buckets. Missing
+  history leaves the previous volume path available. V2 uses the larger
+  of previous volume and the 24-hour median when both are available.
+- The five new tables are additive. Outcomes use the first valid price
+  within 30 seconds after each horizon. Missed observations stay null.
+  Only the owner endpoint reads the recent comparison list. Chat IDs
+  are excluded from it. Monitor SQLite size during observation.
+- TELEGRAM_TOPIC_STOPS_ID, TELEGRAM_TOPIC_TRIMS_ID, TELEGRAM_TOPIC_MACRO_ID
+  and TELEGRAM_TOPIC_DIGEST_ID are optional positive topic numbers for
+  a configured supergroup. The holdings sender serializes calls and retries
+  429 responses. The existing synchronous caller waits for its receipt.
+  Leave the separate legacy signal dispatcher off.
+- MARKET_ALERTS_MODE and SOCIAL_ALERTS_MODE default to shadow. Explicit
+  active allows eligible deliveries. Only delivered high-impact external
+  alerts can absorb correlated moves and volume during their first 90
+  seconds. Stop and halt messages bypass grouping. A failed edit falls
+  back to ordinary delivery. Noncritical external delivery budget is eight
+  per rolling day. The urgent budget includes sent holdings alerts.
+- Optional adapters use SEC_USER_AGENT (include contact), TREE_NEWS_WS_KEY,
+  BWENEWS_WS_ENABLED=true, ALPACA_API_KEY with ALPACA_API_SECRET, and
+  KRAKEN_WS_ENABLED=true with Coinbase WS. Exchange monitoring needs actual
+  USD pairs on both venues. Headlines are conservatively filtered and never
+  automatically corroborated by matching price movement. News relay items
+  remain unverified. This is not automatic cross-wire story matching.
+- NEYNAR_API_KEY enables 15-minute cooldown searches. NEYNAR_VETTED_FIDS
+  is a comma-separated author allowlist. Single posts remain page only.
+  Empty results require recent wire and SEC coverage before editing a
+  Telegram message. TwitterAPI.io announced permanent closure on December
+  19, 2026 and is disabled. Social scoring requires 28 observed same-hour
+  samples. The experimental score is a sample standard deviation score
+  from triggered searches with a floor of one author. It is subject to
+  selection bias and lacks continuous coverage and sentiment validation.
+  Do not use it to infer causation.
+- Run python -m unittest discover -s backend/tests -p test_alert_pipeline.py
+  from the repository root. These are offline fixtures. Verify live adapter
+  payloads, rate limits, UI behavior and queue latency on a staging server
+  before enabling delivery. No live keys or real sends are needed for tests.
