@@ -32,7 +32,11 @@ def api(monkeypatch, tmp_path):
     store = holdings_brief.HoldingsBriefStore(tmp_path / "brief.sqlite")
     monkeypatch.setattr(holdings_brief, "get_store", lambda: store)
     monkeypatch.setattr(watchlist, "get_authenticated_user", lambda: None)
-    for name in ("MW_TELEGRAM_BOT_TOKEN", "MW_TELEGRAM_CHAT_ID", "MW_WATCH_MAX_MINOR_PER_DAY"):
+    for name in (
+        "MW_TELEGRAM_BOT_TOKEN",
+        "MW_TELEGRAM_CHAT_ID",
+        "MW_WATCH_MAX_MINOR_PER_DAY",
+    ):
         monkeypatch.delenv(name, raising=False)
     client = backend_app.app.test_client()
     client.store = store
@@ -93,21 +97,35 @@ def test_freshness_flags_a_stale_brief_and_feed(api, monkeypatch):
     assert fresh["stale"] is True
     assert 590 <= fresh["price_feed_age_seconds"] <= 620
 
-    monkeypatch.setattr(backend_app, "last_current_prices", {"timestamp": now, "data": {}})
+    monkeypatch.setattr(
+        backend_app, "last_current_prices", {"timestamp": now, "data": {}}
+    )
     api.store.record([{"symbol": "SOL", "available": True}], [], now=now - 60)
     fresh = api.get("/api/holdings-brief").get_json()["freshness"]
-    assert fresh == {**fresh, "brief_stale": False, "price_feed_stale": False, "stale": False}
+    assert fresh == {
+        **fresh,
+        "brief_stale": False,
+        "price_feed_stale": False,
+        "stale": False,
+    }
 
 
 def test_test_send_gates(api, monkeypatch):
     _sign_in(monkeypatch, owner=True)
     assert api.post("/api/holdings-brief/test", data="x").status_code == 400
-    assert api.post("/api/holdings-brief/test", json={}).get_json()["detail"] == "not_configured"
+    assert (
+        api.post("/api/holdings-brief/test", json={}).get_json()["detail"]
+        == "not_configured"
+    )
 
     fake = Mock()
     fake.configured.return_value = True
     fake.send_test.return_value = (True, "sent")
-    fake.status.return_value = {"channel": "telegram", "configured": True, "missing": []}
+    fake.status.return_value = {
+        "channel": "telegram",
+        "configured": True,
+        "missing": [],
+    }
     monkeypatch.setattr(telegram_delivery, "sender", fake)
     monkeypatch.setenv("MW_WATCH_MAX_MINOR_PER_DAY", "1")
     first = api.post("/api/holdings-brief/test", json={})
@@ -122,8 +140,14 @@ def test_test_send_gates(api, monkeypatch):
 def test_recent_alerts_are_listed(api, monkeypatch):
     _sign_in(monkeypatch, owner=True)
     api.store.record_alert(
-        now=time.time(), symbol="SOL", kind="stop_hit", tier="large", urgent=True,
-        severity=2.5, text="SOL is at or below its stop", delivery="sent",
+        now=time.time(),
+        symbol="SOL",
+        kind="stop_hit",
+        tier="large",
+        urgent=True,
+        severity=2.5,
+        text="SOL is at or below its stop",
+        delivery="sent",
     )
     alerts = api.get("/api/holdings-brief").get_json()["recent_alerts"]
     assert alerts[0]["symbol"] == "SOL" and alerts[0]["urgent"] is True
@@ -189,5 +213,7 @@ def test_cycle_never_raises(monkeypatch):
 def test_watch_tick_never_raises(monkeypatch):
     import holdings_brief
 
-    monkeypatch.setattr(holdings_brief, "get_store", Mock(side_effect=RuntimeError("boom")))
+    monkeypatch.setattr(
+        holdings_brief, "get_store", Mock(side_effect=RuntimeError("boom"))
+    )
     assert backend_app._holdings_watch_tick(now=1.0) == {"error": "RuntimeError"}

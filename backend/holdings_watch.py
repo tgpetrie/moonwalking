@@ -145,7 +145,9 @@ class PriceTape:
         return (latest / then[1] - 1.0) * 100.0
 
 
-def move_threshold(rule: dict[str, float], atr_pct: float | None, window: int, sens: float) -> float:
+def move_threshold(
+    rule: dict[str, float], atr_pct: float | None, window: int, sens: float
+) -> float:
     """The coin's alert line for a move over ``window`` seconds, in percent.
 
     Hourly ATR scaled by sqrt(time) gives the coin's normal move over the
@@ -160,10 +162,16 @@ def move_threshold(rule: dict[str, float], atr_pct: float | None, window: int, s
     return line / sens
 
 
-def _live_position(entry: dict[str, Any], price: float, total_usd: float | None) -> tuple[float | None, float | None, str]:
+def _live_position(
+    entry: dict[str, Any], price: float, total_usd: float | None
+) -> tuple[float | None, float | None, str]:
     qty = entry.get("quantity")
     value = qty * price if qty is not None else entry.get("value_usd")
-    share = (value / total_usd * 100.0) if value is not None and total_usd else entry.get("share_pct")
+    share = (
+        (value / total_usd * 100.0)
+        if value is not None and total_usd
+        else entry.get("share_pct")
+    )
     return value, share, hb.position_tier(value, share)
 
 
@@ -205,12 +213,20 @@ def evaluate(
 
         def add(kind: str, severity: float, **detail: Any) -> None:
             events.append(
-                {**base, **detail, "kind": kind, "severity": round(severity, 4), "urgent": is_urgent(kind, tier)}
+                {
+                    **base,
+                    **detail,
+                    "kind": kind,
+                    "severity": round(severity, 4),
+                    "urgent": is_urgent(kind, tier),
+                }
             )
 
         if stop and price <= stop:
             add("stop_hit", 2.0 + (stop - price) / stop * 100.0)
-        elif rule and stop_dist is not None and stop_dist <= rule["near_stop_pct"] * sens:
+        elif (
+            rule and stop_dist is not None and stop_dist <= rule["near_stop_pct"] * sens
+        ):
             add("near_stop", (rule["near_stop_pct"] * sens) / max(stop_dist, 0.05))
         if not rule:
             continue  # small positions: stop hit only
@@ -244,7 +260,14 @@ def evaluate(
 
     rank = {k: i for i, k in enumerate(KIND_ORDER)}
     tier_rank = {t: i for i, t in enumerate(hb.TIERS)}
-    events.sort(key=lambda e: (not e["urgent"], tier_rank[e["tier"]], rank[e["kind"]], -(e["value_usd"] or 0)))
+    events.sort(
+        key=lambda e: (
+            not e["urgent"],
+            tier_rank[e["tier"]],
+            rank[e["kind"]],
+            -(e["value_usd"] or 0),
+        )
+    )
     return events
 
 
@@ -286,9 +309,13 @@ def format_message(event: dict[str, Any], *, escalation: bool = False) -> str:
         size += f" ({event['share_pct']:.0f}% of portfolio)"
     levels = [f"Price {hb.fmt_price(event['price'])}"]
     if event.get("stop"):
-        levels.append(f"stop {hb.fmt_price(event['stop'])} ({-event['stop_dist']:+.1f}%)")
+        levels.append(
+            f"stop {hb.fmt_price(event['stop'])} ({-event['stop_dist']:+.1f}%)"
+        )
     if event.get("trim"):
-        levels.append(f"first trim {hb.fmt_price(event['trim'])} ({event['trim_dist']:+.1f}%)")
+        levels.append(
+            f"first trim {hb.fmt_price(event['trim'])} ({event['trim_dist']:+.1f}%)"
+        )
     lines = [
         f"<b>{html.escape(lead)}: {html.escape(_headline(event))}</b>",
         html.escape(f"{event['symbol']} · {size}"),
@@ -319,9 +346,17 @@ def deliver(
         text = format_message(event, escalation=escalation)
         if not sender.configured():
             delivery = "skipped:not_configured"
-        elif event["urgent"] and store.alerts_sent_since(now - 3600, urgent=True) >= max_urgent_per_hour():
+        elif (
+            event["urgent"]
+            and store.alerts_sent_since(now - 3600, urgent=True)
+            >= max_urgent_per_hour()
+        ):
             delivery = "skipped:urgent_hourly_cap"
-        elif not event["urgent"] and store.alerts_sent_since(now - 86_400, urgent=False) >= max_minor_per_day():
+        elif (
+            not event["urgent"]
+            and store.alerts_sent_since(now - 86_400, urgent=False)
+            >= max_minor_per_day()
+        ):
             delivery = "skipped:daily_cap"
         else:
             ok, detail = sender.send_html(text)
@@ -336,7 +371,9 @@ def deliver(
             text=_headline(event) + (" (worse)" if escalation else ""),
             delivery=delivery,
         )
-        results.append({"symbol": event["symbol"], "kind": event["kind"], "delivery": delivery})
+        results.append(
+            {"symbol": event["symbol"], "kind": event["kind"], "delivery": delivery}
+        )
     return results
 
 

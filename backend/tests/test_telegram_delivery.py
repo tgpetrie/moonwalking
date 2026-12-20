@@ -48,12 +48,20 @@ def test_sends_html_to_the_configured_chat_only():
 def test_send_has_no_recipient_parameter():
     import inspect
 
-    assert list(inspect.signature(td.TelegramSender.send_html).parameters) == ["self", "text"]
+    assert list(inspect.signature(td.TelegramSender.send_html).parameters) == [
+        "self",
+        "text",
+    ]
 
 
 def test_status_never_shows_the_token():
     status = _sender().status()
-    assert status == {"channel": "telegram", "configured": True, "missing": [], "chat_last4": "4321"}
+    assert status == {
+        "channel": "telegram",
+        "configured": True,
+        "missing": [],
+        "chat_last4": "4321",
+    }
     assert TOKEN not in str(status)
 
 
@@ -62,7 +70,10 @@ def test_missing_or_malformed_settings_are_not_configured(monkeypatch):
     monkeypatch.delenv("MW_TELEGRAM_CHAT_ID")
     sender = _sender()
     assert sender.configured() is False
-    assert sender.status()["missing"] == ["MW_TELEGRAM_BOT_TOKEN", "MW_TELEGRAM_CHAT_ID"]
+    assert sender.status()["missing"] == [
+        "MW_TELEGRAM_BOT_TOKEN",
+        "MW_TELEGRAM_CHAT_ID",
+    ]
     assert sender.send_html("x") == (False, "not_configured") and sender.calls == []
 
 
@@ -72,14 +83,19 @@ def test_can_be_switched_off(monkeypatch):
 
 
 def test_rejection_detail_has_code_but_no_token(caplog):
-    sender = _sender(status=400, payload={"ok": False, "error_code": 400, "description": "chat not found"})
+    sender = _sender(
+        status=400,
+        payload={"ok": False, "error_code": 400, "description": "chat not found"},
+    )
     with caplog.at_level(logging.WARNING):
         assert sender.send_html("x") == (False, "http400")
     assert TOKEN not in caplog.text
 
 
 def test_network_error_logs_type_only(caplog):
-    sender = _sender(exc=OSError(f"failed to reach https://api.telegram.org/bot{TOKEN}/sendMessage"))
+    sender = _sender(
+        exc=OSError(f"failed to reach https://api.telegram.org/bot{TOKEN}/sendMessage")
+    )
     with caplog.at_level(logging.WARNING):
         assert sender.send_html("x") == (False, "network:OSError")
     assert TOKEN not in caplog.text

@@ -25,7 +25,9 @@ from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 _TOKEN_RE = re.compile(r"[0-9]{5,15}:[A-Za-z0-9_-]{30,64}")
-DEFAULT_ENV_FILE = Path(__file__).resolve().parents[2] / "deploy" / "homeserver" / ".env"
+DEFAULT_ENV_FILE = (
+    Path(__file__).resolve().parents[2] / "deploy" / "homeserver" / ".env"
+)
 
 
 def token_from_env_file(path: Path) -> str | None:
@@ -58,9 +60,13 @@ def main(argv: list[str] | None = None, *, fetch=None) -> int:
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE)
     args = parser.parse_args(argv)
 
-    token = (os.getenv("MW_TELEGRAM_BOT_TOKEN") or "").strip() or token_from_env_file(args.env_file)
+    token = (os.getenv("MW_TELEGRAM_BOT_TOKEN") or "").strip() or token_from_env_file(
+        args.env_file
+    )
     if not token or not _TOKEN_RE.fullmatch(token):
-        print("No valid MW_TELEGRAM_BOT_TOKEN found (environment or " f"{args.env_file}).")
+        print(
+            "No valid MW_TELEGRAM_BOT_TOKEN found (environment or " f"{args.env_file})."
+        )
         return 2
 
     def default_fetch(url: str) -> dict:
@@ -68,7 +74,9 @@ def main(argv: list[str] | None = None, *, fetch=None) -> int:
             return json.loads(response.read() or b"{}")
 
     try:
-        updates = (fetch or default_fetch)(f"https://api.telegram.org/bot{token}/getUpdates")
+        updates = (fetch or default_fetch)(
+            f"https://api.telegram.org/bot{token}/getUpdates"
+        )
     except HTTPError as exc:
         print(f"Telegram refused the request (HTTP {exc.code}). Check the token.")
         return 1
@@ -81,7 +89,9 @@ def main(argv: list[str] | None = None, *, fetch=None) -> int:
         return 1
     chats = private_chat_ids(updates)
     if not chats:
-        print("No messages yet. Send your bot a message (for example /start), then run this again.")
+        print(
+            "No messages yet. Send your bot a message (for example /start), then run this again."
+        )
         return 3
     if len(chats) > 1:
         print("More than one person has messaged this bot. Chat ids, oldest first:")

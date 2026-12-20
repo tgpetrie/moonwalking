@@ -143,7 +143,9 @@ def test_stop_move_is_reported():
 def test_added_and_removed_coins():
     kinds = hb.detect_changes([_entry("ETH", 10, 9, 12)], [_entry("SOL", 100, 90, 112)])
     assert sorted(c["kind"] for c in kinds) == ["added", "removed"]
-    assert hb.describe_change({"kind": "removed", "symbol": "ETH"}) == "ETH no longer held"
+    assert (
+        hb.describe_change({"kind": "removed", "symbol": "ETH"}) == "ETH no longer held"
+    )
 
 
 def test_brief_message_is_html_with_link_and_note(monkeypatch):
@@ -162,9 +164,7 @@ def test_brief_message_is_html_with_link_and_note(monkeypatch):
 
 
 def test_long_brief_message_is_capped():
-    changes = [
-        {"kind": "removed", "symbol": f"C{i:03d}"} for i in range(400)
-    ]
+    changes = [{"kind": "removed", "symbol": f"C{i:03d}"} for i in range(400)]
     text = hb.brief_message(changes, limit=600)
     assert len(text) <= 700
     assert "more on the page" in text
@@ -172,24 +172,56 @@ def test_long_brief_message_is_capped():
 
 def test_only_stop_moves_on_big_positions_are_sent(store):
     sender = FakeSender()
-    hb.run_cycle(store=store, rows=[_row("SOL", 100, 90, 112, qty=60)], sender=sender, now=1, total_usd=10_000)
+    hb.run_cycle(
+        store=store,
+        rows=[_row("SOL", 100, 90, 112, qty=60)],
+        sender=sender,
+        now=1,
+        total_usd=10_000,
+    )
     # price nears the stop: the real-time watcher handles that, not the brief
-    result = hb.run_cycle(store=store, rows=[_row("SOL", 91, 90, 112, qty=60)], sender=sender, now=2, total_usd=10_000)
+    result = hb.run_cycle(
+        store=store,
+        rows=[_row("SOL", 91, 90, 112, qty=60)],
+        sender=sender,
+        now=2,
+        total_usd=10_000,
+    )
     assert result["delivery"] == "page_only" and sender.sent == []
-    result = hb.run_cycle(store=store, rows=[_row("SOL", 91, 85, 112, qty=60)], sender=sender, now=3, total_usd=10_000)
+    result = hb.run_cycle(
+        store=store,
+        rows=[_row("SOL", 91, 85, 112, qty=60)],
+        sender=sender,
+        now=3,
+        total_usd=10_000,
+    )
     assert result["delivery"] == "sent" and len(sender.sent) == 1
     assert store.brief_sent_since(0) == 1
 
 
 def test_small_positions_never_send_from_the_brief(store):
     sender = FakeSender()
-    hb.run_cycle(store=store, rows=[_row("PEPE", 1, 0.9, 1.2, qty=10)], sender=sender, now=1, total_usd=100_000)
-    result = hb.run_cycle(store=store, rows=[_row("PEPE", 1, 0.8, 1.2, qty=10)], sender=sender, now=2, total_usd=100_000)
+    hb.run_cycle(
+        store=store,
+        rows=[_row("PEPE", 1, 0.9, 1.2, qty=10)],
+        sender=sender,
+        now=1,
+        total_usd=100_000,
+    )
+    result = hb.run_cycle(
+        store=store,
+        rows=[_row("PEPE", 1, 0.8, 1.2, qty=10)],
+        sender=sender,
+        now=2,
+        total_usd=100_000,
+    )
     assert result["delivery"] == "page_only" and sender.sent == []
 
 
 def test_notify_kinds_can_be_changed(monkeypatch):
-    monkeypatch.setenv("MW_HOLDINGS_BRIEF_NOTIFY_KINDS", "near_stop, bogus ,stop_breached")
+    monkeypatch.setenv(
+        "MW_HOLDINGS_BRIEF_NOTIFY_KINDS", "near_stop, bogus ,stop_breached"
+    )
     assert hb.notify_kinds() == {"near_stop", "stop_breached"}
 
 
@@ -203,38 +235,92 @@ def test_daily_cap_stops_sending(store, monkeypatch):
     sender = FakeSender()
     stops = [90, 85, 80]
     for i, stop in enumerate(stops):
-        result = hb.run_cycle(store=store, rows=[_row("SOL", 100, stop, 112, qty=60)], sender=sender, now=i + 1, total_usd=10_000)
+        result = hb.run_cycle(
+            store=store,
+            rows=[_row("SOL", 100, stop, 112, qty=60)],
+            sender=sender,
+            now=i + 1,
+            total_usd=10_000,
+        )
     assert result["delivery"] == "skipped:daily_cap" and len(sender.sent) == 1
 
 
 def test_unconfigured_sender_still_records(store):
     sender = FakeSender(configured=False)
-    hb.run_cycle(store=store, rows=[_row("SOL", 100, 90, 112, qty=60)], sender=sender, now=1, total_usd=10_000)
-    result = hb.run_cycle(store=store, rows=[_row("SOL", 100, 85, 112, qty=60)], sender=sender, now=2, total_usd=10_000)
+    hb.run_cycle(
+        store=store,
+        rows=[_row("SOL", 100, 90, 112, qty=60)],
+        sender=sender,
+        now=1,
+        total_usd=10_000,
+    )
+    result = hb.run_cycle(
+        store=store,
+        rows=[_row("SOL", 100, 85, 112, qty=60)],
+        sender=sender,
+        now=2,
+        total_usd=10_000,
+    )
     assert result["delivery"] == "skipped:not_configured"
     assert store.latest()["entries"][0]["stop_trigger"] == 85
 
 
 def test_failed_send_is_recorded_and_not_counted(store):
     sender = FakeSender(ok=False)
-    hb.run_cycle(store=store, rows=[_row("SOL", 100, 90, 112, qty=60)], sender=sender, now=1, total_usd=10_000)
-    result = hb.run_cycle(store=store, rows=[_row("SOL", 100, 85, 112, qty=60)], sender=sender, now=2, total_usd=10_000)
+    hb.run_cycle(
+        store=store,
+        rows=[_row("SOL", 100, 90, 112, qty=60)],
+        sender=sender,
+        now=1,
+        total_usd=10_000,
+    )
+    result = hb.run_cycle(
+        store=store,
+        rows=[_row("SOL", 100, 85, 112, qty=60)],
+        sender=sender,
+        now=2,
+        total_usd=10_000,
+    )
     assert result["delivery"] == "failed:http400"
     assert store.brief_sent_since(0) == 0
 
 
 def test_outage_keeps_old_levels_and_does_not_replay_alerts(store):
     sender = FakeSender()
-    hb.run_cycle(store=store, rows=[_row("SOL", 96, 95, 112, qty=60)], sender=sender, now=1, total_usd=10_000)
-    hb.run_cycle(store=store, rows=[_row("SOL", 96, 95, 112, qty=60, available=False)], sender=sender, now=2, total_usd=10_000)
+    hb.run_cycle(
+        store=store,
+        rows=[_row("SOL", 96, 95, 112, qty=60)],
+        sender=sender,
+        now=1,
+        total_usd=10_000,
+    )
+    hb.run_cycle(
+        store=store,
+        rows=[_row("SOL", 96, 95, 112, qty=60, available=False)],
+        sender=sender,
+        now=2,
+        total_usd=10_000,
+    )
     kept = store.latest()["entries"][0]
     assert kept["stale"] is True and kept["stop_trigger"] == 95 and kept["as_of"] == 1
-    result = hb.run_cycle(store=store, rows=[_row("SOL", 96, 95, 112, qty=60)], sender=sender, now=3, total_usd=10_000)
+    result = hb.run_cycle(
+        store=store,
+        rows=[_row("SOL", 96, 95, 112, qty=60)],
+        sender=sender,
+        now=3,
+        total_usd=10_000,
+    )
     assert result["changes"] == 0
 
 
 def test_snapshot_meta_keeps_portfolio_total(store):
-    hb.run_cycle(store=store, rows=[_row("SOL", 100, 90, 112)], sender=FakeSender(), now=1, total_usd=12_345)
+    hb.run_cycle(
+        store=store,
+        rows=[_row("SOL", 100, 90, 112)],
+        sender=FakeSender(),
+        now=1,
+        total_usd=12_345,
+    )
     assert store.latest()["meta"]["portfolio_total_usd"] == 12_345
 
 

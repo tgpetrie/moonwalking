@@ -118,11 +118,15 @@ def app_url() -> str:
 def position_tier(value_usd: float | None, share_pct: float | None) -> str:
     value = value_usd or 0.0
     share = share_pct or 0.0
-    if value >= env_float("MW_WATCH_LARGE_USD", DEFAULT_LARGE_USD, 0, 1e9) or share >= env_float(
+    if value >= env_float(
+        "MW_WATCH_LARGE_USD", DEFAULT_LARGE_USD, 0, 1e9
+    ) or share >= env_float(
         "MW_WATCH_LARGE_SHARE_PCT", DEFAULT_LARGE_SHARE_PCT, 0, 100
     ):
         return "large"
-    if value >= env_float("MW_WATCH_MEDIUM_USD", DEFAULT_MEDIUM_USD, 0, 1e9) or share >= env_float(
+    if value >= env_float(
+        "MW_WATCH_MEDIUM_USD", DEFAULT_MEDIUM_USD, 0, 1e9
+    ) or share >= env_float(
         "MW_WATCH_MEDIUM_SHARE_PCT", DEFAULT_MEDIUM_SHARE_PCT, 0, 100
     ):
         return "medium"
@@ -270,7 +274,10 @@ def detect_changes(
         ):
             changes.append({"kind": "near_trim", "symbol": symbol, "entry": entry})
         if both:
-            for kind, key in (("stop_moved", "stop_trigger"), ("trim_moved", "first_trim")):
+            for kind, key in (
+                ("stop_moved", "stop_trigger"),
+                ("trim_moved", "first_trim"),
+            ):
                 change = _moved(prior.get(key), entry.get(key), move)
                 if change is not None:
                     changes.append(
@@ -364,7 +371,9 @@ def describe_change(change: dict[str, Any]) -> str:
         return f"{symbol} stop {direction} {fmt_price(change.get('from'))} to {stop}"
     if kind == "trim_moved":
         direction = "up" if change["change_pct"] > 0 else "down"
-        return f"{symbol} first trim {direction} {fmt_price(change.get('from'))} to {trim}"
+        return (
+            f"{symbol} first trim {direction} {fmt_price(change.get('from'))} to {trim}"
+        )
     if kind == "added":
         if entry.get("available"):
             return f"{symbol} added: stop {stop}, first trim {trim}"
@@ -390,7 +399,14 @@ def brief_message(changes: list[dict[str, Any]], limit: int = MESSAGE_MAX_CHARS)
         line = "• " + html.escape(describe_change(change) + size)
         remaining = len(changes) - index - 1
         more = f"\n…and {remaining} more on the page" if remaining else ""
-        if len(header) + sum(len(x) + 1 for x in lines) + len(line) + len(more) + len(footer) > limit:
+        if (
+            len(header)
+            + sum(len(x) + 1 for x in lines)
+            + len(line)
+            + len(more)
+            + len(footer)
+            > limit
+        ):
             lines.append(f"…and {len(changes) - index} more on the page")
             break
         lines.append(line)
@@ -447,7 +463,9 @@ class HoldingsBriefStore:
                 )
                 columns = {
                     row[1]
-                    for row in conn.execute("PRAGMA table_info(holdings_brief_snapshots)")
+                    for row in conn.execute(
+                        "PRAGMA table_info(holdings_brief_snapshots)"
+                    )
                 }
                 if "meta_json" not in columns:  # databases from the first build
                     conn.execute(
@@ -505,14 +523,21 @@ class HoldingsBriefStore:
             cur = conn.execute(
                 "INSERT INTO holdings_brief_snapshots "
                 "(created_ts, entries_json, changes_json, meta_json) VALUES (?, ?, ?, ?)",
-                (int(now), json.dumps(entries), json.dumps(changes), json.dumps(meta or {})),
+                (
+                    int(now),
+                    json.dumps(entries),
+                    json.dumps(changes),
+                    json.dumps(meta or {}),
+                ),
             )
             conn.commit()
             return int(cur.lastrowid)
         finally:
             conn.close()
 
-    def set_delivery(self, snapshot_id: int, delivery: str, *, now: float | None) -> None:
+    def set_delivery(
+        self, snapshot_id: int, delivery: str, *, now: float | None
+    ) -> None:
         conn = self._connect()
         try:
             conn.execute(
@@ -607,9 +632,7 @@ class HoldingsBriefStore:
             ).fetchall()
         finally:
             conn.close()
-        return [
-            {**dict(row), "urgent": bool(row["urgent"])} for row in rows
-        ]
+        return [{**dict(row), "urgent": bool(row["urgent"])} for row in rows]
 
 
 _STORE: HoldingsBriefStore | None = None

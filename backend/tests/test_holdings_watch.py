@@ -22,7 +22,9 @@ class FakeSender:
         return (True, "sent") if self._ok else (False, "http429")
 
 
-def _entry(symbol="SOL", *, qty=100.0, stop=95.0, trim=112.0, atr_pct=1.0, available=True):
+def _entry(
+    symbol="SOL", *, qty=100.0, stop=95.0, trim=112.0, atr_pct=1.0, available=True
+):
     return {
         "symbol": symbol,
         "available": available,
@@ -61,12 +63,16 @@ def _kinds(events):
 
 def test_quiet_market_gives_no_events():
     tape = hw.PriceTape()
-    events = hw.evaluate([_entry()], {"SOL": 100.0}, tape=tape, now=1000, total_usd=50_000)
+    events = hw.evaluate(
+        [_entry()], {"SOL": 100.0}, tape=tape, now=1000, total_usd=50_000
+    )
     assert events == []
 
 
 def test_large_position_near_stop_is_urgent_look_now():
-    events = hw.evaluate([_entry()], {"SOL": 97.0}, tape=hw.PriceTape(), now=1, total_usd=50_000)
+    events = hw.evaluate(
+        [_entry()], {"SOL": 97.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
+    )
     assert _kinds(events) == ["near_stop"]
     event = events[0]
     assert event["tier"] == "large" and event["urgent"] is True
@@ -77,8 +83,15 @@ def test_large_position_near_stop_is_urgent_look_now():
 
 def test_medium_position_has_a_narrower_band():
     entry = _entry(qty=8)  # $800 of $50k: medium
-    assert hw.evaluate([entry], {"SOL": 97.0}, tape=hw.PriceTape(), now=1, total_usd=50_000) == []
-    events = hw.evaluate([entry], {"SOL": 96.0}, tape=hw.PriceTape(), now=1, total_usd=50_000)
+    assert (
+        hw.evaluate(
+            [entry], {"SOL": 97.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
+        )
+        == []
+    )
+    events = hw.evaluate(
+        [entry], {"SOL": 96.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
+    )
     assert _kinds(events) == ["near_stop"] and events[0]["urgent"] is False
     assert "Heads up" in hw.format_message(events[0])
 
@@ -93,9 +106,13 @@ def test_small_position_alerts_only_on_stop_hit():
 
 
 def test_trim_hit_and_near_trim():
-    events = hw.evaluate([_entry()], {"SOL": 113.0}, tape=hw.PriceTape(), now=1, total_usd=50_000)
+    events = hw.evaluate(
+        [_entry()], {"SOL": 113.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
+    )
     assert _kinds(events) == ["trim_hit"]
-    events = hw.evaluate([_entry()], {"SOL": 110.5}, tape=hw.PriceTape(), now=1, total_usd=50_000)
+    events = hw.evaluate(
+        [_entry()], {"SOL": 110.5}, tape=hw.PriceTape(), now=1, total_usd=50_000
+    )
     assert _kinds(events) == ["near_trim"]
 
 
@@ -114,7 +131,9 @@ def test_sharp_drop_threshold_scales_with_volatility():
         tape = hw.PriceTape()
         for ts in range(0, 301, 10):
             tape.add("SOL", ts, 100.0 - 3.0 * ts / 300)  # -3% over 5 min
-        entry["events"] = _kinds(hw.evaluate([entry], {"SOL": 97.0}, tape=tape, now=300, total_usd=50_000))
+        entry["events"] = _kinds(
+            hw.evaluate([entry], {"SOL": 97.0}, tape=tape, now=300, total_usd=50_000)
+        )
     assert calm["events"] == ["sharp_drop"]
     assert wild["events"] == []  # 3% is ordinary for a coin with 8% hourly ATR
 
@@ -131,7 +150,9 @@ def test_sharp_rise_is_not_urgent():
     tape = hw.PriceTape()
     tape.add("SOL", 0, 100.0)
     tape.add("SOL", 300, 103.0)
-    events = hw.evaluate([_entry(trim=200)], {"SOL": 103.0}, tape=tape, now=300, total_usd=50_000)
+    events = hw.evaluate(
+        [_entry(trim=200)], {"SOL": 103.0}, tape=tape, now=300, total_usd=50_000
+    )
     assert _kinds(events) == ["sharp_rise"] and events[0]["urgent"] is False
 
 
@@ -156,42 +177,83 @@ def test_tape_ignores_repeated_quotes_and_drops_old_samples():
 
 
 def test_volume_spike_uses_tier_multiple():
-    events = hw.evaluate([_entry()], {"SOL": 100.0}, tape=hw.PriceTape(), now=1, total_usd=50_000, volume_ratios={"SOL": 3.5})
+    events = hw.evaluate(
+        [_entry()],
+        {"SOL": 100.0},
+        tape=hw.PriceTape(),
+        now=1,
+        total_usd=50_000,
+        volume_ratios={"SOL": 3.5},
+    )
     assert _kinds(events) == ["volume_spike"]
     assert "3.5× the previous hour" in hw.format_message(events[0])
     medium = _entry(qty=8)
-    assert hw.evaluate([medium], {"SOL": 100.0}, tape=hw.PriceTape(), now=1, total_usd=50_000, volume_ratios={"SOL": 3.5}) == []
+    assert (
+        hw.evaluate(
+            [medium],
+            {"SOL": 100.0},
+            tape=hw.PriceTape(),
+            now=1,
+            total_usd=50_000,
+            volume_ratios={"SOL": 3.5},
+        )
+        == []
+    )
 
 
 def test_live_value_sets_the_tier():
     entry = _entry(qty=60)  # $6,000 at 100, $3,000 at 50
-    events = hw.evaluate([entry], {"SOL": 50.0}, tape=hw.PriceTape(), now=1, total_usd=100_000)
+    events = hw.evaluate(
+        [entry], {"SOL": 50.0}, tape=hw.PriceTape(), now=1, total_usd=100_000
+    )
     assert events[0]["tier"] == "medium" and events[0]["value_usd"] == 3000
 
 
 def test_urgent_events_sort_first():
     entries = [_entry("AAA", qty=8, trim=101), _entry("BBB", qty=1, stop=99)]
-    events = hw.evaluate(entries, {"AAA": 102.0, "BBB": 98.0}, tape=hw.PriceTape(), now=1, total_usd=50_000)
-    assert [(e["symbol"], e["kind"]) for e in events] == [("BBB", "stop_hit"), ("AAA", "trim_hit")]
+    events = hw.evaluate(
+        entries,
+        {"AAA": 102.0, "BBB": 98.0},
+        tape=hw.PriceTape(),
+        now=1,
+        total_usd=50_000,
+    )
+    assert [(e["symbol"], e["kind"]) for e in events] == [
+        ("BBB", "stop_hit"),
+        ("AAA", "trim_hit"),
+    ]
 
 
 def test_cooldown_suppresses_repeats(store):
     sender = FakeSender()
-    event = hw.evaluate([_entry()], {"SOL": 97.0}, tape=hw.PriceTape(), now=1, total_usd=50_000)
-    assert hw.deliver(event, store=store, sender=sender, now=1000)[0]["delivery"] == "sent"
+    event = hw.evaluate(
+        [_entry()], {"SOL": 97.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
+    )
+    assert (
+        hw.deliver(event, store=store, sender=sender, now=1000)[0]["delivery"] == "sent"
+    )
     assert hw.deliver(event, store=store, sender=sender, now=1100) == []
     assert len(sender.sent) == 1
     # after the cooldown the same event may alert again
-    assert hw.deliver(event, store=store, sender=sender, now=1000 + 1801)[0]["delivery"] == "sent"
+    assert (
+        hw.deliver(event, store=store, sender=sender, now=1000 + 1801)[0]["delivery"]
+        == "sent"
+    )
 
 
 def test_escalation_only_when_materially_worse(store):
     sender = FakeSender()
-    first = hw.evaluate([_entry()], {"SOL": 97.0}, tape=hw.PriceTape(), now=1, total_usd=50_000)
+    first = hw.evaluate(
+        [_entry()], {"SOL": 97.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
+    )
     hw.deliver(first, store=store, sender=sender, now=1000)
-    slightly = hw.evaluate([_entry()], {"SOL": 96.8}, tape=hw.PriceTape(), now=1, total_usd=50_000)
+    slightly = hw.evaluate(
+        [_entry()], {"SOL": 96.8}, tape=hw.PriceTape(), now=1, total_usd=50_000
+    )
     assert hw.deliver(slightly, store=store, sender=sender, now=1010) == []
-    much = hw.evaluate([_entry()], {"SOL": 95.8}, tape=hw.PriceTape(), now=1, total_usd=50_000)
+    much = hw.evaluate(
+        [_entry()], {"SOL": 95.8}, tape=hw.PriceTape(), now=1, total_usd=50_000
+    )
     result = hw.deliver(much, store=store, sender=sender, now=1020)
     assert result[0]["delivery"] == "sent"
     assert "worse than the last alert" in sender.sent[-1]
@@ -200,12 +262,33 @@ def test_escalation_only_when_materially_worse(store):
 def test_minor_alerts_respect_daily_cap_but_urgent_do_not(store, monkeypatch):
     monkeypatch.setenv("MW_WATCH_MAX_MINOR_PER_DAY", "1")
     sender = FakeSender()
-    minor_a = hw.evaluate([_entry("AAA", trim=101)], {"AAA": 100.5}, tape=hw.PriceTape(), now=1, total_usd=50_000)
-    minor_b = hw.evaluate([_entry("BBB", trim=101)], {"BBB": 100.5}, tape=hw.PriceTape(), now=1, total_usd=50_000)
-    assert hw.deliver(minor_a, store=store, sender=sender, now=10)[0]["delivery"] == "sent"
-    assert hw.deliver(minor_b, store=store, sender=sender, now=20)[0]["delivery"] == "skipped:daily_cap"
-    urgent = hw.evaluate([_entry("CCC")], {"CCC": 94.0}, tape=hw.PriceTape(), now=1, total_usd=50_000)
-    assert hw.deliver(urgent, store=store, sender=sender, now=30)[0]["delivery"] == "sent"
+    minor_a = hw.evaluate(
+        [_entry("AAA", trim=101)],
+        {"AAA": 100.5},
+        tape=hw.PriceTape(),
+        now=1,
+        total_usd=50_000,
+    )
+    minor_b = hw.evaluate(
+        [_entry("BBB", trim=101)],
+        {"BBB": 100.5},
+        tape=hw.PriceTape(),
+        now=1,
+        total_usd=50_000,
+    )
+    assert (
+        hw.deliver(minor_a, store=store, sender=sender, now=10)[0]["delivery"] == "sent"
+    )
+    assert (
+        hw.deliver(minor_b, store=store, sender=sender, now=20)[0]["delivery"]
+        == "skipped:daily_cap"
+    )
+    urgent = hw.evaluate(
+        [_entry("CCC")], {"CCC": 94.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
+    )
+    assert (
+        hw.deliver(urgent, store=store, sender=sender, now=30)[0]["delivery"] == "sent"
+    )
 
 
 def test_urgent_alerts_have_an_hourly_ceiling(store, monkeypatch):
@@ -213,35 +296,54 @@ def test_urgent_alerts_have_an_hourly_ceiling(store, monkeypatch):
     sender = FakeSender()
     results = []
     for i, sym in enumerate(["AAA", "BBB", "CCC"]):
-        events = hw.evaluate([_entry(sym)], {sym: 94.0}, tape=hw.PriceTape(), now=1, total_usd=50_000)
+        events = hw.evaluate(
+            [_entry(sym)], {sym: 94.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
+        )
         results += hw.deliver(events, store=store, sender=sender, now=100 + i)
-    assert [r["delivery"] for r in results] == ["sent", "sent", "skipped:urgent_hourly_cap"]
+    assert [r["delivery"] for r in results] == [
+        "sent",
+        "sent",
+        "skipped:urgent_hourly_cap",
+    ]
 
 
 def test_unconfigured_sender_records_alert_for_the_page(store):
-    events = hw.evaluate([_entry()], {"SOL": 94.0}, tape=hw.PriceTape(), now=1, total_usd=50_000)
+    events = hw.evaluate(
+        [_entry()], {"SOL": 94.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
+    )
     hw.deliver(events, store=store, sender=FakeSender(configured=False), now=5)
     recent = store.recent_alerts()
-    assert recent[0]["kind"] == "stop_hit" and recent[0]["delivery"] == "skipped:not_configured"
+    assert (
+        recent[0]["kind"] == "stop_hit"
+        and recent[0]["delivery"] == "skipped:not_configured"
+    )
     assert recent[0]["urgent"] is True
 
 
 def test_failed_send_does_not_count_toward_caps(store):
-    events = hw.evaluate([_entry()], {"SOL": 94.0}, tape=hw.PriceTape(), now=1, total_usd=50_000)
+    events = hw.evaluate(
+        [_entry()], {"SOL": 94.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
+    )
     hw.deliver(events, store=store, sender=FakeSender(ok=False), now=5)
     assert store.alerts_sent_since(0, urgent=True) == 0
 
 
 def test_tick_skips_on_stale_prices_and_without_a_brief(store):
     watcher = hw.HoldingsWatcher()
-    assert watcher.tick(store=store, sender=FakeSender(), prices={}, prices_ts=0, now=100) == {"skipped": "prices_stale"}
-    assert watcher.tick(store=store, sender=FakeSender(), prices={}, prices_ts=100, now=100) == {"skipped": "no_brief_yet"}
+    assert watcher.tick(
+        store=store, sender=FakeSender(), prices={}, prices_ts=0, now=100
+    ) == {"skipped": "prices_stale"}
+    assert watcher.tick(
+        store=store, sender=FakeSender(), prices={}, prices_ts=100, now=100
+    ) == {"skipped": "no_brief_yet"}
 
 
 def test_tick_uses_latest_brief_and_total(store):
     store.record([_entry()], [], now=1, meta={"portfolio_total_usd": 50_000})
     watcher = hw.HoldingsWatcher()
     sender = FakeSender()
-    result = watcher.tick(store=store, sender=sender, prices={"SOL": 94.0}, prices_ts=100, now=101)
+    result = watcher.tick(
+        store=store, sender=sender, prices={"SOL": 94.0}, prices_ts=100, now=101
+    )
     assert result["events"] == 1 and result["recorded"][0]["kind"] == "stop_hit"
     assert len(sender.sent) == 1

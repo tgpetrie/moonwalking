@@ -80,7 +80,10 @@ def _post_json(url: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
 class TelegramSender:
     """HTML messages to the single configured chat."""
 
-    def __init__(self, post: Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]] | None = None):
+    def __init__(
+        self,
+        post: Callable[[str, dict[str, Any]], tuple[int, dict[str, Any]]] | None = None,
+    ):
         self._post = post or _post_json
 
     def configured(self) -> bool:

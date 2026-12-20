@@ -27,7 +27,7 @@ def test_reads_only_the_token_line(tmp_path):
     env = tmp_path / ".env"
     env.write_text(
         "OTHER_SECRET=abc\n"
-        "PRIVATE_KEY=\"-----BEGIN\nline\n-----END\"\n"
+        'PRIVATE_KEY="-----BEGIN\nline\n-----END"\n'
         f"MW_TELEGRAM_BOT_TOKEN='{TOKEN}'\n",
         encoding="utf-8",
     )
@@ -36,7 +36,10 @@ def test_reads_only_the_token_line(tmp_path):
 
 
 def test_lists_private_chats_and_ignores_groups():
-    updates = {"ok": True, "result": [_update(-100, "group"), _update(5), _update(5), _update(6)]}
+    updates = {
+        "ok": True,
+        "result": [_update(-100, "group"), _update(5), _update(5), _update(6)],
+    }
     assert helper.private_chat_ids(updates) == [5, 6]
 
 
@@ -62,7 +65,9 @@ def test_asks_for_a_message_when_there_are_no_updates(tmp_path, capsys, monkeypa
 
 def test_several_chats_are_listed_not_guessed(capsys, monkeypatch):
     monkeypatch.setenv("MW_TELEGRAM_BOT_TOKEN", TOKEN)
-    code = helper.main([], fetch=lambda url: {"ok": True, "result": [_update(1), _update(2)]})
+    code = helper.main(
+        [], fetch=lambda url: {"ok": True, "result": [_update(1), _update(2)]}
+    )
     out = capsys.readouterr().out
     assert code == 4 and "MW_TELEGRAM_CHAT_ID=1" not in out and "  2" in out
 

@@ -13993,20 +13993,42 @@ def get_holdings_brief():
                 "cooldown_seconds": holdings_watch.cooldown_seconds(),
                 "sensitivity": holdings_watch.sensitivity(),
                 "tiers": {
-                    "large_usd": holdings_brief.env_float("MW_WATCH_LARGE_USD", holdings_brief.DEFAULT_LARGE_USD, 0, 1e9),
-                    "large_share_pct": holdings_brief.env_float("MW_WATCH_LARGE_SHARE_PCT", holdings_brief.DEFAULT_LARGE_SHARE_PCT, 0, 100),
-                    "medium_usd": holdings_brief.env_float("MW_WATCH_MEDIUM_USD", holdings_brief.DEFAULT_MEDIUM_USD, 0, 1e9),
-                    "medium_share_pct": holdings_brief.env_float("MW_WATCH_MEDIUM_SHARE_PCT", holdings_brief.DEFAULT_MEDIUM_SHARE_PCT, 0, 100),
+                    "large_usd": holdings_brief.env_float(
+                        "MW_WATCH_LARGE_USD", holdings_brief.DEFAULT_LARGE_USD, 0, 1e9
+                    ),
+                    "large_share_pct": holdings_brief.env_float(
+                        "MW_WATCH_LARGE_SHARE_PCT",
+                        holdings_brief.DEFAULT_LARGE_SHARE_PCT,
+                        0,
+                        100,
+                    ),
+                    "medium_usd": holdings_brief.env_float(
+                        "MW_WATCH_MEDIUM_USD", holdings_brief.DEFAULT_MEDIUM_USD, 0, 1e9
+                    ),
+                    "medium_share_pct": holdings_brief.env_float(
+                        "MW_WATCH_MEDIUM_SHARE_PCT",
+                        holdings_brief.DEFAULT_MEDIUM_SHARE_PCT,
+                        0,
+                        100,
+                    ),
                 },
             },
             "thresholds": {
-                "near_stop_pct": {t: r["near_stop_pct"] for t, r in holdings_watch.TIER_RULES.items() if r},
+                "near_stop_pct": {
+                    t: r["near_stop_pct"]
+                    for t, r in holdings_watch.TIER_RULES.items()
+                    if r
+                },
             },
             "delivery": {
                 **telegram_sender.status(),
                 "max_minor_per_day": holdings_watch.max_minor_per_day(),
-                "minor_sent_last_24h": store.alerts_sent_since(now - 86_400, urgent=False),
-                "urgent_sent_last_hour": store.alerts_sent_since(now - 3600, urgent=True),
+                "minor_sent_last_24h": store.alerts_sent_since(
+                    now - 86_400, urgent=False
+                ),
+                "urgent_sent_last_hour": store.alerts_sent_since(
+                    now - 3600, urgent=True
+                ),
             },
             "methodology": {
                 "version": "sell_levels_v1",
@@ -14035,7 +14057,10 @@ def post_holdings_brief_test():
         return jsonify({"ok": False, "detail": "not_configured"}), 409
     store = holdings_brief.get_store()
     now = time.time()
-    if store.alerts_sent_since(now - 86_400, urgent=False) >= holdings_watch.max_minor_per_day():
+    if (
+        store.alerts_sent_since(now - 86_400, urgent=False)
+        >= holdings_watch.max_minor_per_day()
+    ):
         return jsonify({"ok": False, "detail": "daily_cap"}), 429
     ok, detail = telegram_sender.send_test()
     store.record_alert(
@@ -17890,7 +17915,11 @@ _HOLDINGS_BRIEF_THREAD = None
 _HOLDINGS_BRIEF_LOCK = threading.Lock()
 _HOLDINGS_BRIEF_STOP = threading.Event()
 _HOLDINGS_BRIEF_STATE = {"last_run_ts": None, "last_result": None, "next_run_ts": None}
-_HOLDINGS_WATCH_STATE = {"last_tick_ts": None, "last_result": None, "volume_refresh_ts": 0}
+_HOLDINGS_WATCH_STATE = {
+    "last_tick_ts": None,
+    "last_result": None,
+    "volume_refresh_ts": 0,
+}
 
 
 def _holdings_brief_owner_user_id():
@@ -17972,7 +18001,9 @@ def _holdings_brief_rows():
             continue
         symbol = str(holding.get("symbol") or "").upper().split("-")[0]
         price = live.get(symbol)
-        chosen.append({**holding, "price_usd": price if price else holding.get("price_usd")})
+        chosen.append(
+            {**holding, "price_usd": price if price else holding.get("price_usd")}
+        )
     payload = _portfolio_risk_payload(
         chosen,
         source="portfolio",
@@ -18020,7 +18051,9 @@ def _holdings_volume_ratios(entries, now):
     The candle volume cache normally covers only the dashboard's display set,
     so the biggest positions are refreshed here every 5 minutes (at most 20).
     """
-    watched = [e["symbol"] for e in entries if e.get("tier") in ("large", "medium")][:20]
+    watched = [e["symbol"] for e in entries if e.get("tier") in ("large", "medium")][
+        :20
+    ]
     if not watched:
         return {}
     if now - _HOLDINGS_WATCH_STATE["volume_refresh_ts"] >= 300:
@@ -18036,7 +18069,9 @@ def _holdings_volume_ratios(entries, now):
     for row in _get_candle_volume_for_symbols(watched):
         pct = row.get("vol1h_pct_change")
         with _CANDLE_VOLUME_CACHE_LOCK:
-            computed = (_CANDLE_VOLUME_CACHE.get(row["product_id"]) or {}).get("ts_computed", 0)
+            computed = (_CANDLE_VOLUME_CACHE.get(row["product_id"]) or {}).get(
+                "ts_computed", 0
+            )
         if pct is not None and now - computed <= 600:
             ratios[row["symbol"]] = 1.0 + float(pct) / 100.0
     return ratios
@@ -18082,7 +18117,9 @@ def _holdings_brief_loop(stop_event):
     interval = holdings_brief.interval_seconds()
     next_brief = holdings_brief.next_run_ts(time.time(), interval)
     _HOLDINGS_BRIEF_STATE["next_run_ts"] = next_brief
-    watch_every = holdings_brief.env_float("MW_HOLDINGS_WATCH_INTERVAL_SECONDS", 8.0, 2.0, 300.0)
+    watch_every = holdings_brief.env_float(
+        "MW_HOLDINGS_WATCH_INTERVAL_SECONDS", 8.0, 2.0, 300.0
+    )
     while not stop_event.is_set():
         if time.time() >= next_brief:
             _holdings_brief_cycle()
