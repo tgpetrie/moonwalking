@@ -63,11 +63,15 @@ def test_held_ids_keep_the_last_list_when_the_brief_is_unreadable(monkeypatch):
     assert backend_app._held_price_product_ids(now=100.0) == ["SOL-USD"]
 
 
-def _fetch_recorder(monkeypatch):
+def _fetch_recorder(monkeypatch, symbols):
+    """Record fetches of this test's symbols only: other tests' background
+    threads can call the same patched function meanwhile."""
     fetched = []
 
     def fetch(product_id, granularity=60, count=70):
-        fetched.append(product_id.split("-")[0])
+        symbol = product_id.split("-")[0]
+        if symbol in symbols:
+            fetched.append(symbol)
         return None  # no candles: nothing is cached or computed
 
     monkeypatch.setattr(backend_app, "_fetch_coinbase_candles", fetch)
@@ -85,8 +89,8 @@ def test_level_refresh_takes_the_stalest_coins_first(monkeypatch):
     }
     monkeypatch.setattr(backend_app, "_LEVELS_CANDLE_CACHE", cache)
     monkeypatch.setattr(backend_app, "_LEVELS_FETCH_PER_REQUEST", 2)
-    fetched = _fetch_recorder(monkeypatch)
     symbols = {"AAA", "BBB", "ZZZ", "MMM", "QNT"}
+    fetched = _fetch_recorder(monkeypatch, symbols)
 
     backend_app._gather_levels_for_symbols(symbols, {s: 1.0 for s in symbols})
 
@@ -96,11 +100,89 @@ def test_level_refresh_takes_the_stalest_coins_first(monkeypatch):
 def test_background_callers_can_refresh_every_coin(monkeypatch):
     monkeypatch.setattr(backend_app, "_LEVELS_CANDLE_CACHE", {})
     monkeypatch.setattr(backend_app, "_LEVELS_FETCH_PER_REQUEST", 2)
-    fetched = _fetch_recorder(monkeypatch)
     symbols = {f"C{i}" for i in range(7)}
+    fetched = _fetch_recorder(monkeypatch, symbols)
 
     backend_app._gather_levels_for_symbols(
         symbols, {s: 1.0 for s in symbols}, fetch_cap=len(symbols)
     )
 
     assert sorted(fetched) == sorted(symbols)
+
+
+def test_a_slow_brief_never_pauses_the_watch(monkeypatch):
+    import threading
+
+    release = threading.Event()
+    briefs, ticks = [], []
+    stop = threading.Event()
+
+    def cycle(now=None):
+        briefs.append(1)
+        if len(briefs) > 1:  # later briefs are slow
+            release.wait(5)
+
+    def tick(now=None):
+        ticks.append(1)
+        if len(ticks) >= 5:
+            stop.set()
+
+    class Loop:
+        def is_set(self):
+            return stop.is_set()
+
+        def wait(self, seconds):
+            return stop.is_set()
+
+    monkeypatch.setattr(backend_app, "_holdings_brief_cycle", cycle)
+    monkeypatch.setattr(backend_app, "_holdings_watch_tick", tick)
+    monkeypatch.setattr(holdings_brief, "next_run_ts", lambda now, interval: 0)
+    monkeypatch.setenv("MW_HOLDINGS_WATCH_ENABLED", "1")
+    try:
+        backend_app._holdings_brief_loop(Loop())
+    finally:
+        release.set()
+
+    assert len(ticks) == 5  # the watch kept ticking while the brief ran
+    assert len(briefs) == 2  # the startup brief, then one in flight at a time
+
+
+def test_level_refresh_is_paced(monkeypatch):
+    monkeypatch.setattr(backend_app, "_LEVELS_CANDLE_CACHE", {})
+    monkeypatch.setattr(backend_app, "_LEVELS_NEXT_FETCH", [0.0])
+    monkeypatch.setenv("MW_LEVELS_FETCH_RPS", "10")
+    starts = []
+
+    def fetch(product_id, granularity=60, count=70):
+        if product_id.split("-")[0] in symbols:
+            starts.append(backend_app.time.monotonic())
+        return None
+
+    monkeypatch.setattr(backend_app, "_fetch_coinbase_candles", fetch)
+    symbols = {f"C{i}" for i in range(8)}
+
+    backend_app._gather_levels_for_symbols(
+        symbols, {s: 1.0 for s in symbols}, fetch_cap=len(symbols)
+    )
+
+    starts.sort()
+    assert len(starts) == 8
+    # 7 gaps at 10 a second; Windows timers are ~15 ms coarse.
+    assert starts[-1] - starts[0] >= 0.6
+
+
+def test_coins_without_a_price_are_never_fetched(monkeypatch):
+    monkeypatch.setattr(backend_app, "_LEVELS_CANDLE_CACHE", {})
+    fetched = _fetch_recorder(monkeypatch, {"SOL", "EOS"})
+    # Delisted coins reach the brief with no price, so they never enter the map.
+    backend_app._portfolio_risk_payload(
+        [
+            {"symbol": "SOL", "quantity": 1.0, "price_usd": 100.0},
+            {"symbol": "EOS", "quantity": 1.0, "price_usd": None},
+        ],
+        source="portfolio",
+        quote_as_of=backend_app.time.time(),
+        include_chart=False,
+        fetch_all=True,
+    )
+    assert fetched == ["SOL"]

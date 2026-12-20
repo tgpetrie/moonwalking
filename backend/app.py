@@ -1286,6 +1286,27 @@ _LEVELS_GRANULARITY_S = 3600  # 1h candles
 _LEVELS_CANDLE_COUNT = 50  # ~50h swing window
 _LEVELS_FETCH_PER_REQUEST = int(os.environ.get("MW_LEVELS_FETCH_PER_REQUEST", "30"))
 _LEVELS_FETCH_WORKERS = 6
+_LEVELS_PACE_LOCK = threading.Lock()
+_LEVELS_NEXT_FETCH = [0.0]
+
+
+def _levels_fetch_pace():
+    """Space candle requests to ``MW_LEVELS_FETCH_RPS`` (default 5 a second).
+
+    Coinbase allows about 10 public requests a second per IP, shared with the
+    price and holdings feeds, and a 429 here just leaves a coin without levels.
+    """
+    try:
+        rps = float(os.environ.get("MW_LEVELS_FETCH_RPS", "5"))
+    except ValueError:
+        rps = 5.0
+    gap = 1.0 / min(max(rps, 0.5), 10.0)
+    with _LEVELS_PACE_LOCK:
+        now = time.monotonic()
+        start = max(now, _LEVELS_NEXT_FETCH[0])
+        _LEVELS_NEXT_FETCH[0] = start + gap
+    if start > now:
+        time.sleep(start - now)
 
 
 def _gather_positioning_for_symbols(symbols: set, change_by_symbol: dict) -> dict:
@@ -1361,6 +1382,7 @@ def _gather_levels_for_symbols(
 
         def _fetch(sym):
             try:
+                _levels_fetch_pace()
                 candles = _fetch_coinbase_candles(
                     f"{sym}-USD",
                     granularity=_LEVELS_GRANULARITY_S,
@@ -7238,16 +7260,15 @@ def get_coinbase_prices():
             core_max = int(os.environ.get("PRICE_UNIVERSE_CORE_MAX", len(core_ids)))
             core_ids = core_ids[: max(0, min(core_max, sample))]
             # The owner's coins are always priced: the holdings watch and its
-            # stop alerts have no other live price source.
+            # stop alerts have no other live price source. They are never
+            # trimmed; the sample limit only shortens the rotating remainder,
+            # so the set grows past the sample when majors and holdings fill it.
             usd_id_set = set(usd_ids)
-            core_ids = (
-                core_ids
-                + [
-                    pid
-                    for pid in _held_price_product_ids()
-                    if pid in usd_id_set and pid not in core_ids
-                ]
-            )[:sample]
+            core_ids = core_ids + [
+                pid
+                for pid in _held_price_product_ids()
+                if pid in usd_id_set and pid not in core_ids
+            ]
 
             core_set = set(core_ids)
             rest = [pid for pid in usd_ids if pid not in core_set]
@@ -7290,7 +7311,7 @@ def get_coinbase_prices():
 
             final_ids = core_ids + chosen_rest
             if remaining and len(chosen_rest) < remaining:
-                final_ids = (core_ids + rest)[:sample]
+                final_ids = core_ids + rest[: max(0, sample - len(core_ids))]
             product_by_id = {p["id"]: p for p in usd_products if p.get("id")}
             final_products = [
                 product_by_id[pid] for pid in final_ids if pid in product_by_id
@@ -18226,9 +18247,18 @@ def _holdings_brief_loop(stop_event):
     watch_every = holdings_brief.env_float(
         "MW_HOLDINGS_WATCH_INTERVAL_SECONDS", 8.0, 2.0, 300.0
     )
+    cycle = None
     while not stop_event.is_set():
         if time.time() >= next_brief:
-            _holdings_brief_cycle()
+            # A brief refreshes every coin's candles and can take a minute; run
+            # it beside the watch so stop checks never pause, one at a time.
+            if cycle is None or not cycle.is_alive():
+                cycle = threading.Thread(
+                    target=_holdings_brief_cycle,
+                    name="mw-holdings-brief-cycle",
+                    daemon=True,
+                )
+                cycle.start()
             interval = holdings_brief.interval_seconds()
             next_brief = holdings_brief.next_run_ts(time.time(), interval)
             _HOLDINGS_BRIEF_STATE["next_run_ts"] = next_brief

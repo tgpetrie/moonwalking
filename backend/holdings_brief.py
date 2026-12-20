@@ -363,6 +363,44 @@ def carry_forward(
     return kept
 
 
+LEVEL_FIELDS = (
+    "stop_trigger",
+    "stop_limit",
+    "stop_distance_pct",
+    "first_trim",
+    "trim_distance_pct",
+    "support_low",
+    "support_high",
+)
+
+
+def expire_carried(entries: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
+    """Carried levels past ``carry_max_seconds()`` lose their levels.
+
+    The watch reads the latest snapshot between briefs, and briefs can keep
+    skipping (for example while the portfolio is unavailable), so the age
+    limit is enforced here too. Size, price and ATR stay, so move and volume
+    alerts keep working.
+    """
+    oldest = now - carry_max_seconds()
+    kept = []
+    for entry in entries:
+        if (
+            entry.get("stale")
+            and entry.get("available")
+            and (_number(entry.get("as_of")) or 0) < oldest
+        ):
+            entry = {
+                **entry,
+                **dict.fromkeys(LEVEL_FIELDS),
+                "available": False,
+                "stale": False,
+                "reason": "Carried levels expired.",
+            }
+        kept.append(entry)
+    return kept
+
+
 def fmt_price(value: float | None) -> str:
     if value is None:
         return "n/a"

@@ -215,6 +215,22 @@ def test_held_coins_are_always_in_the_price_universe(wire, monkeypatch):
         assert len(prices) == 30
 
 
+def test_held_coins_are_never_trimmed_by_the_sample_limit(wire, monkeypatch):
+    held = [f"H{i:02d}-USD" for i in range(40)]
+    universe = ["BTC-USD", "ETH-USD"] + held + [f"X{i:02d}-USD" for i in range(20)]
+    session = _Session(batch_rows=[_batch_row(p, 1.0) for p in universe])
+    wire(session)
+    monkeypatch.setitem(backend_app.CONFIG, "PRICE_UNIVERSE_SAMPLE_SIZE", 30)
+    monkeypatch.setattr(backend_app, "_held_price_product_ids", lambda: held)
+    monkeypatch.setattr(backend_app, "_PRICE_LAST_SEEN_TS", {})
+
+    prices = backend_app.get_coinbase_prices()
+
+    assert {p.split("-")[0] for p in held} <= set(prices)
+    assert {"BTC", "ETH"} <= set(prices)
+    assert not any(s.startswith("X") for s in prices)  # no room left to rotate
+
+
 def test_parser_keeps_only_online_tradable_rows_and_never_volume(monkeypatch):
     rows = [
         _batch_row("BTC-USD", 58000),
