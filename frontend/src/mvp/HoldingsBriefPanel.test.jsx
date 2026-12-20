@@ -38,6 +38,7 @@ const BRIEF = {
     { created_ts: 1_800_000_000, delivery: "sent", items: [{ kind: "near_stop", symbol: "SOL", text: "SOL 96.00 is 1.0% above its stop 95.00" }] },
   ],
   next_run_ts: 1_800_001_800,
+  freshness: { stale: false, brief_stale: false, price_feed_stale: false, brief_age_seconds: 720, price_feed_age_seconds: 5 },
   thresholds: { near_pct: 2, move_pct: 1 },
   delivery: { configured: true, recipient_last4: "0199", sent_last_24h: 1, max_per_day: 6, missing: [] },
 };
@@ -63,6 +64,27 @@ describe("HoldingsBriefPanel", () => {
     expect(screen.getByText(/SOL 96.00 is 1.0% above its stop/)).toBeInTheDocument();
     expect(screen.getByText(/WhatsApp on · …0199 · 1\/6 today/)).toBeInTheDocument();
     expect(screen.getByText(/not proven to predict anything/i)).toBeInTheDocument();
+  });
+
+  it("shows how old the brief is and does not dim fresh data", async () => {
+    fetchHoldingsBrief.mockResolvedValue(BRIEF);
+    const { container } = render(<HoldingsBriefPanel />);
+    expect(await screen.findByText(/Brief as of .* · 12 min ago · next/)).toBeInTheDocument();
+    expect(container.querySelector(".mw-holdings-brief")).not.toHaveClass("is-stale");
+    expect(screen.queryByText("Stale")).not.toBeInTheDocument();
+  });
+
+  it("dims values and says why when the data goes stale", async () => {
+    fetchHoldingsBrief.mockResolvedValue({
+      ...BRIEF,
+      freshness: { stale: true, brief_stale: true, price_feed_stale: true, brief_age_seconds: 7200, price_feed_age_seconds: 600 },
+    });
+    const { container } = render(<HoldingsBriefPanel />);
+    expect(await screen.findByText("Stale")).toBeInTheDocument();
+    expect(container.querySelector(".mw-holdings-brief")).toHaveClass("is-stale");
+    const note = screen.getByRole("status");
+    expect(note).toHaveTextContent(/later runs were missed/);
+    expect(note).toHaveTextContent(/live price feed last updated 10 min ago/);
   });
 
   it("hides itself for anyone but the owner", async () => {

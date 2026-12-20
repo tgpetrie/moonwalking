@@ -29,6 +29,15 @@ Each cycle is compared with the previous one. Only these **changes** count:
 The Portfolio page (`/app/portfolio`) is the source of truth. It shows the
 latest levels, the time of the next run, recent changes and the WhatsApp status.
 
+The panel says when the brief ran and how long ago ("Brief as of 10:30 ·
+12 min ago · next 11:00"). It also checks freshness every minute. It dims every
+value and explains why when either:
+
+- a half-hourly run was missed (the brief is older than two intervals plus five
+  minutes), or
+- the live price feed on port 5003 has not updated for 2 minutes, the same rule
+  the Risk Board uses for quotes.
+
 WhatsApp messages go out only when a cycle has one of these changes:
 
 - `stop_breached`

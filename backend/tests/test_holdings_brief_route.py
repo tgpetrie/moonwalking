@@ -75,6 +75,25 @@ def test_owner_sees_pending_then_latest_snapshot(api, monkeypatch):
         {"kind": "removed", "symbol": "ETH", "text": "ETH no longer in the brief"}
     ]
     assert payload["methodology"]["outcome_validated"] is False
+    assert payload["freshness"]["brief_stale"] is False
+
+
+def test_freshness_flags_a_stale_brief_and_feed(api, monkeypatch):
+    _sign_in(monkeypatch, owner=True)
+    now = time.time()
+    monkeypatch.setattr(
+        backend_app, "last_current_prices", {"timestamp": now - 600, "data": {}}
+    )
+    api.store.record([{"symbol": "SOL", "available": True}], [], now=now - 3 * 3600)
+    fresh = api.get("/api/holdings-brief").get_json()["freshness"]
+    assert fresh["brief_stale"] is True and fresh["price_feed_stale"] is True
+    assert fresh["stale"] is True
+    assert 590 <= fresh["price_feed_age_seconds"] <= 620
+
+    monkeypatch.setattr(backend_app, "last_current_prices", {"timestamp": now, "data": {}})
+    api.store.record([{"symbol": "SOL", "available": True}], [], now=now - 60)
+    fresh = api.get("/api/holdings-brief").get_json()["freshness"]
+    assert fresh == {**fresh, "brief_stale": False, "price_feed_stale": False, "stale": False}
 
 
 def test_test_send_gates(api, monkeypatch):

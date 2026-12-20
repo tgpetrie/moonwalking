@@ -13932,10 +13932,20 @@ def get_holdings_brief():
     _user, error = _holdings_brief_owner_or_error()
     if error:
         return error
+    from portfolio_risk import timestamp
+
     store = holdings_brief.get_store()
     now = time.time()
     interval = holdings_brief.interval_seconds()
     latest = store.latest()
+    # Freshness: the brief is stale when a cycle was missed (allow one missed
+    # boundary plus 5 minutes); the live feed is stale past 2 minutes, matching
+    # the risk board's quote rule. The page dims values in either case.
+    feed_as_of = timestamp(last_current_prices.get("timestamp"))
+    feed_age = int(now - feed_as_of) if feed_as_of else None
+    feed_stale = feed_age is None or feed_age > 120
+    brief_age = int(now - latest["created_ts"]) if latest else None
+    brief_stale = brief_age is not None and brief_age > 2 * interval + 300
     recent = [
         {
             "created_ts": row["created_ts"],
@@ -13960,6 +13970,15 @@ def get_holdings_brief():
                 else None
             ),
             "recent_changes": recent,
+            "freshness": {
+                "server_now": int(now),
+                "brief_age_seconds": brief_age,
+                "brief_stale": brief_stale,
+                "price_feed_as_of": int(feed_as_of) if feed_as_of else None,
+                "price_feed_age_seconds": feed_age,
+                "price_feed_stale": feed_stale,
+                "stale": brief_stale or feed_stale,
+            },
             "interval_seconds": interval,
             "next_run_ts": _HOLDINGS_BRIEF_STATE.get("next_run_ts")
             or holdings_brief.next_run_ts(now, interval),

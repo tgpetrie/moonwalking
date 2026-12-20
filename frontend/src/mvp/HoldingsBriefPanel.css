@@ -116,3 +116,19 @@
   font-size: 0.7rem;
   color: #ffb347;
 }
+
+.mw-holdings-brief__stale-chip {
+  color: #ff6b6b;
+}
+
+.mw-holdings-brief__stale-note {
+  margin: 10px 0 0;
+  font-size: 0.8rem;
+  color: #ffb347;
+}
+
+/* Stale data: dim every value so nothing reads as current. */
+.mw-holdings-brief.is-stale .mw-holdings-brief__table tbody {
+  opacity: 0.45;
+  filter: grayscale(1);
+}

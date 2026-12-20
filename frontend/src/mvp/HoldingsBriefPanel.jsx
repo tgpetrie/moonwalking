@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { fetchHoldingsBrief, PortfolioApiError, sendHoldingsBriefTest } from "./portfolioApi.js";
 import "./HoldingsBriefPanel.css";
 
-const REFRESH_MS = 5 * 60 * 1000;
+const REFRESH_MS = 60 * 1000;
 
 const TEST_RESULT = {
   sent: "Test message sent. Check WhatsApp.",
@@ -28,6 +28,27 @@ function distance(value) {
 function clock(ts) {
   if (!ts) return "—";
   return new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function ago(seconds) {
+  const s = Number(seconds);
+  if (seconds === null || seconds === undefined || !Number.isFinite(s)) return "";
+  if (s < 90) return "just now";
+  const minutes = Math.round(s / 60);
+  if (minutes < 90) return `${minutes} min ago`;
+  return `${Math.round(minutes / 60)} h ago`;
+}
+
+function staleText(freshness, snapshotTs) {
+  if (!freshness?.stale) return null;
+  const parts = [];
+  if (freshness.brief_stale) parts.push(`the last brief ran at ${clock(snapshotTs)} (${ago(freshness.brief_age_seconds)}) and later runs were missed`);
+  if (freshness.price_feed_stale) {
+    parts.push(freshness.price_feed_age_seconds === null || freshness.price_feed_age_seconds === undefined
+      ? "the live price feed has no data"
+      : `the live price feed last updated ${ago(freshness.price_feed_age_seconds)}`);
+  }
+  return `Data is stale: ${parts.join(", and ")}. Values are dimmed until it recovers.`;
 }
 
 function stopTone(entry, nearPct) {
@@ -87,9 +108,12 @@ export default function HoldingsBriefPanel() {
   const entries = brief?.snapshot?.entries || [];
   const nearPct = Number(brief?.thresholds?.near_pct) || 2;
   const recent = (brief?.recent_changes || []).slice(0, 5);
+  const freshness = brief?.freshness;
+  const stale = Boolean(freshness?.stale);
+  const staleNote = staleText(freshness, brief?.snapshot?.created_ts);
 
   return (
-    <section className="mw-panel mw-holdings-brief" aria-label="Holdings brief">
+    <section className={`mw-panel mw-holdings-brief${stale ? " is-stale" : ""}`} aria-label="Holdings brief">
       <div className="mw-panel__header mw-holdings-brief__header">
         <div>
           <p className="mw-eyebrow">Holdings brief</p>
@@ -97,7 +121,12 @@ export default function HoldingsBriefPanel() {
           <p className="mw-holdings-brief__lede">Watchlist coins you hold. Checked every 30 minutes; WhatsApp only when a level moves or price nears a stop or trim.</p>
         </div>
         <div className="mw-holdings-brief__meta">
-          <span>Updated {clock(brief?.snapshot?.created_ts)} · next {clock(brief?.next_run_ts)}</span>
+          <span className="mw-holdings-brief__asof">
+            Brief as of {clock(brief?.snapshot?.created_ts)}
+            {brief?.snapshot ? ` · ${ago(freshness?.brief_age_seconds)}` : ""}
+            {" · "}next {clock(brief?.next_run_ts)}
+          </span>
+          {stale ? <span className="mw-status-chip mw-holdings-brief__stale-chip">Stale</span> : null}
           <DeliveryChip delivery={brief?.delivery} />
           {brief?.delivery?.configured ? (
             <button type="button" className="mw-button mw-button--ghost" disabled={testState?.busy} onClick={onTest}>
@@ -111,6 +140,7 @@ export default function HoldingsBriefPanel() {
         <p className={testState.ok ? "mw-auth-feedback" : "mw-auth-feedback mw-auth-feedback--error"}>{testState.text}</p>
       ) : null}
       {error ? <p className="mw-auth-feedback mw-auth-feedback--error">{error}</p> : null}
+      {staleNote ? <p className="mw-holdings-brief__stale-note" role="status">{staleNote}</p> : null}
 
       {!brief ? (
         <p className="mw-holdings-brief__empty">Loading the holdings brief…</p>
