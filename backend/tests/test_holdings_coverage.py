@@ -186,3 +186,23 @@ def test_coins_without_a_price_are_never_fetched(monkeypatch):
         fetch_all=True,
     )
     assert fetched == ["SOL"]
+
+
+def test_failed_coins_queue_behind_coins_with_data(monkeypatch):
+    now = backend_app.time.time()
+    monkeypatch.setattr(
+        backend_app,
+        "_LEVELS_CANDLE_CACHE",
+        {"OLD-USD": {"candles": [[0, 1, 1, 1, 1, 1]], "ts": now - 3_600}},
+    )
+    monkeypatch.setattr(backend_app, "_LEVELS_FETCH_FAILED_TS", {})
+    symbols = {"DEAD", "OLD", "NEW"}
+    fetched = _fetch_recorder(monkeypatch, symbols)
+    prices = {s: 1.0 for s in symbols}
+
+    backend_app._gather_levels_for_symbols({"DEAD"}, prices, fetch_cap=1)
+    assert fetched == ["DEAD"]  # never tried: first in line
+    fetched.clear()
+
+    backend_app._gather_levels_for_symbols(symbols, prices, fetch_cap=2)
+    assert sorted(fetched) == ["NEW", "OLD"]  # the failed coin waits its turn

@@ -1287,6 +1287,10 @@ _LEVELS_CANDLE_COUNT = 50  # ~50h swing window
 _LEVELS_FETCH_PER_REQUEST = int(os.environ.get("MW_LEVELS_FETCH_PER_REQUEST", "30"))
 _LEVELS_FETCH_WORKERS = 6
 _LEVELS_PACE_LOCK = threading.Lock()
+# When each symbol last failed to return candles (delisted, outage). A failed
+# coin queues behind every coin that has data, so dead products never take the
+# front slots of a capped refresh.
+_LEVELS_FETCH_FAILED_TS: dict = {}
 _LEVELS_NEXT_FETCH = [0.0]
 
 
@@ -1370,7 +1374,11 @@ def _gather_levels_for_symbols(
             if cached and (now - cached.get("ts", 0)) < _LEVELS_CANDLE_TTL_S:
                 fresh_candles[sym] = cached.get("candles")
             else:
-                to_fetch.append((float(cached.get("ts", 0)) if cached else 0.0, sym))
+                last_try = max(
+                    float(cached.get("ts", 0)) if cached else 0.0,
+                    _LEVELS_FETCH_FAILED_TS.get(product_id, 0.0),
+                )
+                to_fetch.append((last_try, sym))
 
     # Cap new network work per request; the rest warm up on later refreshes.
     # Stalest first: alphabetical order starved the end of the alphabet.
@@ -1395,12 +1403,16 @@ def _gather_levels_for_symbols(
 
         with ThreadPoolExecutor(max_workers=_LEVELS_FETCH_WORKERS) as pool:
             for sym, candles in pool.map(_fetch, to_fetch):
-                if candles:
-                    with _LEVELS_CANDLE_LOCK:
+                with _LEVELS_CANDLE_LOCK:
+                    if candles:
                         _LEVELS_CANDLE_CACHE[f"{sym}-USD"] = {
                             "candles": candles,
                             "ts": time.time(),
                         }
+                        _LEVELS_FETCH_FAILED_TS.pop(f"{sym}-USD", None)
+                    else:
+                        _LEVELS_FETCH_FAILED_TS[f"{sym}-USD"] = time.time()
+                if candles:
                     fresh_candles[sym] = candles
 
     levels: dict = {}
