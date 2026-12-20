@@ -9,7 +9,18 @@ import {
   saveManualCostBasis,
 } from "./portfolioApi.js";
 
-vi.mock("./portfolioApi.js", () => ({
+vi.mock("./portfolioApi.js", () => {
+  class PortfolioApiError extends Error {
+    constructor(message, status) {
+      super(message);
+      this.status = status;
+    }
+  }
+  return {
+  PortfolioApiError,
+  // The holdings brief is owner-only; these page tests run as a non-owner.
+  fetchHoldingsBrief: vi.fn(() => Promise.reject(new PortfolioApiError("forbidden", 403))),
+  sendHoldingsBriefTest: vi.fn(),
   fetchPortfolio: vi.fn(),
   fetchPortfolioIntel: vi.fn(),
   fetchPortfolioMarketContext: vi.fn(),
@@ -18,7 +29,8 @@ vi.mock("./portfolioApi.js", () => ({
   disconnectCoinbaseOAuth: vi.fn(),
   saveManualCostBasis: vi.fn(),
   deleteManualCostBasis: vi.fn(),
-}));
+  };
+});
 
 describe("PortfolioModePage", () => {
   beforeEach(() => {
