@@ -45,7 +45,7 @@ function LegacyDashboardApp() {
     <DataProvider>
       <WatchlistProvider>
         <IntelligenceBridge>
-          {/* The stencil URL lives on the stage so each board row can paint its own slice of it. */}
+          {/* One background rabbit; hovered board rows brighten the part behind them (bhabit-alignment.css). */}
           <div className="bh-legacy-stage" style={{ "--bh-rabbit-stencil": `url(${bhabitRabbitStencil})` }}>
             <div className="bh-page-backdrop" aria-hidden="true" />
             <div className="bh-rabbit-stencil" aria-hidden="true" data-testid="bh-rabbit-stencil" />

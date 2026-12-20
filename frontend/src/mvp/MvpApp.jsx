@@ -11,6 +11,9 @@ import PortfolioModePage from "./PortfolioModePage.jsx";
 import PortfolioRiskBoard from "../components/PortfolioRiskBoard.jsx";
 import AgentsPage from "./AgentsPage.jsx";
 import ScorecardRedesignPage from "../components/ScorecardRedesignPage.jsx";
+import bhabitWordmark from "../assets/brand/bhabit-wordmark.svg";
+import moonRabbitMark from "../assets/brand/moon-rabbit-mark.svg";
+import bhabitRabbitStencil from "../assets/brand/moon-rabbit-silhouette.svg";
 import "../styles/mvp-shell.css";
 
 const APP_DASHBOARD_PATH = "/app/dashboard";
@@ -578,6 +581,19 @@ function AppLink({ to, navigate, className, children, accent = false, external =
   );
 }
 
+/* Same lockup as the live board header; styles live in bhabit-alignment.css. */
+function BhabitBrand() {
+  return (
+    <a className="bh-brand" href="/" aria-label="BHABIT home">
+      <img className="bh-brand__mark" src={moonRabbitMark} alt="" width="28" height="28" />
+      <span className="bh-brand__lockup">
+        <img className="bh-brand__wordmark" src={bhabitWordmark} alt="" />
+        <span className="bh-brand__tagline">Profit Buying Impulse</span>
+      </span>
+    </a>
+  );
+}
+
 function PublicHeader({ navigate, session, currentPath }) {
   const navItems = [
     { label: "Live Board", to: "/" },
@@ -587,12 +603,7 @@ function PublicHeader({ navigate, session, currentPath }) {
 
   return (
     <header className="mw-public-header">
-      <div className="mw-logo-lockup">
-        <AppLink to="/" navigate={navigate} className="mw-logo-link">
-          <span className="mw-logo-mark">M</span>
-          <span className="mw-logo-type">Moonwalking</span>
-        </AppLink>
-      </div>
+      <BhabitBrand />
       <nav className="mw-public-nav" aria-label="Primary">
         {navItems.map((item) => (
           <a
@@ -653,10 +664,7 @@ function PublicHeader({ navigate, session, currentPath }) {
 function PublicFooter() {
   return (
     <footer className="mw-public-footer">
-      <div className="mw-footer-brand">
-        <span className="mw-logo-mark">M</span>
-        <span>Moonwalking</span>
-      </div>
+      <BhabitBrand />
       <div className="mw-footer-links">
         <a href="/">Live Board</a>
         <a href="/login">Login</a>
@@ -674,7 +682,7 @@ function HomePage({ navigate }) {
           <p className="mw-eyebrow">Account-backed watchlists for a live market workflow</p>
           <h1>Access your watchlists anywhere</h1>
           <p className="mw-hero-text">
-            Create an account, save watchlists to your Moonwalking server, and pick up
+            Create an account, save watchlists to your BHABIT account, and pick up
             where you left off from another connected browser.
           </p>
           <div className="mw-hero-actions">
@@ -833,12 +841,11 @@ function AuthPage({ mode, navigate, onSubmit, isSubmitting = false, errorMessage
   return (
     <section className="mw-auth-layout">
       <div className="mw-auth-card">
-        <p className="mw-eyebrow">{isSignup ? "Create your account" : "Welcome back"}</p>
-        <h1>{isSignup ? "Save watchlists to your Moonwalking account." : "Return to your dashboard."}</h1>
-        <p>
+        <h1>{isSignup ? "Create your account" : "Log in"}</h1>
+        <p className="mw-auth-intro">
           {isSignup
-            ? "Sign up, then move straight into the live board and saved watchlists."
-            : "Log in to load the watchlists saved to your account on this Moonwalking server."}
+            ? "Save your watchlists and open them on any device."
+            : "Open your saved watchlists and portfolio."}
         </p>
         <form className="mw-auth-form" onSubmit={handleSubmit}>
           {isSignup ? (
@@ -858,6 +865,7 @@ function AuthPage({ mode, navigate, onSubmit, isSubmitting = false, errorMessage
             <input
               type="email"
               placeholder="jane@example.com"
+              autoComplete="email"
               value={formState.email}
               onChange={handleChange("email")}
               required
@@ -868,6 +876,7 @@ function AuthPage({ mode, navigate, onSubmit, isSubmitting = false, errorMessage
             <input
               type="password"
               placeholder="Enter your password"
+              autoComplete={isSignup ? "new-password" : "current-password"}
               value={formState.password}
               onChange={handleChange("password")}
               required
@@ -879,6 +888,7 @@ function AuthPage({ mode, navigate, onSubmit, isSubmitting = false, errorMessage
               <input
                 type="password"
                 placeholder="Confirm your password"
+                autoComplete="new-password"
                 value={formState.confirmPassword}
                 onChange={handleChange("confirmPassword")}
                 required
@@ -940,19 +950,6 @@ function AuthPage({ mode, navigate, onSubmit, isSubmitting = false, errorMessage
           )}
         </div>
       </div>
-
-      <aside className="mw-auth-side">
-        <article className="mw-surface">
-          <span className="mw-surface__eyebrow">Core value</span>
-          <h3>Watchlists tied to your account</h3>
-          <p>Your saved assets follow your login across browsers connected to this server.</p>
-        </article>
-        <article className="mw-surface">
-          <span className="mw-surface__eyebrow">Product loop</span>
-          <h3>Live signals become saved context</h3>
-          <p>Move from the real-time board to persistent tracking without losing your baseline.</p>
-        </article>
-      </aside>
     </section>
   );
 }
@@ -987,9 +984,8 @@ function ForgotPasswordPage({ navigate }) {
   return (
     <section className="mw-auth-layout">
       <div className="mw-auth-card">
-        <p className="mw-eyebrow">Account recovery</p>
-        <h1>Reset your Moonwalking password.</h1>
-        <p>
+        <h1>Reset your password</h1>
+        <p className="mw-auth-intro">
           Enter the email on your account and we will send a link for choosing a new
           password. The link expires in 30 minutes.
         </p>
@@ -1009,6 +1005,7 @@ function ForgotPasswordPage({ navigate }) {
             <input
               type="email"
               placeholder="jane@example.com"
+              autoComplete="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               required
@@ -1034,18 +1031,6 @@ function ForgotPasswordPage({ navigate }) {
           </p>
         </div>
       </div>
-      <aside className="mw-auth-side">
-        <article className="mw-surface">
-          <span className="mw-surface__eyebrow">Why the wording</span>
-          <h3>We never confirm whether an email is registered</h3>
-          <p>The same response comes back either way, so nobody can probe for accounts.</p>
-        </article>
-        <article className="mw-surface">
-          <span className="mw-surface__eyebrow">Single use</span>
-          <h3>Each link works once</h3>
-          <p>Requesting a new link retires the previous one immediately.</p>
-        </article>
-      </aside>
     </section>
   );
 }
@@ -1109,8 +1094,7 @@ function ResetPasswordPage({ navigate }) {
   return (
     <section className="mw-auth-layout">
       <div className="mw-auth-card">
-        <p className="mw-eyebrow">Account recovery</p>
-        <h1>Choose a new password.</h1>
+        <h1>Choose a new password</h1>
 
         {tokenState === "checking" ? <p>Checking your reset link...</p> : null}
 
@@ -1149,6 +1133,7 @@ function ResetPasswordPage({ navigate }) {
                 <input
                   type="password"
                   placeholder="Enter a new password"
+                  autoComplete="new-password"
                   value={formState.password}
                   onChange={handleChange("password")}
                   minLength={8}
@@ -1160,6 +1145,7 @@ function ResetPasswordPage({ navigate }) {
                 <input
                   type="password"
                   placeholder="Re-enter the new password"
+                  autoComplete="new-password"
                   value={formState.confirmPassword}
                   onChange={handleChange("confirmPassword")}
                   minLength={8}
@@ -1180,18 +1166,6 @@ function ResetPasswordPage({ navigate }) {
           </>
         ) : null}
       </div>
-      <aside className="mw-auth-side">
-        <article className="mw-surface">
-          <span className="mw-surface__eyebrow">Session safety</span>
-          <h3>Other sessions are signed out</h3>
-          <p>Changing your password retires every cookie issued before the reset.</p>
-        </article>
-        <article className="mw-surface">
-          <span className="mw-surface__eyebrow">Stored safely</span>
-          <h3>Your password is hashed, never stored plainly</h3>
-          <p>Reset links are held only as digests, so the database never carries a usable link.</p>
-        </article>
-      </aside>
     </section>
   );
 }
@@ -1221,11 +1195,7 @@ function MemberShell({
     <div className="mw-member-shell">
       <aside className="mw-sidebar">
         <div className="mw-sidebar__brand">
-          <span className="mw-logo-mark">M</span>
-          <div>
-            <strong>Moonwalking</strong>
-            <span>Account workspace</span>
-          </div>
+          <BhabitBrand />
         </div>
 
         <div className="mw-user-card">
@@ -2496,7 +2466,18 @@ export default function MvpApp() {
 
   return (
     <div className="mw-app">
-      <div className="mw-background-layer" aria-hidden="true" />
+      {isPublicRoute ? (
+        <>
+          <div className="bh-page-backdrop" aria-hidden="true" />
+          <div
+            className="bh-rabbit-stencil"
+            style={{ "--bh-rabbit-stencil": `url(${bhabitRabbitStencil})` }}
+            aria-hidden="true"
+          />
+        </>
+      ) : (
+        <div className="mw-background-layer" aria-hidden="true" />
+      )}
       {isPublicRoute ? (
         <div className="mw-public-shell">
           <PublicHeader navigate={navigate} session={session} currentPath={pathname} />
