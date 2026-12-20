@@ -1286,6 +1286,31 @@ _LEVELS_GRANULARITY_S = 3600  # 1h candles
 _LEVELS_CANDLE_COUNT = 50  # ~50h swing window
 _LEVELS_FETCH_PER_REQUEST = int(os.environ.get("MW_LEVELS_FETCH_PER_REQUEST", "30"))
 _LEVELS_FETCH_WORKERS = 6
+_LEVELS_PACE_LOCK = threading.Lock()
+# When each symbol last failed to return candles (delisted, outage). A failed
+# coin queues behind every coin that has data, so dead products never take the
+# front slots of a capped refresh.
+_LEVELS_FETCH_FAILED_TS: dict = {}
+_LEVELS_NEXT_FETCH = [0.0]
+
+
+def _levels_fetch_pace():
+    """Space candle requests to ``MW_LEVELS_FETCH_RPS`` (default 5 a second).
+
+    Coinbase allows about 10 public requests a second per IP, shared with the
+    price and holdings feeds, and a 429 here just leaves a coin without levels.
+    """
+    try:
+        rps = float(os.environ.get("MW_LEVELS_FETCH_RPS", "5"))
+    except ValueError:
+        rps = 5.0
+    gap = 1.0 / min(max(rps, 0.5), 10.0)
+    with _LEVELS_PACE_LOCK:
+        now = time.monotonic()
+        start = max(now, _LEVELS_NEXT_FETCH[0])
+        _LEVELS_NEXT_FETCH[0] = start + gap
+    if start > now:
+        time.sleep(start - now)
 
 
 def _gather_positioning_for_symbols(symbols: set, change_by_symbol: dict) -> dict:
@@ -1322,14 +1347,16 @@ def _gather_positioning_for_symbols(symbols: set, change_by_symbol: dict) -> dic
 
 
 def _gather_levels_for_symbols(
-    symbols: set, price_by_symbol: dict, *, include_chart=False
+    symbols: set, price_by_symbol: dict, *, include_chart=False, fetch_cap=None
 ) -> dict:
     """Return {SYMBOL: levels_dict} for held symbols, computed from cached candles.
 
     Fetches missing/stale candles on demand with bounded concurrency, capped per
     request so a large portfolio warms the cache progressively rather than firing
     dozens of calls at once. Symbols still cold this request simply get no levels
-    yet (the card renders without them).
+    yet (the card renders without them). Never-fetched and oldest entries go
+    first, so every coin is refreshed in turn; ``fetch_cap`` overrides the
+    per-request cap for background callers that need every coin.
     """
     try:
         from position_levels import compute_levels
@@ -1338,7 +1365,7 @@ def _gather_levels_for_symbols(
 
     now = time.time()
     fresh_candles: dict = {}
-    to_fetch: list[str] = []
+    to_fetch: list[tuple[float, str]] = []
 
     with _LEVELS_CANDLE_LOCK:
         for sym in sorted(symbols):
@@ -1347,16 +1374,23 @@ def _gather_levels_for_symbols(
             if cached and (now - cached.get("ts", 0)) < _LEVELS_CANDLE_TTL_S:
                 fresh_candles[sym] = cached.get("candles")
             else:
-                to_fetch.append(sym)
+                last_try = max(
+                    float(cached.get("ts", 0)) if cached else 0.0,
+                    _LEVELS_FETCH_FAILED_TS.get(product_id, 0.0),
+                )
+                to_fetch.append((last_try, sym))
 
     # Cap new network work per request; the rest warm up on later refreshes.
-    to_fetch = to_fetch[:_LEVELS_FETCH_PER_REQUEST]
+    # Stalest first: alphabetical order starved the end of the alphabet.
+    cap = _LEVELS_FETCH_PER_REQUEST if fetch_cap is None else max(0, int(fetch_cap))
+    to_fetch = [sym for _, sym in sorted(to_fetch)[:cap]]
 
     if to_fetch:
         from concurrent.futures import ThreadPoolExecutor
 
         def _fetch(sym):
             try:
+                _levels_fetch_pace()
                 candles = _fetch_coinbase_candles(
                     f"{sym}-USD",
                     granularity=_LEVELS_GRANULARITY_S,
@@ -1369,12 +1403,16 @@ def _gather_levels_for_symbols(
 
         with ThreadPoolExecutor(max_workers=_LEVELS_FETCH_WORKERS) as pool:
             for sym, candles in pool.map(_fetch, to_fetch):
-                if candles:
-                    with _LEVELS_CANDLE_LOCK:
+                with _LEVELS_CANDLE_LOCK:
+                    if candles:
                         _LEVELS_CANDLE_CACHE[f"{sym}-USD"] = {
                             "candles": candles,
                             "ts": time.time(),
                         }
+                        _LEVELS_FETCH_FAILED_TS.pop(f"{sym}-USD", None)
+                    else:
+                        _LEVELS_FETCH_FAILED_TS[f"{sym}-USD"] = time.time()
+                if candles:
                     fresh_candles[sym] = candles
 
     levels: dict = {}
@@ -7233,6 +7271,16 @@ def get_coinbase_prices():
             core_ids = [pid for pid in major_coins if pid in usd_ids]
             core_max = int(os.environ.get("PRICE_UNIVERSE_CORE_MAX", len(core_ids)))
             core_ids = core_ids[: max(0, min(core_max, sample))]
+            # The owner's coins are always priced: the holdings watch and its
+            # stop alerts have no other live price source. They are never
+            # trimmed; the sample limit only shortens the rotating remainder,
+            # so the set grows past the sample when majors and holdings fill it.
+            usd_id_set = set(usd_ids)
+            core_ids = core_ids + [
+                pid
+                for pid in _held_price_product_ids()
+                if pid in usd_id_set and pid not in core_ids
+            ]
 
             core_set = set(core_ids)
             rest = [pid for pid in usd_ids if pid not in core_set]
@@ -7275,7 +7323,7 @@ def get_coinbase_prices():
 
             final_ids = core_ids + chosen_rest
             if remaining and len(chosen_rest) < remaining:
-                final_ids = (core_ids + rest)[:sample]
+                final_ids = core_ids + rest[: max(0, sample - len(core_ids))]
             product_by_id = {p["id"]: p for p in usd_products if p.get("id")}
             final_products = [
                 product_by_id[pid] for pid in final_ids if pid in product_by_id
@@ -13836,7 +13884,9 @@ def get_portfolio_risk_levels():
     return response
 
 
-def _portfolio_risk_payload(holdings, *, source, quote_as_of, include_chart=True):
+def _portfolio_risk_payload(
+    holdings, *, source, quote_as_of, include_chart=True, fetch_all=False
+):
     from portfolio_risk import build_risk_board, normalize_holdings
 
     holdings = normalize_holdings(holdings, positions=source == "portfolio")
@@ -13849,8 +13899,9 @@ def _portfolio_risk_payload(holdings, *, source, quote_as_of, include_chart=True
     levels = {}
     if 0 < quote_as_of <= now + 30 and now - quote_as_of <= 120:
         try:
+            extra = {"fetch_cap": len(price_map)} if fetch_all else {}
             levels = _gather_levels_for_symbols(
-                set(price_map), price_map, include_chart=include_chart
+                set(price_map), price_map, include_chart=include_chart, **extra
             )
         except Exception:
             logging.exception("Portfolio risk candle batch unavailable")
@@ -17981,6 +18032,41 @@ def _holdings_brief_owner_user_id():
     return row[0] if row else None
 
 
+_HELD_PRICE_CACHE = {"ts": 0.0, "ids": []}
+_HELD_PRICE_TTL_S = 60.0
+
+
+def _held_price_product_ids(now=None):
+    """``SYMBOL-USD`` ids of the coins in the latest holdings brief.
+
+    Read at most once a minute; an empty list when the brief is off, empty or
+    unreadable, so the price fetch never fails because of it.
+    """
+    now = float(now if now is not None else time.time())
+    if now - _HELD_PRICE_CACHE["ts"] < _HELD_PRICE_TTL_S:
+        return _HELD_PRICE_CACHE["ids"]
+    ids = []
+    if os.environ.get("MW_PRICE_HELD_COINS", "1").lower() not in ("0", "false", "no"):
+        try:
+            import holdings_brief
+
+            store = holdings_brief.get_store()
+            # Never create a brief database just to read it.
+            latest = store.latest() if store.db_path.exists() else None
+            ids = sorted(
+                {
+                    f"{e['symbol']}-USD"
+                    for e in (latest or {}).get("entries") or []
+                    if re.fullmatch(r"[A-Z0-9]{1,20}", str(e.get("symbol") or ""))
+                }
+            )
+        except Exception:
+            logging.debug("held coins unavailable for pricing", exc_info=True)
+            ids = _HELD_PRICE_CACHE["ids"]
+    _HELD_PRICE_CACHE.update(ts=now, ids=ids)
+    return ids
+
+
 def _live_price_map():
     prices = (
         last_current_prices.get("data")
@@ -18049,6 +18135,8 @@ def _holdings_brief_rows():
         source="portfolio",
         quote_as_of=timestamp(last_current_prices.get("timestamp")),
         include_chart=False,
+        # The half-hourly brief runs in the background: refresh every coin.
+        fetch_all=True,
     )
     summary = snapshot.get("summary") or {}
     return {
@@ -18171,9 +18259,18 @@ def _holdings_brief_loop(stop_event):
     watch_every = holdings_brief.env_float(
         "MW_HOLDINGS_WATCH_INTERVAL_SECONDS", 8.0, 2.0, 300.0
     )
+    cycle = None
     while not stop_event.is_set():
         if time.time() >= next_brief:
-            _holdings_brief_cycle()
+            # A brief refreshes every coin's candles and can take a minute; run
+            # it beside the watch so stop checks never pause, one at a time.
+            if cycle is None or not cycle.is_alive():
+                cycle = threading.Thread(
+                    target=_holdings_brief_cycle,
+                    name="mw-holdings-brief-cycle",
+                    daemon=True,
+                )
+                cycle.start()
             interval = holdings_brief.interval_seconds()
             next_brief = holdings_brief.next_run_ts(time.time(), interval)
             _HOLDINGS_BRIEF_STATE["next_run_ts"] = next_brief

@@ -689,7 +689,9 @@ class HoldingsWatcher:
                     else "prices_stale"
                 )
             }
-        entries, prices = feed.merge(latest["entries"], prices, prices_ts, now)
+        entries, prices = feed.merge(
+            hb.expire_carried(latest["entries"], now), prices, prices_ts, now
+        )
         if not prices and not any(
             e.get("product_status") not in (None, "online") for e in entries
         ):

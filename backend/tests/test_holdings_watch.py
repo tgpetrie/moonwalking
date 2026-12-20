@@ -349,6 +349,39 @@ def test_tick_uses_latest_brief_and_total(store):
     assert len(sender.sent) == 1
 
 
+def test_tick_ignores_expired_carried_levels_but_keeps_moves(store, monkeypatch):
+    monkeypatch.setenv("MW_HOLDINGS_BRIEF_CARRY_MAX_SECONDS", "3600")
+    carried = dict(_entry(), stale=True, as_of=1_000)
+    store.record([carried], [], now=1_000, meta={"portfolio_total_usd": 50_000})
+    sender = FakeSender()
+
+    within = hw.HoldingsWatcher().tick(
+        store=store, sender=sender, prices={"SOL": 94.0}, prices_ts=4_590, now=4_600
+    )
+    assert within["recorded"][0]["kind"] == "stop_hit"
+
+    watcher = hw.HoldingsWatcher()
+    watcher.tape.add("SOL", 4_610, 100.0)
+    late = watcher.tick(
+        store=store, sender=sender, prices={"SOL": 80.0}, prices_ts=4_900, now=4_910
+    )
+    kinds = {r["kind"] for r in late["recorded"]}
+    assert "stop_hit" not in kinds and "near_stop" not in kinds
+    assert "sharp_drop" in kinds  # non-level alerts still fire
+
+
+def test_expire_carried_only_touches_old_carried_levels(monkeypatch):
+    monkeypatch.setenv("MW_HOLDINGS_BRIEF_CARRY_MAX_SECONDS", "3600")
+    fresh = dict(_entry("SOL"), as_of=1_000)
+    carried = dict(_entry("ETH"), stale=True, as_of=1_000)
+    recent = dict(_entry("BTC"), stale=True, as_of=4_000)
+    out = {e["symbol"]: e for e in hb.expire_carried([fresh, carried, recent], 5_000)}
+    assert out["SOL"] == fresh and out["BTC"] == recent
+    assert out["ETH"]["available"] is False and out["ETH"]["stop_trigger"] is None
+    assert out["ETH"]["quantity"] == carried["quantity"]
+    assert out["ETH"]["atr_pct"] == carried["atr_pct"]
+
+
 def test_alert_explains_why_in_a_folded_block():
     events = hw.evaluate(
         [_entry()], {"SOL": 97.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
