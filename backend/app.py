@@ -16551,8 +16551,40 @@ def mw_build_volume_snapshot(candle_volume_cache=None):
     return out
 
 
+class _StepTimer:
+    """Log where one slow cycle spent its time, step by step.
+
+    Silent unless the whole cycle takes at least MW_STEP_TIMING_LOG_S seconds
+    (default 2), so a healthy loop adds no log lines.
+    """
+
+    def __init__(self, name):
+        self.name = name
+        self._start = self._last = time.monotonic()
+        self._steps = []
+
+    def mark(self, label):
+        now = time.monotonic()
+        self._steps.append((label, now - self._last))
+        self._last = now
+
+    def finish(self):
+        total = time.monotonic() - self._start
+        try:
+            threshold = float(os.environ.get("MW_STEP_TIMING_LOG_S", "2"))
+        except ValueError:
+            threshold = 2.0
+        if total >= threshold:
+            parts = " ".join(
+                f"{label}={secs:.2f}s" for label, secs in self._steps if secs >= 0.05
+            )
+            logging.info("%s timing: total=%.2fs %s", self.name, total, parts)
+        return total
+
+
 def _compute_snapshots_from_cache():
     """Recompute snapshots using existing cached prices (fast, no network calls)."""
+    _t = _StepTimer("snapshot")
     try:
         # Throttle heavy snapshot work (volume banners/candles). The compute loop
         # runs frequently (e.g. every ~8s); keeping this function lightweight is
@@ -16584,6 +16616,7 @@ def _compute_snapshots_from_cache():
             except Exception as e:
                 logging.debug(f"Snapshot 1m recompute skipped: {e}")
 
+        _t.mark("price_tables")
         # Build component snapshots
         try:
             g1m = (
@@ -16739,6 +16772,7 @@ def _compute_snapshots_from_cache():
             except Exception:
                 banner_1h_volume = None
 
+        _t.mark("components_banners")
         # Candle volume snapshot (heaviest: involves per-symbol volume cache reads)
         display_symbols = set()
         try:
@@ -16779,6 +16813,7 @@ def _compute_snapshots_from_cache():
             logging.debug(f"Candle snapshot skip: {e}")
             volume_1h_candles = None
 
+        _t.mark("candle_volume")
         # 1h volume movers snapshot (SQLite-backed): compute in background only
         volume1h_snapshot = None
         if do_heavy:
@@ -16864,6 +16899,7 @@ def _compute_snapshots_from_cache():
         except Exception:
             pass
 
+        _t.mark("volume_1h")
         # Update snapshots.
         # IMPORTANT: avoid overwriting existing snapshots with None because that
         # can cause the UI to flap to "STALE" even though prior data exists.
@@ -16922,6 +16958,7 @@ def _compute_snapshots_from_cache():
         if do_heavy and isinstance(volume1h_snapshot, dict):
             updates["volume1h"] = volume1h_snapshot
 
+        _t.mark("snapshot_assembly")
         # --- Market Heat computation (closed-loop, no network) ---
         try:
             heat = _compute_market_heat()
@@ -16931,6 +16968,7 @@ def _compute_snapshots_from_cache():
         except Exception as e:
             logging.debug(f"Market heat compute skip: {e}")
 
+        _t.mark("market_heat")
         # --- Alert Engine: build canonical snapshots + compute_alerts() ---
         price_snapshot = {}
         volume_snapshot = {}
@@ -17001,6 +17039,7 @@ def _compute_snapshots_from_cache():
 
             # Run the canonical engine with impulse alerts enabled. The older
             # SWR impulse emitters remain disabled below.
+            _t.mark("alert_inputs")
             engine_alerts, _ALERT_ENGINE_STATE, engine_pressure = compute_alerts(
                 price_snapshot=price_snapshot,
                 volume_snapshot=volume_snapshot,
@@ -17017,6 +17056,7 @@ def _compute_snapshots_from_cache():
             # Append engine alerts through the shared stream-level dedupe gate
             _append_alerts_deduped(alerts_log_main, engine_alerts)
 
+            _t.mark("alert_engine")
             # Delivery consumes grouped event transitions, never the raw
             # detector batch. The dispatcher is disabled unless explicitly
             # configured and runs outside the scanner thread.
@@ -17027,6 +17067,7 @@ def _compute_snapshots_from_cache():
                 delivery_events,
                 include_history=False,
             )
+            _t.mark("event_evolution")
             # Observability only: the feature state as of the moment these
             # signal records are written. Deliberately a second, private
             # calculation rather than a reuse of the published ranking, which
@@ -17049,6 +17090,7 @@ def _compute_snapshots_from_cache():
                 except Exception as exc:
                     _signal_volatility = {}
                     logging.warning("Volatility snapshot skipped: %s", exc)
+                _t.mark("signal_volatility")
                 try:
                     _signal_liquidity = latest_quote_volume_by_product(
                         _signal_features_ts
@@ -17056,6 +17098,7 @@ def _compute_snapshots_from_cache():
                 except Exception as exc:
                     _signal_liquidity = {}
                     logging.warning("Liquidity snapshot skipped: %s", exc)
+                _t.mark("signal_liquidity")
                 _signal_features = {
                     str(row.get("symbol") or "").upper(): row
                     for row in build_live_rankings(
@@ -17068,6 +17111,7 @@ def _compute_snapshots_from_cache():
                         liquidity_snapshot=_signal_liquidity,
                     )
                 }
+                _t.mark("signal_rankings")
                 try:
                     # The actual transitions being recorded this scan — the
                     # population whose peer availability we need to measure.
@@ -17080,6 +17124,7 @@ def _compute_snapshots_from_cache():
                 _signal_features, _signal_features_ts = {}, None
                 logging.warning("Signal feature snapshot skipped: %s", exc)
 
+            _t.mark("dry_run_record")
             signal_outcome_store.observe(
                 delivery_events,
                 last_current_prices.get("data") or {},
@@ -17087,6 +17132,7 @@ def _compute_snapshots_from_cache():
                 ranking_snapshot=_signal_features,
                 ranking_captured_ts=_signal_features_ts,
             )
+            _t.mark("signal_outcomes_observe")
             delivery_events = _enrich_signal_events(delivery_events)
             alert_delivery_dispatcher.dispatch_async(
                 notification_candidates(
@@ -17099,6 +17145,7 @@ def _compute_snapshots_from_cache():
                 )
             )
 
+            _t.mark("signal_delivery")
             # Store market pressure for the UI
             updates["market_pressure"] = {
                 "component": "market_pressure",
@@ -17133,6 +17180,7 @@ def _compute_snapshots_from_cache():
         except Exception as e:
             logging.error(f"Alert engine error (non-fatal): {e}")
 
+        _t.mark("alert_publish")
         # --- All alert families now owned by the engine (Phase 6) ---
         # SWR impulse emitters disabled. Engine handles impulse (moonshot/crater/
         # breakout/dump), whale, stealth, divergence, and fomo/fear.
@@ -17150,6 +17198,7 @@ def _compute_snapshots_from_cache():
         except Exception:
             pass
 
+        _t.mark("alerts_snapshot")
         # Rank the complete cached-price universe from the same canonical tape
         # used by the detector engine. This is local computation only—no per-coin
         # network fan-out and no synthetic sentiment values.
@@ -17195,6 +17244,7 @@ def _compute_snapshots_from_cache():
             _board_features, _board_features_ts = {}, None
             logging.warning("Live ranking compute skipped: %s", exc)
 
+        _t.mark("live_rankings")
         # Measure what happens after a coin enters the exact top-eight cohorts
         # published by the dashboard.  Membership transitions and 5/15/30/60m
         # directional returns share the persistent signal database, so deploys
@@ -17224,6 +17274,7 @@ def _compute_snapshots_from_cache():
                 ranking_snapshot=_board_features,
                 ranking_captured_ts=_board_features_ts,
             )
+            _t.mark("board_outcomes_observe")
             updates["board_outcomes"] = {
                 "component": "board_outcomes",
                 "data": board_outcome_store.status(),
@@ -17232,6 +17283,7 @@ def _compute_snapshots_from_cache():
         except Exception as exc:
             logging.warning("Board outcome measurement skipped: %s", exc)
 
+        _t.mark("board_outcomes_status")
         if board_outcome_research_store is not None and observed_boards is not None:
             try:
                 quote_snapshot = {}
@@ -17250,6 +17302,7 @@ def _compute_snapshots_from_cache():
             except Exception as exc:
                 logging.warning("Expanded board research measurement skipped: %s", exc)
 
+        _t.mark("board_research_observe")
         watchlist_quotes = {}
         for key, quote in price_snapshot.items():
             symbol = str(key).removesuffix("-USD")
@@ -17265,13 +17318,17 @@ def _compute_snapshots_from_cache():
         if watchlist_quotes:
             updates["watchlist_quotes"] = watchlist_quotes
 
+        _t.mark("watchlist_quotes")
         _mw_set_component_snapshots(**updates)
         if do_heavy:
             _MW_LAST_HEAVY_SNAPSHOT_AT = now_s
         logging.debug("Snapshot recomputed from cached prices")
+        _t.mark("publish")
 
     except Exception as e:
         logging.error(f"Error in snapshot recompute: {e}")
+    finally:
+        _t.finish()
 
 
 def _fetch_prices_and_update_history():
