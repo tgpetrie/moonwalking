@@ -2103,3 +2103,51 @@
   .mw-auth-layout { padding-top: 24px; }
   .mw-public-header .bh-brand__tagline { display: none; }
 }
+
+/* Show/Hide on password fields, in the sign-in pages' outlined style. */
+.mw-password {
+  position: relative;
+}
+
+.mw-field .mw-password input,
+.mw-auth-card .mw-field .mw-password input {
+  width: 100%;
+  padding-right: 72px;
+}
+
+/* Edge draws its own reveal eye; keep a single control. */
+.mw-password input::-ms-reveal {
+  display: none;
+}
+
+.mw-password__toggle {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  min-height: 30px;
+  min-width: 52px;
+  padding: 0 10px;
+  border-radius: var(--r-2);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: transparent;
+  color: var(--mw-muted);
+  font: inherit;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.mw-password__toggle:hover,
+.mw-password__toggle[aria-pressed="true"] {
+  color: var(--mw-signal);
+  border-color: rgba(255, 179, 71, 0.4);
+}
+
+.mw-password__toggle:focus-visible {
+  outline: none;
+  border-color: rgba(255, 179, 71, 0.55);
+  box-shadow: 0 0 0 1px rgba(255, 179, 71, 0.25);
+}

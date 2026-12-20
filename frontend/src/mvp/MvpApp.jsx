@@ -14,6 +14,7 @@ import ScorecardRedesignPage from "../components/ScorecardRedesignPage.jsx";
 import bhabitWordmark from "../assets/brand/bhabit-wordmark.svg";
 import moonRabbitMark from "../assets/brand/moon-rabbit-mark.svg";
 import bhabitRabbitStencil from "../assets/brand/moon-rabbit-silhouette.svg";
+import PasswordField from "./PasswordField.jsx";
 import "../styles/mvp-shell.css";
 
 const APP_DASHBOARD_PATH = "/app/dashboard";
@@ -871,29 +872,23 @@ function AuthPage({ mode, navigate, onSubmit, isSubmitting = false, errorMessage
               required
             />
           </label>
-          <label className="mw-field">
-            <span>Password</span>
-            <input
-              type="password"
-              placeholder="Enter your password"
-              autoComplete={isSignup ? "new-password" : "current-password"}
-              value={formState.password}
-              onChange={handleChange("password")}
+          <PasswordField
+            label="Password"
+            placeholder="Enter your password"
+            autoComplete={isSignup ? "new-password" : "current-password"}
+            value={formState.password}
+            onChange={handleChange("password")}
+            required
+          />
+          {isSignup ? (
+            <PasswordField
+              label="Confirm Password"
+              placeholder="Confirm your password"
+              autoComplete="new-password"
+              value={formState.confirmPassword}
+              onChange={handleChange("confirmPassword")}
               required
             />
-          </label>
-          {isSignup ? (
-            <label className="mw-field">
-              <span>Confirm Password</span>
-              <input
-                type="password"
-                placeholder="Confirm your password"
-                autoComplete="new-password"
-                value={formState.confirmPassword}
-                onChange={handleChange("confirmPassword")}
-                required
-              />
-            </label>
           ) : null}
 
           <div className="mw-checkbox-group">
@@ -1128,30 +1123,24 @@ function ResetPasswordPage({ navigate }) {
           <>
             <p>Pick something at least 8 characters long. Signing in again on your other devices will be required.</p>
             <form className="mw-auth-form" onSubmit={handleSubmit}>
-              <label className="mw-field">
-                <span>New Password</span>
-                <input
-                  type="password"
-                  placeholder="Enter a new password"
-                  autoComplete="new-password"
-                  value={formState.password}
-                  onChange={handleChange("password")}
-                  minLength={8}
-                  required
-                />
-              </label>
-              <label className="mw-field">
-                <span>Confirm New Password</span>
-                <input
-                  type="password"
-                  placeholder="Re-enter the new password"
-                  autoComplete="new-password"
-                  value={formState.confirmPassword}
-                  onChange={handleChange("confirmPassword")}
-                  minLength={8}
-                  required
-                />
-              </label>
+              <PasswordField
+                label="New Password"
+                placeholder="Enter a new password"
+                autoComplete="new-password"
+                value={formState.password}
+                onChange={handleChange("password")}
+                minLength={8}
+                required
+              />
+              <PasswordField
+                label="Confirm New Password"
+                placeholder="Re-enter the new password"
+                autoComplete="new-password"
+                value={formState.confirmPassword}
+                onChange={handleChange("confirmPassword")}
+                minLength={8}
+                required
+              />
               <button
                 type="submit"
                 className="mw-button mw-button--primary mw-button--block"
