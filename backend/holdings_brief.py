@@ -36,6 +36,7 @@ DEFAULT_INTERVAL_SECONDS = 1800
 DEFAULT_NEAR_PCT = 2.0
 DEFAULT_MOVE_PCT = 1.0
 DEFAULT_MAX_PER_DAY = 6
+DEFAULT_CARRY_MAX_SECONDS = 7200
 MESSAGE_MAX_CHARS = 3500
 
 # Position tiers. A position is "large" if either its USD value or its share of
@@ -96,6 +97,13 @@ def move_pct() -> float:
 
 def max_per_day() -> int:
     return env_int("MW_HOLDINGS_BRIEF_MAX_PER_DAY", DEFAULT_MAX_PER_DAY, 0, 48)
+
+
+def carry_max_seconds() -> int:
+    """How long a coin may keep its last published levels (default 2 h)."""
+    return env_int(
+        "MW_HOLDINGS_BRIEF_CARRY_MAX_SECONDS", DEFAULT_CARRY_MAX_SECONDS, 0, 86_400
+    )
 
 
 def interval_seconds() -> int:
@@ -308,26 +316,40 @@ def detect_changes(
 
 
 def carry_forward(
-    previous: list[dict[str, Any]] | None, current: list[dict[str, Any]]
+    previous: list[dict[str, Any]] | None,
+    current: list[dict[str, Any]],
+    now: float | None = None,
 ) -> list[dict[str, Any]]:
     """Keep the last published levels when this cycle could not compute them.
 
     A candle or quote outage would otherwise blank a coin's levels and, when
     they came back, replay "near stop" as if it were new. The kept entry is
     marked ``stale``, keeps its original ``as_of`` and its levels, and takes
-    this cycle's position size.
+    this cycle's position size and price (distances are recomputed from it).
+    Levels older than ``carry_max_seconds()`` are dropped instead, so the
+    watch never alerts on stops computed hours ago.
     """
     if not previous:
         return current
     before = {e["symbol"]: e for e in previous}
+    oldest = None if now is None else now - carry_max_seconds()
     kept = []
     for entry in current:
         prior = before.get(entry["symbol"])
-        if not entry.get("available") and prior and prior.get("available"):
+        if (
+            not entry.get("available")
+            and prior
+            and prior.get("available")
+            and (oldest is None or (_number(prior.get("as_of")) or 0) >= oldest)
+        ):
+            price = _number(entry.get("price")) or _number(prior.get("price"))
             kept.append(
                 {
                     **prior,
                     "stale": True,
+                    "price": price,
+                    "stop_distance_pct": _pct_from(price, prior.get("stop_trigger")),
+                    "trim_distance_pct": _pct_from(price, prior.get("first_trim")),
                     "reason": entry.get("reason"),
                     "quantity": entry.get("quantity"),
                     "value_usd": entry.get("value_usd"),
@@ -685,7 +707,7 @@ def run_cycle(
         entry["as_of"] = int(now)
     latest = store.latest()
     previous = latest["entries"] if latest else None
-    entries = carry_forward(previous, entries)
+    entries = carry_forward(previous, entries, now=now)
     changes = detect_changes(previous, entries)
     snapshot_id = store.record(
         entries, changes, now=now, meta={"portfolio_total_usd": _number(total_usd)}

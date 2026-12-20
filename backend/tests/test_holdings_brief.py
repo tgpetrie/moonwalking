@@ -313,6 +313,37 @@ def test_outage_keeps_old_levels_and_does_not_replay_alerts(store):
     assert result["changes"] == 0
 
 
+def test_carried_levels_take_this_cycles_price(store):
+    sender = FakeSender()
+    hb.run_cycle(store=store, rows=[_row("SOL", 100, 95, 110)], sender=sender, now=1)
+    hb.run_cycle(
+        store=store,
+        rows=[_row("SOL", 96, 95, 110, available=False)],
+        sender=sender,
+        now=2,
+    )
+    kept = store.latest()["entries"][0]
+    assert kept["stale"] is True and kept["stop_trigger"] == 95
+    assert kept["price"] == 96
+    assert kept["stop_distance_pct"] == hb._pct_from(96, 95)
+    assert kept["trim_distance_pct"] == hb._pct_from(96, 110)
+
+
+def test_carried_levels_expire(store, monkeypatch):
+    monkeypatch.setenv("MW_HOLDINGS_BRIEF_CARRY_MAX_SECONDS", "3600")
+    sender = FakeSender()
+    hb.run_cycle(
+        store=store, rows=[_row("SOL", 100, 95, 110)], sender=sender, now=1_000
+    )
+    down = [_row("SOL", 96, 95, 110, available=False)]
+    hb.run_cycle(store=store, rows=down, sender=sender, now=1_000 + 3_600)
+    assert store.latest()["entries"][0]["stale"] is True
+    hb.run_cycle(store=store, rows=down, sender=sender, now=1_000 + 3_601)
+    dropped = store.latest()["entries"][0]
+    assert not dropped.get("available") and not dropped.get("stale")
+    assert dropped["stop_trigger"] is None
+
+
 def test_snapshot_meta_keeps_portfolio_total(store):
     hb.run_cycle(
         store=store,

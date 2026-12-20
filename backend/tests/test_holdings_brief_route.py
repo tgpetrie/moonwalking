@@ -191,6 +191,7 @@ def test_rows_cover_all_holdings_and_mark_the_watchlist(monkeypatch):
     assert data["total_usd"] == 360
     assert data["watchlist"] == ["SOL-USD", "ETH"]
     symbols, prices = gather.call_args.args
+    assert gather.call_args.kwargs["fetch_cap"] == 2  # the brief refreshes every coin
     assert symbols == {"SOL", "DOGE"} and prices["SOL"] == 100
 
 

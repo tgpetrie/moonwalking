@@ -29,7 +29,11 @@ server never places, prepares or suggests an order.
 
 The watch pauses price checks for quotes older than 60 seconds,
 and does nothing until the first brief has run (about 2 minutes after a
-restart).
+restart). Every coin in the latest brief is always in the backend's live
+price set, so no held coin is left without a live price; before this, the
+rotating sample of 220 coins could leave some holdings unwatched. Each brief
+refreshes the candles of every held coin; page requests refresh at most 30
+per request, oldest first.
 
 ## Position tiers
 
@@ -160,6 +164,8 @@ in the same chat.
 | `MW_WATCH_MAX_URGENT_PER_HOUR` | `12` | Hourly ceiling for urgent alerts |
 | `MW_HOLDINGS_BRIEF_NOTIFY_KINDS` | `stop_moved` | Brief changes that message you |
 | `MW_HOLDINGS_BRIEF_MAX_PER_DAY` | `6` | Daily cap for brief messages |
+| `MW_HOLDINGS_BRIEF_CARRY_MAX_SECONDS` | `7200` | How long a coin keeps its last levels when a cycle can't compute them |
+| `MW_PRICE_HELD_COINS` | `1` | `0` stops adding held coins to the live price set |
 | `MW_APP_BASE_URL` | `https://bhabit.net` | Base of the link in messages |
 | `MW_HOLDINGS_BRIEF_DB` | `backend/data/holdings_brief.sqlite` | Where snapshots and alerts are kept |
 
@@ -170,7 +176,9 @@ runs. It marks the brief **Stale** and dims its values when a run was missed
 (older than two intervals plus 5 minutes) or the live price feed is more than
 60 seconds old. When a coin's levels can't be computed in a cycle (for example
 a candle outage), the last published levels stay on the page marked "levels
-from hh:mm" instead of disappearing.
+from hh:mm" instead of disappearing. They take the current price, and they
+are dropped after two hours (`MW_HOLDINGS_BRIEF_CARRY_MAX_SECONDS`), so the
+watch never alerts on old stops.
 
 ## Shared watch and experimental comparisons
 
