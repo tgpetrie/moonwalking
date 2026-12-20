@@ -1,5 +1,23 @@
 # Moonwalking / BHABIT Handoff
 
+## Social sign-in (Google, GitHub, Apple) — 2026-12-19
+
+Branch `Allen/xenodochial-heyrovsky-9e564a`, rebased on `main` at `94502869`
+(PR 65's sign-in look). Open as a draft PR; it must not merge until email
+sign-up verifies the address. Not deployed. `backend/social_auth.py` holds the provider
+protocol: authorization code, state, PKCE for Google and GitHub, nonce for
+Google and Apple. `backend/watchlist.py` decides which account an identity
+joins. It links by email only when the provider says the email is verified,
+and never auto-links the portfolio owner. The new routes are
+`/api/auth/oauth/*` and `/api/auth/identities`. The frontend part is
+`frontend/src/mvp/SocialSignIn.jsx`: buttons under the login and sign-up
+forms, and a Sign-in options panel in Settings. A provider's button shows only
+once its `MW_OAUTH_*` variables are set. Setup, callback URLs and the
+account-matching rules are in [docs/SOCIAL_SIGN_IN_SETUP.md](docs/SOCIAL_SIGN_IN_SETUP.md).
+The passkey branch (`Allen/cranky-chaum-26a614`) is still unmerged. It will
+conflict only lightly: this branch adds one line to `AuthPage` and one panel
+to `SettingsPage`.
+
 ## Cycle Strategist red-team audit — 2026-11-16
 
 `codex/cycle-strategist-audit-20261116` audits and repairs the cycle lane

@@ -15,6 +15,7 @@ import bhabitWordmark from "../assets/brand/bhabit-wordmark.svg";
 import moonRabbitMark from "../assets/brand/moon-rabbit-mark.svg";
 import bhabitRabbitStencil from "../assets/brand/moon-rabbit-silhouette.svg";
 import PasswordField from "./PasswordField.jsx";
+import { LinkedSignInMethods, SocialSignIn } from "./SocialSignIn.jsx";
 import "../styles/mvp-shell.css";
 
 const APP_DASHBOARD_PATH = "/app/dashboard";
@@ -922,6 +923,7 @@ function AuthPage({ mode, navigate, onSubmit, isSubmitting = false, errorMessage
           </button>
           {errorMessage ? <p className="mw-auth-feedback mw-auth-feedback--error">{errorMessage}</p> : null}
         </form>
+        <SocialSignIn mode={mode} />
         <div className="mw-auth-links">
           {isSignup ? (
             <p>
@@ -1807,6 +1809,8 @@ function SettingsPage({ session, settings, sessions, onUpdateSettings, onLogOutO
           Log Out All Devices
         </button>
       </article>
+
+      <LinkedSignInMethods />
 
       <article className="mw-panel">
         <div className="mw-panel__header">

@@ -12,4 +12,6 @@ fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 pydantic>=2.9,<3
 python-dotenv==1.0.1
+# Sign in with Apple signs its client secret (ES256).
+cryptography>=42
 psutil==6.1.1
