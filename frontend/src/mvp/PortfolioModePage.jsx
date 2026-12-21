@@ -624,6 +624,7 @@ export default function PortfolioModePage() {
   const [oauthConnected, setOauthConnected] = useState(false);
   const [state, setState] = useState({ loading: true, error: null });
   const [focusedSymbol, setFocusedSymbol] = useState(() => new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
+  const [armedPlans, setArmedPlans] = useState({});
 
   const refreshOAuthStatus = useCallback(async () => {
     try {
@@ -689,7 +690,11 @@ export default function PortfolioModePage() {
   const summary = portfolio?.summary || {};
   const intelSummary = portfolio?.intel_summary || null;
   const intelAvailable = Boolean(portfolio?.intel_available);
-  const focusedHolding = cryptoHoldings.find((holding) => String(holding.symbol || "").toUpperCase() === focusedSymbol) || null;
+  const displayedHoldings = cryptoHoldings.map((holding) => {
+    const plan = armedPlans[String(holding.symbol || "").toUpperCase()];
+    return plan ? { ...holding, armed_plan: plan } : holding;
+  });
+  const focusedHolding = displayedHoldings.find((holding) => String(holding.symbol || "").toUpperCase() === focusedSymbol) || null;
 
   const openHolding = (symbol) => {
     const normalized = String(symbol || "").trim().toUpperCase();
@@ -706,6 +711,15 @@ export default function PortfolioModePage() {
     const syncFocus = () => setFocusedSymbol(new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
     window.addEventListener("popstate", syncFocus);
     return () => window.removeEventListener("popstate", syncFocus);
+  }, []);
+
+  useEffect(() => {
+    const onPlan = (event) => {
+      const plan = event.detail;
+      if (plan?.symbol) setArmedPlans((current) => ({ ...current, [plan.symbol]: plan }));
+    };
+    window.addEventListener("bhabit:paper-plan", onPlan);
+    return () => window.removeEventListener("bhabit:paper-plan", onPlan);
   }, []);
 
   if (state.loading && !portfolio) {
@@ -749,8 +763,8 @@ export default function PortfolioModePage() {
       {state.error ? <p className="mw-auth-feedback mw-auth-feedback--error">{state.error.error}</p> : null}
 
       <HoldingsBriefPanel />
-      <PortfolioPulseBar holdings={cryptoHoldings} summary={summary} marketContext={marketContext} />
-      <PortfolioRiskTable holdings={cryptoHoldings} onOpen={openHolding} />
+      <PortfolioPulseBar holdings={displayedHoldings} summary={summary} marketContext={marketContext} />
+      <PortfolioRiskTable holdings={displayedHoldings} onOpen={openHolding} />
 
       <section className="mw-portfolio-summary" aria-label="Portfolio summary">
         <article className="mw-panel mw-portfolio-stat"><span>Cash available</span><strong>{money(summary.cash_value_usd)}</strong><small>{cashHoldings.map((holding) => holding.symbol).join(" · ") || "No cash balance"}</small></article>
@@ -779,7 +793,7 @@ export default function PortfolioModePage() {
         {cryptoHoldings.length ? (
           <div className="mw-portfolio-holding-grid">
             {cryptoHoldings.map((holding) => (
-              <HoldingCard key={holding.account_id || holding.symbol} holding={holding} liveRow={rankings[holding.symbol]} onCostBasisChange={() => load({ force: true })} />
+              <HoldingCard key={holding.account_id || holding.symbol} holding={displayedHoldings.find((row) => row.account_id === holding.account_id) || holding} liveRow={rankings[holding.symbol]} onCostBasisChange={() => load({ force: true })} />
             ))}
           </div>
         ) : <article className="mw-panel mw-portfolio-empty-copy">Coinbase returned no non-cash holdings for this portfolio.</article>}
