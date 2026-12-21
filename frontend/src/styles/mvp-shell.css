@@ -1917,7 +1917,13 @@
    layout; Cards is the comfortable one. */
 .mw-watchlist-grid--cards .mw-watchlist-asset { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 .mw-watchlist-grid--compact { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px; }
-.mw-watchlist-grid--compact .mw-watchlist-asset { padding: 10px 32px 10px 10px; gap: 8px; }
+/* Compact cards are ~220px wide: too narrow for identity and quote side by
+   side (the quote shrank to nothing and its text spilled over the symbol).
+   Stack them like Cards, and let the change column drop under the price
+   when a long label such as "Unavailable" doesn't fit beside it. */
+.mw-watchlist-grid--compact .mw-watchlist-asset { grid-template-columns: minmax(0, 1fr); padding: 10px 32px 10px 10px; gap: 6px; }
+.mw-watchlist-grid--compact .mw-watchlist-asset__price { flex-wrap: wrap; gap: 4px var(--space-3); }
+.mw-watchlist-grid--compact .mw-watchlist-changes { justify-items: start; }
 .mw-watchlist-grid--compact .mw-watchlist-remove { top: 6px; right: 6px; width: 18px; height: 18px; font-size: .9rem; }
 .mw-watchlist-grid--compact .mw-coin-avatar { width: 30px; height: 30px; border-radius: 50%; }
 .mw-watchlist-grid--compact .mw-watchlist-asset__identity { gap: 6px; }
