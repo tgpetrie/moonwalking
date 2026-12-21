@@ -7606,44 +7606,63 @@ BASELINE_WINDOWS = {
 }
 
 
+def _price_snapshot_key_variants(product_id: str) -> list[str]:
+    """Both spellings a coin can be stored under in price_snapshots.
+
+    The live tape is written keyed by bare symbol ("BTC") while the 1h candle
+    backfill writes product ids ("BTC-USD"), and callers ask with either form.
+    Asking for only one spelling silently missed the other's rows: watchlist
+    quotes asked for "BTC-USD" and never saw the live tape, so their 1m and
+    3m changes were always unavailable.
+    """
+    key = str(product_id or "").strip()
+    if not key:
+        return []
+    if key.upper().endswith("-USD"):
+        return [key, key[: -len("-USD")]]
+    return [key, f"{key}-USD"]
+
+
 def _db_baseline_for_window(product_id: str, now_ts_s: int, key: str):
     """Return (baseline_ts_s, baseline_price, age_s) if within tolerance, else None.
 
-    Uses SQLite via get_price_at_or_before(product_id, target_ts_s).
+    Uses SQLite via get_price_at_or_before / get_price_at_or_after, looking
+    the coin up under the requested spelling first and its alternate
+    ("BTC" <-> "BTC-USD") only if that finds nothing inside the window.
     """
     win = BASELINE_WINDOWS[key]
     target_s = int(win["target_s"])
     target_ts = int(now_ts_s) - target_s
+    target_age = target_s
 
-    candidates: list[tuple[int, float]] = []
-    try:
-        got = get_price_at_or_before(product_id, target_ts)
-        if isinstance(got, (tuple, list)) and len(got) >= 2:
-            candidates.append((int(got[0]), float(got[1])))
-    except Exception:
-        pass
-    try:
-        got = get_price_at_or_after(product_id, target_ts)
-        if isinstance(got, (tuple, list)) and len(got) >= 2:
-            candidates.append((int(got[0]), float(got[1])))
-    except Exception:
-        pass
+    for name in _price_snapshot_key_variants(product_id):
+        candidates: list[tuple[int, float]] = []
+        try:
+            got = get_price_at_or_before(name, target_ts)
+            if isinstance(got, (tuple, list)) and len(got) >= 2:
+                candidates.append((int(got[0]), float(got[1])))
+        except Exception:
+            pass
+        try:
+            got = get_price_at_or_after(name, target_ts)
+            if isinstance(got, (tuple, list)) and len(got) >= 2:
+                candidates.append((int(got[0]), float(got[1])))
+        except Exception:
+            pass
 
-    if not candidates:
-        return None
-
-    target_age = int(win["target_s"])
-    best = None
-    best_diff = None
-    for ts_i, price_f in candidates:
-        age_s = int(now_ts_s - int(ts_i))
-        if age_s < int(win["min_s"]) or age_s > int(win["max_s"]):
-            continue
-        diff = abs(age_s - target_age)
-        if best is None or best_diff is None or diff < best_diff:
-            best = (int(ts_i), float(price_f), int(age_s))
-            best_diff = diff
-    return best
+        best = None
+        best_diff = None
+        for ts_i, price_f in candidates:
+            age_s = int(now_ts_s - int(ts_i))
+            if age_s < int(win["min_s"]) or age_s > int(win["max_s"]):
+                continue
+            diff = abs(age_s - target_age)
+            if best is None or best_diff is None or diff < best_diff:
+                best = (int(ts_i), float(price_f), int(age_s))
+                best_diff = diff
+        if best is not None:
+            return best
+    return None
 
 
 def calculate_interval_changes(current_prices, snapshot_ts_s: int | None = None):
