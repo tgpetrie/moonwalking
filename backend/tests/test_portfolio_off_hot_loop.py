@@ -283,3 +283,41 @@ def test_concurrent_refreshers_share_one_load(monkeypatch):
     # The second caller waited for the first load and reused it.
     assert service.load_calls == 2
     assert second_result["s"]["cache"] == "fresh"
+
+
+# --- a page visit shows the last load at once --------------------------------
+
+
+def test_page_visit_gets_the_last_load_at_once_and_refreshes_behind_it(monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr(portfolio_mode.time, "monotonic", clock)
+    service = _BlockingService()
+    service.snapshot()  # the owner refresher's last load: BTC
+    clock.now += 90  # older than the 30 s fresh window, inside the stale window
+    done = threading.Event()
+    result = {}
+
+    def visit():
+        result["s"] = service.snapshot_for_page()
+        done.set()
+
+    threading.Thread(target=visit).start()
+    try:
+        assert done.wait(1.0), "a page visit waited for a Coinbase load"
+        assert [h["symbol"] for h in result["s"]["holdings"]] == ["BTC"]
+        assert result["s"]["cache"] == "background"
+        assert result["s"]["age_seconds"] == 90
+        assert service.loading.wait(5), "no background refresh was started"
+        service.snapshot_for_page()  # a second visit does not start another load
+    finally:
+        service.release.set()
+        service._background_refresh.join(5)
+    assert service.load_calls == 2
+    assert service.held_symbols(fetch=False) == {"BTC", "ETH"}
+
+
+def test_page_visit_waits_only_when_nothing_was_loaded_yet():
+    service = _BlockingService()
+    first = service.snapshot_for_page()
+    assert service.load_calls == 1
+    assert first.get("cache") != "background"

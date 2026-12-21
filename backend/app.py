@@ -1464,10 +1464,14 @@ def portfolio_with_intel():
         return jsonify({"error": "Portfolio access denied"}), 403
 
     force = str(request.args.get("refresh") or "").lower() in {"1", "true", "yes"}
+    started = time.monotonic()
+    stages = {}
     try:
-        snapshot = get_portfolio_service().snapshot(force=force)
+        service = get_portfolio_service()
+        snapshot = service.snapshot(force=True) if force else service.snapshot_for_page()
     except PortfolioModeError as exc:
         return jsonify({"error": str(exc)}), 503
+    stages["snapshot"] = time.monotonic() - started
 
     # Overlay user-entered cost basis so holdings without Advanced Trade fills
     # (transferred-in coins) still show P&L. Verified fills always win.
@@ -1499,17 +1503,20 @@ def portfolio_with_intel():
         for h in snapshot.get("holdings") or []
         if not h.get("is_cash") and h.get("symbol")
     }
+    mark = time.monotonic()
     try:
         levels_data = _gather_levels_for_symbols(held_symbols, price_by_symbol)
     except Exception:
         logging.debug("[Portfolio] levels gather skipped", exc_info=True)
         levels_data = {}
+    stages["levels"] = time.monotonic() - mark
 
     change_by_symbol = {
         str(h.get("symbol") or "").upper(): h.get("price_change_24h_pct")
         for h in snapshot.get("holdings") or []
         if not h.get("is_cash") and h.get("symbol")
     }
+    mark = time.monotonic()
     try:
         positioning_data = _gather_positioning_for_symbols(
             held_symbols, change_by_symbol
@@ -1517,6 +1524,7 @@ def portfolio_with_intel():
     except Exception:
         logging.debug("[Portfolio] positioning gather skipped", exc_info=True)
         positioning_data = {}
+    stages["positioning"] = time.monotonic() - mark
 
     event_source = [
         _ensure_alert_contract(dict(item))
@@ -1538,6 +1546,12 @@ def portfolio_with_intel():
     )
     if sync_result:
         enriched["watchlist_sync"] = sync_result
+    logging.info(
+        "[Portfolio] intel served in %.1fs (%s; cache=%s)",
+        time.monotonic() - started,
+        ", ".join(f"{name} {secs:.1f}s" for name, secs in stages.items()),
+        snapshot.get("cache") or ("forced" if force else "loaded"),
+    )
     return jsonify(enriched)
 
 

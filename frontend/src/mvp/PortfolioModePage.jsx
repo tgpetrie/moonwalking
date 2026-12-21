@@ -652,12 +652,10 @@ export default function PortfolioModePage() {
 
   const load = useCallback(async ({ force = false } = {}) => {
     setState((current) => ({ ...current, loading: true, error: null }));
-    const [portfolioResult, marketResult] = await Promise.allSettled([
-      fetchPortfolioIntel({ force }),
-      fetchPortfolioMarketContext(),
-    ]);
+    // The market board only decorates rows: never hold the holdings for it.
+    fetchPortfolioMarketContext().then(setMarketContext, () => {});
+    const [portfolioResult] = await Promise.allSettled([fetchPortfolioIntel({ force })]);
     refreshOAuthStatus();
-    if (marketResult.status === "fulfilled") setMarketContext(marketResult.value);
     if (portfolioResult.status === "fulfilled") {
       setPortfolio(portfolioResult.value);
       setState({ loading: false, error: null });
@@ -697,6 +695,15 @@ export default function PortfolioModePage() {
   }, [load]);
 
   useEffect(() => { load(); }, [load]);
+
+  // The server answered with its last load and is refreshing behind it; pick
+  // up the newer copy once, shortly after.
+  const servedFromBackground = portfolio?.cache === "background";
+  useEffect(() => {
+    if (!servedFromBackground) return undefined;
+    const timer = window.setTimeout(() => load(), 20000);
+    return () => window.clearTimeout(timer);
+  }, [servedFromBackground, load]);
 
   const rankings = useMemo(() => indexLiveRankings(marketContext), [marketContext]);
   const holdings = Array.isArray(portfolio?.holdings) ? portfolio.holdings : [];
@@ -780,7 +787,10 @@ export default function PortfolioModePage() {
           <p>Balances, cost-basis truth, and BHABIT market-condition reads. No trading or transfer action exists in Stage 1.</p>
         </div>
         <div className="mw-portfolio-command__refresh">
-          <span>Updated {dateTime(portfolio?.updated_at)}</span>
+          <span>
+            Updated {dateTime(portfolio?.updated_at)}
+            {servedFromBackground ? " · refreshing in the background" : ""}
+          </span>
           <button type="button" className="mw-button mw-button--ghost" disabled={state.loading} onClick={() => load({ force: true })}>
             {state.loading ? "Refreshing" : "Refresh Coinbase"}
           </button>

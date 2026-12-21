@@ -58,6 +58,33 @@ describe("PortfolioModePage", () => {
     expect(screen.queryByRole("button", { name: /buy|sell|trade|transfer/i })).not.toBeInTheDocument();
   });
 
+  it("shows holdings without waiting for the market board, and says a refresh is running", async () => {
+    fetchPortfolioMarketContext.mockReturnValue(new Promise(() => {}));
+    fetchPortfolioIntel.mockResolvedValue({
+      status: "live",
+      cache: "background",
+      age_seconds: 90,
+      updated_at: "2026-07-18T01:00:00Z",
+      summary: { total_value_usd: 300, cash_value_usd: 0, open_order_count: 0 },
+      holdings: [
+        {
+          account_id: "btc-account",
+          symbol: "BTC",
+          name: "BTC Wallet",
+          quantity: 2,
+          market_value_usd: 300,
+          allocation_pct: 100,
+          is_cash: false,
+          cost_basis: { status: "complete", average_price: 101 },
+        },
+      ],
+      open_orders: [],
+    });
+    render(<PortfolioModePage />);
+    expect(await screen.findByText(/refreshing in the background/)).toBeInTheDocument();
+    expect(screen.queryByText("Loading Coinbase portfolio")).not.toBeInTheDocument();
+  });
+
   it("renders portfolio truth and live BHABIT holding state", async () => {
     fetchPortfolioIntel.mockResolvedValue({
       status: "live",

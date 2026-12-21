@@ -173,3 +173,58 @@ def test_portfolio_route_is_owner_only(monkeypatch):
 
     assert response.status_code == 403
     assert response.get_json()["code"] == "portfolio_owner_only"
+
+
+class BatchPriceClient(FakeCoinbaseClient):
+    def __init__(self, *, batch_fails=False):
+        super().__init__()
+        self.batch_fails = batch_fails
+        self.batch_calls = []
+        self.single_calls = []
+
+    def list_products(self, product_ids):
+        self.batch_calls.append(list(product_ids))
+        if self.batch_fails:
+            raise portfolio_module.CoinbaseRequestError("Coinbase portfolio data is temporarily unavailable.")
+        return {"BTC-USD": {"product_id": "BTC-USD", "price": "150", "price_percentage_change_24h": "3.2"}}
+
+    def get_product(self, product_id):
+        self.single_calls.append(product_id)
+        return super().get_product(product_id)
+
+
+def test_prices_come_from_one_batch_request():
+    client = BatchPriceClient()
+    snapshot = PortfolioService(client).snapshot()
+    btc = next(h for h in snapshot["holdings"] if h["symbol"] == "BTC")
+    assert btc["price_usd"] == 150.0
+    assert btc["product_id"] == "BTC-USD"
+    assert btc["price_change_24h_pct"] == 3.2
+    assert client.batch_calls == [["BTC-USD", "BTC-USDC"]]
+    assert client.single_calls == []
+
+
+def test_a_failed_batch_falls_back_to_one_request_per_coin():
+    client = BatchPriceClient(batch_fails=True)
+    snapshot = PortfolioService(client).snapshot()
+    btc = next(h for h in snapshot["holdings"] if h["symbol"] == "BTC")
+    assert btc["price_usd"] == 150.0
+    assert client.single_calls == ["BTC-USD"]
+
+
+def test_list_products_sends_ids_in_chunks_of_100():
+    calls = []
+
+    class Recording(portfolio_module.CoinbaseAdvancedTradeClient):
+        def get(self, path, *, params=None):
+            calls.append((path, list(params["product_ids"]), params["limit"]))
+            return {"products": [{"product_id": pid, "price": "1"} for pid in params["product_ids"][:1]]}
+
+    client = Recording("k", "s")
+    ids = [f"C{i}-USD" for i in range(150)]
+    found = client.list_products(ids)
+    assert [(c[0], len(c[1]), c[2]) for c in calls] == [
+        ("/api/v3/brokerage/products", 100, 100),
+        ("/api/v3/brokerage/products", 50, 50),
+    ]
+    assert set(found) == {"C0-USD", "C100-USD"}
