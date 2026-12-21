@@ -1982,7 +1982,8 @@
 
 /* Watchlist quote controls and density modes. */
 .mw-coin-avatar { overflow: hidden; }
-.mw-coin-avatar img { width: 100%; height: 100%; object-fit: contain; background: #fff; padding: 3px; }
+.mw-coin-avatar:has(img) { background: #ffffff0d !important; box-shadow: none; border-radius: 50%; }
+.mw-coin-avatar img { width: 100%; height: 100%; object-fit: contain; }
 .mw-watchlist-marketbar { flex-wrap: wrap; }
 .mw-watchlist-windows, .mw-watchlist-display, .mw-watchlist-selection { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .mw-watchlist-windows button { cursor: pointer; border: 1px solid #ffffff24; border-radius: var(--r-2, 3px); background: transparent; color: var(--mw-text); padding: 7px 12px; font: inherit; }
@@ -2051,17 +2052,48 @@
 .mw-watchlist-grid--compact .mw-coin-avatar { width: 30px; height: 30px; border-radius: 50%; }
 .mw-watchlist-grid--compact .mw-watchlist-asset__identity { gap: 6px; }
 .mw-watchlist-grid--compact .mw-watchlist-asset__identity p { display: none; }
-.mw-watchlist-grid--list { grid-template-columns: minmax(0, 1fr); gap: 5px; }
-.mw-watchlist-grid--list .mw-watchlist-asset { grid-template-columns: minmax(140px, 1fr) minmax(180px, 2fr); padding: 10px 40px 10px 14px; gap: 8px 16px; }
-.mw-watchlist-grid--list .mw-watchlist-asset__meta { grid-column: 1 / -1; }
-.mw-watchlist-grid--list .mw-watchlist-asset__price { justify-content: flex-end; align-items: center; gap: var(--space-6); }
+/* List view: one dense table row per asset. The wrappers dissolve
+   (display: contents) so checkbox, logo, name, price, every change window
+   and the market read sit in shared columns that line up row to row. */
+.mw-watchlist-grid--list {
+  --mw-list-cols: 16px 26px minmax(90px, 1.1fr) minmax(96px, 1fr) repeat(4, minmax(62px, .6fr)) minmax(0, 1.3fr) 20px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  border: 1px solid #ffffff14;
+  border-radius: var(--r-3, 6px);
+  overflow: hidden;
+}
+.mw-watchlist-listhead,
+.mw-watchlist-grid--list .mw-watchlist-asset { display: grid; grid-template-columns: var(--mw-list-cols); column-gap: 14px; align-items: center; }
+.mw-watchlist-listhead { padding: 8px 14px; background: #ffffff08; border-bottom: 1px solid #ffffff14; color: var(--text-faint, #9c94ab); font-size: var(--text-2xs, .7rem); letter-spacing: .06em; text-transform: uppercase; }
+.mw-watchlist-listhead .is-num { text-align: right; }
+.mw-watchlist-listhead .is-selected { color: #d9ccff; }
+.mw-watchlist-grid--list .mw-watchlist-asset { padding: 7px 14px; border: 0; border-top: 0; border-bottom: 1px solid #ffffff0d; border-radius: 0; box-shadow: none; background: transparent; }
+.mw-watchlist-grid--list .mw-watchlist-asset:last-child { border-bottom: 0; }
+.mw-watchlist-grid--list .mw-watchlist-asset:hover { background: #ffffff06; }
+.mw-watchlist-grid--list .mw-watchlist-asset__identity,
+.mw-watchlist-grid--list .mw-watchlist-asset__price,
+.mw-watchlist-grid--list .mw-watchlist-changes { display: contents; }
+.mw-watchlist-grid--list .mw-coin-avatar { width: 26px; height: 26px; border-radius: 50%; font-size: .62rem; box-shadow: none; }
+.mw-watchlist-grid--list .mw-watchlist-asset__name { min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.mw-watchlist-grid--list .mw-watchlist-asset h3 { font-size: .92rem; }
+.mw-watchlist-grid--list .mw-watchlist-asset__name p { margin: 0; font-size: .74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mw-watchlist-grid--list .mw-quote { justify-items: end; text-align: right; }
-.mw-watchlist-grid--list .mw-coin-avatar { width: 32px; height: 32px; border-radius: 50%; }
-@media (max-width: 650px) {
+.mw-watchlist-grid--list .mw-quote__status { display: none; }
+.mw-watchlist-grid--list .mw-market-move { justify-self: end; font-variant-numeric: tabular-nums; }
+.mw-watchlist-grid--list .mw-market-move small { display: none; }
+.mw-watchlist-grid--list .mw-market-move:not(.is-selected) em { opacity: .72; font-weight: 600; }
+.mw-watchlist-grid--list .mw-watchlist-asset__meta { grid-column: auto; flex-wrap: nowrap; overflow: hidden; gap: 6px; }
+.mw-watchlist-grid--list .mw-watchlist-asset__meta span { padding: 2px 7px; font-size: .7rem; white-space: nowrap; }
+.mw-watchlist-grid--list .mw-watchlist-asset input.mw-watchlist-select { grid-column: auto; }
+.mw-watchlist-grid--list .mw-watchlist-asset > input[type="text"] { grid-column: 3 / -1; min-height: 32px; padding: 6px 10px; margin: 4px 0; }
+.mw-watchlist-grid--list .mw-watchlist-remove { position: static; grid-column: -2; width: 20px; height: 20px; }
+@media (max-width: 760px) {
  .mw-watchlist-grid { grid-template-columns: minmax(0, 1fr); }
- .mw-watchlist-grid--list .mw-watchlist-asset { grid-template-columns: minmax(0, 1fr); }
- .mw-watchlist-grid--list .mw-watchlist-asset__price { justify-content: space-between; }
- .mw-watchlist-grid--list .mw-quote { justify-items: start; text-align: left; }
+ .mw-watchlist-grid--list { --mw-list-cols: 16px 26px minmax(0, 1fr) auto auto 20px; }
+ .mw-watchlist-listhead { display: none; }
+ .mw-watchlist-grid--list .mw-market-move:not(.is-selected) { display: none; }
+ .mw-watchlist-grid--list .mw-watchlist-asset__meta { display: none; }
 }
 
 /* ===== Signed-out pages in the live board's language =====
@@ -2283,3 +2315,29 @@
 
 .mw-risk-gauge__level.is-entry { height: 20px; width: 3px; background: var(--mw-text); border: 0; border-radius: 0; }
 .mw-risk-table__row[aria-current="true"] { background: var(--mw-surface-2, #292738); }
+
+/* ===== Member sidebar: icon rail =====
+   Collapsed to a 64px rail on desktop. Hover or keyboard focus opens it over
+   the page (the page does not reflow); the pin keeps it open in its own
+   column. Below 920px the sidebar stacks above the page as before. */
+.mw-sidebar__link { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 38px; background: transparent; font: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
+.mw-sidebar__link[aria-current="page"] { color: var(--mw-text); border-color: var(--mw-line); background: rgba(192, 132, 252, 0.1); }
+.mw-sidebar__icon { flex: 0 0 18px; }
+.mw-sidebar__footer { gap: var(--space-1); }
+@media (min-width: 921px) {
+  .mw-member-shell.is-rail { grid-template-columns: 64px minmax(0, 1fr); }
+  /* Fixed, not sticky: .mw-app clips overflow, which breaks sticky. The grid
+     column stays as the spacer the page lays out against. */
+  .mw-member-shell.is-pinned { grid-template-columns: var(--layout-sidebar-w) minmax(0, 1fr); }
+  .mw-sidebar { position: fixed; top: 0; left: 0; bottom: 0; width: var(--layout-sidebar-w); box-sizing: border-box; overflow: hidden auto; z-index: 40; }
+  .mw-member-shell > .mw-workspace { grid-column: 2; }
+  .is-rail .mw-sidebar { width: 64px; padding: var(--space-5) 10px; z-index: 40; transition: width .16s ease, box-shadow .16s ease; }
+  .is-rail .mw-sidebar:hover,
+  .is-rail .mw-sidebar:focus-within { width: var(--layout-sidebar-w); box-shadow: 18px 0 40px #00000073; background: #0b0812f5; }
+  .is-rail .mw-sidebar__link { padding: var(--space-2) 11px; }
+  .is-rail .mw-sidebar:not(:hover):not(:focus-within) .mw-sidebar__label,
+  .is-rail .mw-sidebar:not(:hover):not(:focus-within) .bh-brand__lockup,
+  .is-rail .mw-sidebar:not(:hover):not(:focus-within) .mw-sidebar__meta { display: none; }
+  .is-rail .mw-sidebar:not(:hover):not(:focus-within) .mw-avatar { width: 40px; height: 40px; font-size: .8rem; box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) { .is-rail .mw-sidebar { transition: none; } }

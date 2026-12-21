@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getBackendBase } from "../config/api.js";
 import { deriveDashboardCadence } from "../config/cadence.js";
 import { readGuestItems } from "../context/WatchlistContext.jsx";
 import { formatPrice } from "../utils/format.js";
-import { tokenIconUrl, tokenIconFallback } from "../utils/tokenIcon.js";
+import { tokenIconUrl } from "../utils/tokenIcon.js";
+import { useCoinIconMap } from "../utils/coinIcons.js";
 import RiskLevelsChart from "./RiskLevelsChart.jsx";
 import ManualRefreshButton from "./ManualRefreshButton.jsx";
 import "../styles/sentiment-popup-advanced.css";
@@ -12,8 +13,60 @@ import "../styles/portfolio-risk-board.css";
 const money = (value) => value == null ? "Unavailable" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const price = (value) => value == null ? "Unavailable" : formatPrice(value, { fallback: "Unavailable" });
 const cadence = deriveDashboardCadence(import.meta.env).PUBLISH_BANNER_MS;
+// The board can take half a minute to build (portfolio read plus candle history
+// per coin), so keep the last good answer for this tab and show it at once.
+// Scoped to the signed-in account and cleared on logout, so one member never
+// sees another's positions in a shared tab.
+const SNAPSHOT_PREFIX = "mw_risk_board_snapshot:";
 
-export function RiskLevelCard({ row, source }) {
+export function clearRiskBoardSnapshots() {
+  try {
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith(SNAPSHOT_PREFIX)) sessionStorage.removeItem(key);
+  } catch {
+    // Storage blocked: nothing was saved.
+  }
+}
+
+function readSnapshot(owner) {
+  try {
+    const raw = sessionStorage.getItem(SNAPSHOT_PREFIX + owner);
+    const payload = raw ? JSON.parse(raw) : null;
+    return payload && Array.isArray(payload.rows) && payload.summary ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSnapshot(owner, payload) {
+  try {
+    clearRiskBoardSnapshots();
+    sessionStorage.setItem(SNAPSHOT_PREFIX + owner, JSON.stringify(payload));
+  } catch {
+    // Too large or storage blocked: the board still works, just without the head start.
+  }
+}
+
+function useElapsedSeconds(running) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!running) return undefined;
+    const started = Date.now();
+    setSeconds(0);
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  return seconds;
+}
+
+function statusLine({ error, loading, data, elapsed }) {
+  const updated = data?.updated_at ? new Date(data.updated_at * 1000).toLocaleTimeString() : null;
+  if (error) return `${error}${data ? ` Showing the snapshot from ${updated}; it may be stale.` : ""}`;
+  if (loading && data) return `Showing ${updated}. Updating… ${elapsed}s`;
+  if (loading) return `Reading your positions and price history… ${elapsed}s${elapsed >= 8 ? " · the first load can take up to a minute" : ""}`;
+  return updated ? `Updated ${updated}` : "";
+}
+
+export function RiskLevelCard({ row, source, iconUrl }) {
   const [expanded, setExpanded] = useState(false);
   const cardRef = useRef(null);
   // Expanding moves the card onto its own full-width row, so bring it back into view.
@@ -42,8 +95,9 @@ export function RiskLevelCard({ row, source }) {
       <div className="prb-card__heading">
         <div className="prb-card__title">
           <img
+            key={iconUrl || "guess"}
             className="prb-card__icon"
-            src={tokenIconUrl(row.symbol)}
+            src={iconUrl || tokenIconUrl(row.symbol)}
             alt=""
             aria-hidden="true"
             onError={(e) => { e.currentTarget.style.display = "none"; }}
@@ -100,8 +154,8 @@ export function RiskLevelCard({ row, source }) {
   );
 }
 
-export default function PortfolioRiskBoard() {
-  const [data, setData] = useState(null);
+export default function PortfolioRiskBoard({ owner = "guest" }) {
+  const [data, setData] = useState(() => readSnapshot(owner));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const refresh = useRef(() => {});
@@ -121,7 +175,7 @@ export default function PortfolioRiskBoard() {
         if (!response.ok) throw new Error(`Could not refresh risk levels (HTTP ${response.status}).`);
         const payload = await response.json();
         if (!Array.isArray(payload.rows) || !payload.summary || !["portfolio", "watchlist"].includes(payload.source)) throw new Error("The risk board response is unavailable.");
-        if (!disposed) { setData(payload); setError(""); }
+        if (!disposed) { setData(payload); setError(""); saveSnapshot(owner, payload); }
       } catch (cause) {
         if (!disposed) setError(cause.name === "AbortError" ? "Refresh timed out. Try again." : cause.message);
       } finally {
@@ -139,6 +193,9 @@ export default function PortfolioRiskBoard() {
     window.addEventListener("storage", onStorage);
     return () => { disposed = true; clearInterval(timer); active?.abort(); document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("storage", onStorage); };
   }, []);
+  const elapsed = useElapsedSeconds(loading);
+  const symbols = useMemo(() => (data?.rows || []).map((row) => row.symbol), [data]);
+  const icons = useCoinIconMap(symbols);
   const counts = data?.summary?.counts || {};
   const entryCounts = data?.summary?.entry_counts || {};
   const entryTotal = Object.values(entryCounts).reduce((sum, value) => sum + (value || 0), 0);
@@ -148,7 +205,8 @@ export default function PortfolioRiskBoard() {
         <div><span className="prb-eyebrow">Your risk map</span><h1>Portfolio Risk Board</h1><p>Review support, resistance, stop distances, and entry conditions across your coins.</p></div>
         <fieldset disabled={loading} className="prb-refresh"><ManualRefreshButton onAfterRefresh={() => refresh.current()} /></fieldset>
       </header>
-      <div role="status" className="prb-update">{error ? `${error}${data ? " Showing the last snapshot; it may be stale." : ""}` : loading ? "Refreshing risk levels…" : data ? `Updated ${new Date(data.updated_at * 1000).toLocaleTimeString()}` : ""}</div>
+      <div role="status" className={`prb-update${loading ? " prb-update--busy" : ""}`}>{statusLine({ error, loading, data, elapsed })}</div>
+      {!data && loading && <div className="prb-grid prb-grid--skeleton" aria-hidden="true">{Array.from({ length: 6 }, (_, index) => <div key={index} className="mw-panel prb-card prb-card--skeleton"><span /><span /><span /></div>)}</div>}
       {data?.fallback_reason && <p className="prb-fallback">{data.fallback_reason}</p>}
       {data && <>
         <section className="mw-panel prb-summary" aria-label="Risk summary">
@@ -168,7 +226,7 @@ export default function PortfolioRiskBoard() {
           </div>
           <p>Entry reads describe where price sits against its own measured support, resistance, volume baseline, and live signal state. They are not buy instructions, forecasts, or orders, and no entry outcome has been measured yet.</p>
         </section>}
-        {data.rows.length ? <div className="prb-grid">{data.rows.map((row) => <RiskLevelCard key={row.product_id} row={row} source={data.source} />)}</div>
+        {data.rows.length ? <div className="prb-grid">{data.rows.map((row) => <RiskLevelCard key={row.product_id} row={row} source={data.source} iconUrl={icons.get(row.symbol)} />)}</div>
           : <section className="mw-panel prb-empty"><h2>{data.source === "portfolio" ? "No crypto positions to show" : "No watchlist coins yet"}</h2><p>{data.source === "portfolio" ? "Cash balances do not need crypto risk levels." : "Add coins to your watchlist or connect your Coinbase portfolio."}</p><a href={data.source === "portfolio" ? "/app/portfolio" : "/"} className="mw-button mw-button--ghost">{data.source === "portfolio" ? "Open portfolio" : "Open live board"}</a></section>}
       </>}
     </main>

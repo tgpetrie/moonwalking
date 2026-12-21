@@ -7,14 +7,16 @@ import {
 } from "react";
 import { DataProvider, useData } from "../context/DataContext.jsx";
 import { getBackendBase } from "../config/api.js";
+import { useCoinIconMap } from "../utils/coinIcons.js";
 import PortfolioModePage from "./PortfolioModePage.jsx";
-import PortfolioRiskBoard from "../components/PortfolioRiskBoard.jsx";
+import PortfolioRiskBoard, { clearRiskBoardSnapshots } from "../components/PortfolioRiskBoard.jsx";
 import AgentsPage from "./AgentsPage.jsx";
 import ScorecardRedesignPage from "../components/ScorecardRedesignPage.jsx";
 import bhabitWordmark from "../assets/brand/bhabit-wordmark.svg";
 import moonRabbitMark from "../assets/brand/moon-rabbit-mark.svg";
 import bhabitRabbitStencil from "../assets/brand/moon-rabbit-silhouette.svg";
 import PasswordField from "./PasswordField.jsx";
+import { Activity, Bot, ClipboardCheck, LayoutDashboard, ListChecks, LogOut, Pin, PinOff, Settings, ShieldAlert, UserRound, Wallet } from "lucide-react";
 import "../styles/mvp-shell.css";
 
 const APP_DASHBOARD_PATH = "/app/dashboard";
@@ -423,49 +425,6 @@ function AssetLogo({ symbol, stock, iconUrl }) {
   </div>;
 }
 
-// Module-level so every AssetLogo/useCoinIconMap consumer on the page shares
-// one resolved-icon cache instead of each card re-requesting the same symbol.
-const coinIconCache = new Map();
-const COIN_ICON_MAX_ROUNDS = 12;
-const COIN_ICON_RETRY_MS = 1500;
-
-// Batches the visible symbol list into /api/coin-icons instead of one request
-// per card, and keeps re-requesting only the still-unresolved remainder
-// (the backend caps how many it resolves per call) until the batch is
-// covered or a small round limit is hit.
-function useCoinIconMap(symbols) {
-  const [, forceRender] = useState(0);
-  const key = symbols.join(",");
-  useEffect(() => {
-    let cancelled = false;
-    let rounds = 0;
-    async function resolve(targets) {
-      const wanted = targets.filter((symbol) => !coinIconCache.has(symbol));
-      if (!wanted.length || cancelled) return;
-      try {
-        const query = new URLSearchParams({ symbols: wanted.join(",") });
-        const response = await fetch(`${getBackendBase()}/api/coin-icons?${query}`, { headers: { Accept: "application/json" } });
-        if (!response.ok || cancelled) return;
-        const payload = await response.json();
-        if (cancelled) return;
-        for (const [symbol, url] of Object.entries(payload?.icons || {})) coinIconCache.set(symbol, url || null);
-        forceRender((value) => value + 1);
-        const pending = Array.isArray(payload?.pending) ? payload.pending : [];
-        if (pending.length && rounds < COIN_ICON_MAX_ROUNDS) {
-          rounds += 1;
-          setTimeout(() => resolve(pending), COIN_ICON_RETRY_MS);
-        }
-      } catch {
-        // Best-effort: cards fall back to the static CDN guesses, then initials.
-      }
-    }
-    if (key) resolve(key.split(","));
-    return () => {
-      cancelled = true;
-    };
-  }, [key]);
-  return coinIconCache;
-}
 
 function coinAccent(symbol) {
   let hash = 0;
@@ -556,9 +515,10 @@ function useRouter() {
   return { pathname, navigate };
 }
 
-function AppLink({ to, navigate, className, children, accent = false, external = false }) {
+function AppLink({ to, navigate, className, children, accent = false, external = false, ...rest }) {
   return (
     <a
+      {...rest}
       href={to}
       className={classNames(className, accent && "mw-link-accent")}
       onClick={(event) => {
@@ -1168,20 +1128,29 @@ function MemberShell({
   onLogout,
 }) {
   const navItems = [
-    { label: "Live Board", to: "/", external: true },
-    { label: "Dashboard", to: APP_DASHBOARD_PATH },
-    { label: "Watchlists", to: APP_WATCHLISTS_PATH },
-    { label: "Portfolio", to: APP_PORTFOLIO_PATH },
-    { label: "Risk Board", to: APP_RISK_PATH },
-    { label: "Scorecard", to: APP_SCORECARD_PATH },
-    { label: "Agents", to: APP_AGENTS_PATH },
-    { label: "Settings", to: APP_SETTINGS_PATH },
+    { label: "Live Board", to: "/", external: true, Icon: Activity },
+    { label: "Dashboard", to: APP_DASHBOARD_PATH, Icon: LayoutDashboard },
+    { label: "Watchlists", to: APP_WATCHLISTS_PATH, Icon: ListChecks },
+    { label: "Portfolio", to: APP_PORTFOLIO_PATH, Icon: Wallet },
+    { label: "Risk Board", to: APP_RISK_PATH, Icon: ShieldAlert },
+    { label: "Scorecard", to: APP_SCORECARD_PATH, Icon: ClipboardCheck },
+    { label: "Agents", to: APP_AGENTS_PATH, Icon: Bot },
+    { label: "Settings", to: APP_SETTINGS_PATH, Icon: Settings },
   ];
+  // The sidebar is a slim icon rail that opens over the page on hover or
+  // keyboard focus; pinning keeps it open and gives it its own column again.
+  const [pinned, setPinned] = useState(() => {
+    try { return localStorage.getItem("mw_sidebar_pinned") === "1"; } catch { return false; }
+  });
+  const togglePinned = () => setPinned((value) => {
+    try { localStorage.setItem("mw_sidebar_pinned", value ? "0" : "1"); } catch { /* storage blocked */ }
+    return !value;
+  });
 
   const totalItems = watchlists.reduce((count, watchlist) => count + watchlist.items.length, 0);
 
   return (
-    <div className="mw-member-shell">
+    <div className={classNames("mw-member-shell", pinned ? "is-pinned" : "is-rail")}>
       <aside className="mw-sidebar">
         <div className="mw-sidebar__brand">
           <BhabitBrand />
@@ -1189,7 +1158,7 @@ function MemberShell({
 
         <div className="mw-user-card">
           <div className="mw-avatar">{initials(session.name)}</div>
-          <div>
+          <div className="mw-sidebar__label">
             <strong>{session.name}</strong>
             <span>@{session.username}</span>
           </div>
@@ -1206,8 +1175,11 @@ function MemberShell({
                 "mw-sidebar__link",
                 currentPath === item.to && "is-active"
               )}
+              title={item.label}
+              aria-current={currentPath === item.to ? "page" : undefined}
             >
-              {item.label}
+              <item.Icon className="mw-sidebar__icon" size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span className="mw-sidebar__label">{item.label}</span>
             </AppLink>
           ))}
         </nav>
@@ -1224,11 +1196,17 @@ function MemberShell({
         </div>
 
         <div className="mw-sidebar__footer">
-          <AppLink to={`/u/${session.username}`} navigate={navigate} className="mw-button mw-button--ghost mw-button--block">
-            View Public Profile
+          <AppLink to={`/u/${session.username}`} navigate={navigate} className="mw-sidebar__link" title="View public profile">
+            <UserRound className="mw-sidebar__icon" size={18} strokeWidth={1.75} aria-hidden="true" />
+            <span className="mw-sidebar__label">View public profile</span>
           </AppLink>
-          <button type="button" className="mw-button mw-button--ghost mw-button--block" onClick={onLogout}>
-            Logout
+          <button type="button" className="mw-sidebar__link" title="Log out" onClick={onLogout}>
+            <LogOut className="mw-sidebar__icon" size={18} strokeWidth={1.75} aria-hidden="true" />
+            <span className="mw-sidebar__label">Log out</span>
+          </button>
+          <button type="button" className="mw-sidebar__link mw-sidebar__pin" aria-pressed={pinned} title={pinned ? "Collapse sidebar" : "Keep sidebar open"} onClick={togglePinned}>
+            {pinned ? <PinOff className="mw-sidebar__icon" size={18} strokeWidth={1.75} aria-hidden="true" /> : <Pin className="mw-sidebar__icon" size={18} strokeWidth={1.75} aria-hidden="true" />}
+            <span className="mw-sidebar__label">{pinned ? "Collapse sidebar" : "Keep sidebar open"}</span>
           </button>
         </div>
       </aside>
@@ -1484,6 +1462,8 @@ export function WatchlistsPage({
     [visibleItems]
   );
   const coinIcons = useCoinIconMap(iconableSymbols);
+  // "All" sorts by 24 hours, so that is the column the list highlights.
+  const sortWindow = changeWindow === "all" ? "24h" : changeWindow;
 
   if (!selectedWatchlist) {
     return (
@@ -1654,6 +1634,11 @@ export function WatchlistsPage({
             }}><option value="">Copy to existing list…</option>{watchlists.filter((list) => list.id !== selectedWatchlist.id).map((list) => <option key={list.id} value={list.id}>{list.name}</option>)}</select>
           </div> : null}
           <div className={classNames("mw-watchlist-grid", `mw-watchlist-grid--${view}`)}>
+            {view === "list" && visibleItems.length ? <div className="mw-watchlist-listhead" aria-hidden="true">
+              <span /><span /><span>Asset</span><span className="is-num">Price</span>
+              {CHANGE_WINDOWS.map((window) => <span key={window.key} className={classNames("is-num", sortWindow === window.key && "is-selected")}>{window.label}</span>)}
+              <span>{showScore ? "Read" : ""}</span><span />
+            </div> : null}
             {visibleItems.map((item) => {
               const symbol = normalizeMarketSymbol(item.itemKey);
               const market = marketBySymbol.get(symbol);
@@ -1664,16 +1649,20 @@ export function WatchlistsPage({
               const quoteStale = marketStatus !== "ready" || !quoteUpdatedAt || Date.now() / 1000 - quoteUpdatedAt > 90;
               const changes = { ...market?.changes, "24h": asFiniteNumber(market?.changes?.["24h"] ?? dayQuote?.pct_24h) };
               const previousPrices = { ...market?.previous, "24h": asFiniteNumber(market?.previous?.["24h"] ?? dayQuote?.previous_price) };
-              const windows = changeWindow === "all" ? CHANGE_WINDOWS : CHANGE_WINDOWS.filter((window) => window.key === changeWindow);
+              // The list view has room for every window, so it shows them all as
+              // aligned columns and only highlights the one the list sorts by.
+              const windows = view === "list" || changeWindow === "all" ? CHANGE_WINDOWS : CHANGE_WINDOWS.filter((window) => window.key === changeWindow);
+              const previousKey = changeWindow === "all" ? null : changeWindow;
+              const title = formatItemTitle(symbol);
               const price = stock ? null : market?.price ?? dayQuote?.price;
               return (
                 <article className="mw-watchlist-asset" key={item.id}>
                   <div className="mw-watchlist-asset__identity">
                     <input type="checkbox" className="mw-watchlist-select" aria-label={`Select ${symbol}`} checked={selectedAssets.includes(symbol)} onChange={(event) => setSelectedAssets((current) => event.target.checked ? [...current, symbol] : current.filter((value) => value !== symbol))} />
                     <AssetLogo key={symbol} symbol={symbol} stock={stock} iconUrl={stock ? null : coinIcons.get(symbol)} />
-                    <div>
+                    <div className="mw-watchlist-asset__name">
                       <h3>{symbol}</h3>
-                      <p>{formatItemTitle(symbol)}</p>
+                      {title && title.toUpperCase() !== symbol ? <p>{title}</p> : null}
                     </div>
                   </div>
                   <div className="mw-watchlist-asset__price">
@@ -1681,8 +1670,8 @@ export function WatchlistsPage({
                         previous price, then the change in its own column. */}
                     <div className="mw-quote">
                       <strong className="mw-quote__current">{formatMoney(price)}</strong>
-                      {windows.length === 1 && previousPrices[windows[0].key] != null && price != null
-                        ? <span className="mw-quote__previous">{formatMoney(previousPrices[windows[0].key])}</span>
+                      {previousKey && previousPrices[previousKey] != null && price != null
+                        ? <span className="mw-quote__previous">{formatMoney(previousPrices[previousKey])}</span>
                         : null}
                       <small className="mw-quote__status">{stock ? "Stock feed not connected" : price == null ? "Quote unavailable" : market?.price != null ? quoteStale ? "Stale quote" : "Live · USD" : dayStale ? "Stale quote" : "Coinbase · 60s refresh"}</small>
                     </div>
@@ -1693,10 +1682,10 @@ export function WatchlistsPage({
                         const previous = previousPrices[window.key];
                         return <span
                           key={window.key}
-                          className={classNames("mw-market-move", pct > 0 ? "is-up" : pct < 0 ? "is-down" : "")}
-                          title={previous == null || price == null ? `${window.label}: previous price unavailable` : `${window.label}: ${formatMoney(previous)} → ${formatMoney(price)}`}
+                          className={classNames("mw-market-move", pct > 0 ? "is-up" : pct < 0 ? "is-down" : "", sortWindow === window.key && "is-selected")}
+                          title={pct == null ? `${window.label}: change unavailable` : previous == null || price == null ? `${window.label}: previous price unavailable` : `${window.label}: ${formatMoney(previous)} → ${formatMoney(price)}`}
                         >
-                          <small>{window.label}</small> <em>{pct == null ? "Unavailable" : formatPercent(pct)}{pct != null && stale ? " · Stale" : ""}</em>
+                          <small>{window.label}</small> <em>{pct == null ? (view === "list" ? "—" : "Unavailable") : formatPercent(pct)}{pct != null && stale ? " · Stale" : ""}</em>
                         </span>;
                       })}
                     </div>
@@ -2114,6 +2103,7 @@ export default function MvpApp() {
     } catch (_error) {
       // Keep local logout behavior even if network request fails.
     }
+    clearRiskBoardSnapshots();
     setSession(defaultSession);
     setWatchlists(initialWatchlists);
     setSelectedWatchlistId(initialWatchlists[0]?.id || "");
@@ -2405,7 +2395,7 @@ export default function MvpApp() {
         return <AgentsPage />;
       case APP_RISK_PATH:
       case PUBLIC_RISK_PATH:
-        return <PortfolioRiskBoard key={session?.email || session?.id || "guest"} />;
+        return <PortfolioRiskBoard key={session?.email || session?.id || "guest"} owner={session?.isAuthenticated ? session.email || session.username : "guest"} />;
       // Old variant paths render the same page for the instant before the
       // legacy redirect replaces the URL, so there's no not-found flash.
       case PUBLIC_SCORECARD_PATH:

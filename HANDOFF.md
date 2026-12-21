@@ -1,5 +1,16 @@
 # Moonwalking / BHABIT Handoff
 
+## Member UI: real logos, list table, icon rail, Risk Board progress — 2026-12-21
+
+Branch `claude/ui-polish-logos-nav-riskboard`. Coin logos lost their white
+square, and the watchlist no longer cancels its `/api/coin-icons` lookup on
+every price re-sort (the hook now lives in `frontend/src/utils/coinIcons.js`
+and the Risk Board uses it too). The List view is one aligned table with all
+four change windows. The member sidebar is a 64px icon rail that opens on
+hover, with a pin. The Risk Board keeps its last answer for the tab in
+`sessionStorage` and shows placeholders and a timer on a cold load. On the Mac
+the owner's board took about 35 s on 2026-12-21; the backend is unchanged.
+
 ## Clean-zone scanner and /api/clean-zone-springs — 2026-12-21
 
 PR 74. `backend/clean_zone_scanner.py` scans liquid, unrestricted Coinbase USD

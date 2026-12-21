@@ -64,3 +64,17 @@ test("view settings remain specific to each list and selected coins can form a n
   page.rerender(<WatchlistsPage {...handlers} />);
   expect(screen.getByRole("button", { name: "List", exact: true }).getAttribute("aria-pressed")).toBe("true");
 });
+
+test("list view shows every window as aligned columns and highlights the sort window", async () => {
+  render(<WatchlistsPage {...props()} />);
+  fireEvent.click(screen.getByRole("button", { name: "List", exact: true }));
+  await waitFor(() => expect(card("BTC").textContent).toContain("+5.00%"));
+  const head = document.querySelector(".mw-watchlist-listhead");
+  expect(head.textContent).toContain("1 min");
+  expect(head.querySelector(".is-selected").textContent).toBe("24 hr");
+  expect(card("BTC").querySelectorAll(".mw-market-move")).toHaveLength(4);
+  expect(card("BTC").querySelector(".mw-market-move.is-selected").textContent).toContain("+5.00%");
+  // Missing changes are a dash in the table, with the reason on hover.
+  expect(card("ETH").textContent).not.toContain("Unavailable");
+  expect(card("ETH").querySelector('[title="3 min: change unavailable"]')).not.toBeNull();
+});
