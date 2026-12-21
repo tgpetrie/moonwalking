@@ -55,6 +55,9 @@ def _clean_env(monkeypatch):
         "MW_WATCH_MEDIUM_SHARE_PCT",
     ):
         monkeypatch.delenv(name, raising=False)
+    # These tests cover the flat-band per-tick path; the structural state
+    # engine has its own tests in test_holding_proximity.py.
+    monkeypatch.setenv("MW_WATCH_PROXIMITY_MODE", "legacy")
 
 
 def _kinds(events):

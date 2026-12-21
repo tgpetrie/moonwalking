@@ -23,7 +23,9 @@ class Pipeline(unittest.TestCase):
             first_trim=110,
         )
 
-    @patch.dict("os.environ", MW_WATCH_SENSITIVITY="2")
+    @patch.dict(
+        "os.environ", MW_WATCH_SENSITIVITY="2", MW_WATCH_PROXIMITY_MODE="legacy"
+    )
     def test_parity(self):
         self.assertIsNone(self.store.latest())
         for qty, tier, near in [
@@ -74,7 +76,9 @@ class Pipeline(unittest.TestCase):
                     ],
                     95,
                 )
-            (event,) = w.evaluate([self.e], {"SOL": 94}, tape=w.PriceTape(), now=1)
+            (event,) = w.evaluate(
+                [self.e], {"SOL": 94}, tape=w.PriceTape(), now=1, level_mode="legacy"
+            )
             levels.record(db, event, 1, "SHADOW_OBSERVATION", True)
             levels.sample(db, {"SOL": 92}, 61)
             self.assertEqual(
@@ -464,7 +468,9 @@ class Pipeline(unittest.TestCase):
     def test_shadow_retention(self):
         sender, tick = self.watch_fixture()
         old = 15 * 86400
-        (event,) = w.evaluate([self.e], {"SOL": 94}, tape=w.PriceTape(), now=10)
+        (event,) = w.evaluate(
+            [self.e], {"SOL": 94}, tape=w.PriceTape(), now=10, level_mode="legacy"
+        )
         with w.closing(self.store._connect()) as db, db:
             removed = w.levels.record(db, event, 10, "SHADOW_OBSERVATION", True)
             kept = w.levels.record(db, event, 10)

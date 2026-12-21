@@ -1,5 +1,29 @@
 # Moonwalking / BHABIT Handoff
 
+## Holdings alerts, 3-layer plan: Slice 1 structural states — 2026-12-21
+
+Branch `Allen/bhabit-3-layer-alerts-026ce0`. Stop and trim alerts now come
+from a per-coin state (Above support, Testing support, Broke support, Near
+stop, Stop hit, Near trim, Trim hit) in `backend/holding_proximity.py`. A
+message goes out only on a state change, with ATR lines capped by the
+support-to-stop gap. See "Stop and trim alerts" in
+[docs/HOLDINGS_BRIEF.md](docs/HOLDINGS_BRIEF.md). Reason: on the Mac, AMP sent
+`near_stop` 33 times between 07:57 and 01:48 every 30 min at the same distance,
+and all coins together sent 98 `near_stop` in 48 h. There were no true duplicate
+sends: the extra rows are unsent v2 shadow observations.
+`MW_WATCH_PROXIMITY_MODE=legacy` reverts. Not deployed to the Mac.
+
+Remaining slices, agreed with the user:
+2. Correlated-dip digest (3+ holdings warning in 15 min → one message, BTC/ETH context).
+3. Telegram rewrite: one context line (support break, touches, 1H/24H vs BTC,
+   social/catalyst when present), `?focus=SYM` deep link, Open/Snooze buttons.
+4. Portfolio overview: pulse bar, urgency-sorted rows, Stop–Support–Price–Entry–Trim gauge.
+5. Coin drawer: chart with level lines, "why these levels", Intraday/Swing ATR toggle.
+6. Drawer context: trend, BTC/ETH correlation, social/catalysts, dollar impact.
+7. "Agree, Size & Arm", preview and saved armed plan only. Read the fee tier from
+   Coinbase `transaction_summary` or make it configurable; do not hardcode 0.15/0.30%.
+8. Live order placement behind a flag, only with the user's explicit sign-off.
+
 ## Cycle Strategist red-team audit — 2026-11-16
 
 `codex/cycle-strategist-audit-20261116` audits and repairs the cycle lane

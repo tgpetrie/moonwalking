@@ -166,4 +166,13 @@ def evaluate_position_state(
                 < gap
                 <= rule.get("near_" + side + "_pct", 0) * settings["sensitivity"]
             )
+    import holding_proximity as proximity
+
+    if settings.get("level_mode", proximity.mode()) == "state" and not halted:
+        lines = proximity.lines(row, p, tier, settings["sensitivity"])
+        raw = proximity.classify(p, lines) if lines else None
+        row["proximity_lines"] = lines
+        row["proximity_raw"] = raw
+        row["near_stop"] = raw == "NEAR_STOP"
+        row["near_trim"] = raw == "NEAR_TRIM"
     return row

@@ -14052,6 +14052,17 @@ def get_holdings_brief():
             ],
             key=lambda e: -(e.get("value_usd") or 0),
         )
+        try:
+            import holding_proximity
+
+            confirmed = holding_proximity.load(store)
+        except Exception as exc:
+            holdings_watch.feed.warn("proximity read", exc)
+            confirmed = {}
+        for e in latest["entries"]:
+            record = confirmed.get(e["symbol"]) or {}
+            e["proximity_state"] = record.get("state")
+            e["proximity_since_ts"] = record.get("since_ts")
     brief_age = int(now - latest["created_ts"]) if latest else None
     brief_stale = brief_age is not None and brief_age > 2 * interval + 300
     recent = [
@@ -14124,6 +14135,7 @@ def get_holdings_brief():
                 },
             },
             "thresholds": {
+                "proximity_mode": __import__("holding_proximity").mode(),
                 "near_stop_pct": {
                     t: r["near_stop_pct"] * holdings_watch.sensitivity()
                     for t, r in holdings_watch.TIER_RULES.items()
