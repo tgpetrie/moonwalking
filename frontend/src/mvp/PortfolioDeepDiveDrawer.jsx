@@ -1,0 +1,70 @@
+import { useEffect, useMemo, useState } from "react";
+import { formatPrice } from "../utils/format.js";
+import { fetchPortfolioChart } from "./portfolioApi.js";
+import { chartCandles, computeDeepDiveLevels, supportTouchCount } from "./portfolioDeepDive.js";
+
+const price = (value) => {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return "Unavailable";
+  if (parsed >= 1) return `$${parsed.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+  const formatted = formatPrice(parsed);
+  return formatted.startsWith("$") ? formatted : `$${formatted}`;
+};
+
+function LevelChart({ chart, levels, symbol }) {
+  const candles = chartCandles(chart);
+  if (candles.length < 2) return <div className="mw-deep-dive__chart-empty">Price history is warming; chart overlays will appear when candles are available.</div>;
+  const values = candles.flatMap((candle) => [candle[1], candle[2]]).concat([levels.stop, levels.trim, levels.entry, levels.current, levels.support?.low, levels.support?.high]).filter(Number.isFinite);
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const x = (index) => 12 + (index / Math.max(candles.length - 1, 1)) * 576;
+  const y = (value) => 16 + ((high - value) / Math.max(high - low, 1e-12)) * 230;
+  const line = (value, color, label) => value === null ? null : <g key={label}><line x1="12" x2="588" y1={y(value)} y2={y(value)} stroke={color} strokeDasharray="6 4" /><text x="596" y={y(value) + 4} fill={color} fontSize="10">{label} {price(value)}</text></g>;
+  const supportHeight = levels.support ? Math.max(1, y(levels.support.low) - y(levels.support.high)) : 0;
+  return (
+    <svg className="mw-deep-dive__svg" viewBox="0 0 760 280" role="img" aria-label={`${symbol} price chart with portfolio levels`}>
+      {levels.support ? <rect x="12" y={y(levels.support.high)} width="576" height={supportHeight} fill="#5fdbad" opacity=".16" aria-label="Support zone" /> : null}
+      {candles.map((candle, index) => { const rising = candle[4] >= candle[3]; const color = rising ? "#5fdbad" : "#ff829a"; return <g key={`${candle[0]}-${index}`}><line x1={x(index)} x2={x(index)} y1={y(candle[2])} y2={y(candle[1])} stroke={color} /><rect x={x(index) - 3} y={y(Math.max(candle[3], candle[4]))} width="6" height={Math.max(1, Math.abs(y(candle[3]) - y(candle[4])))} fill={color} /></g>; })}
+      {line(levels.stop, "#ff829a", "Stop")}
+      {line(levels.entry, "#e6edf5", "Avg Entry")}
+      {line(levels.current, "#b9a0ff", "Live")}
+      {line(levels.trim, "#ffbc66", "Trim")}
+    </svg>
+  );
+}
+
+export default function PortfolioDeepDiveDrawer({ holding, onClose }) {
+  const [mode, setMode] = useState("intraday");
+  const [chart, setChart] = useState(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let disposed = false;
+    setLoading(true);
+    setError("");
+    fetchPortfolioChart(holding.symbol, mode)
+      .then((payload) => { if (!disposed) setChart(payload); })
+      .catch((cause) => { if (!disposed) setError(cause?.message || "Chart context is unavailable."); })
+      .finally(() => { if (!disposed) setLoading(false); });
+    return () => { disposed = true; };
+  }, [holding.symbol, mode]);
+
+  const levels = useMemo(() => computeDeepDiveLevels({ holding, chart, mode }), [holding, chart, mode]);
+  const touches = supportTouchCount(chart);
+  const why = levels.atr === null
+    ? "ATR buffer math is unavailable until the selected candle history warms."
+    : `${touches === null ? "Support touch count is unavailable" : `The support zone has ${touches} observed touch${touches === 1 ? "" : "es"}`} and the ${mode === "intraday" ? "1-hour" : "daily"} ATR buffer is ${price(levels.atr)}. That buffer places the stop below support to leave room for ordinary movement.`;
+
+  return (
+    <aside className="mw-deep-dive" aria-label={`${holding.symbol} coin deep dive`}>
+      <div className="mw-deep-dive__header"><div><p className="mw-eyebrow">Coin deep dive</p><h2>{holding.symbol}</h2><span>{holding.name || `${holding.symbol} position`} · {price(levels.current)}</span></div><button type="button" className="mw-button mw-button--ghost" onClick={onClose} aria-label="Close coin deep dive">Close</button></div>
+      <div className="mw-deep-dive__toggle" role="group" aria-label="ATR timeframe mode"><button type="button" className={mode === "intraday" ? "is-active" : ""} onClick={() => setMode("intraday")}>Intraday (1H ATR)</button><button type="button" className={mode === "swing" ? "is-active" : ""} onClick={() => setMode("swing")}>Swing (Daily ATR)</button></div>
+      {loading ? <p className="mw-deep-dive__status">Loading {mode === "intraday" ? "1-hour" : "daily"} chart context…</p> : null}
+      {error ? <p className="mw-deep-dive__status is-muted">{error}</p> : null}
+      <LevelChart chart={chart} levels={levels} symbol={holding.symbol} />
+      <div className="mw-deep-dive__level-strip"><span>Stop <strong>{price(levels.stop)}</strong></span><span>Avg Entry <strong>{price(levels.entry)}</strong></span><span>Trim <strong>{price(levels.trim)}</strong></span></div>
+      <section className="mw-deep-dive__why"><p className="mw-eyebrow">Why these levels?</p><p>{why}</p><p>{levels.rewardRisk === null ? "Reward-to-risk is unavailable until both stop and trim are present." : `The current plan offers approximately ${levels.rewardRisk.toFixed(2)}× reward-to-risk from the live price to trim versus the stop buffer.`}</p></section>
+    </aside>
+  );
+}

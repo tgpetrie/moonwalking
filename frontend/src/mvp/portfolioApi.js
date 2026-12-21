@@ -109,6 +109,11 @@ export function fetchPortfolioMarketContext() {
   return jsonRequest("/data");
 }
 
+export function fetchPortfolioChart(symbol, mode = "intraday") {
+  const horizon = mode === "swing" ? "cycle" : "swing";
+  return jsonRequest(`/api/chart-read/${encodeURIComponent(String(symbol || "").toUpperCase())}?horizon=${horizon}`);
+}
+
 export function fetchCoinbaseOAuthStatus() {
   return jsonRequest("/api/oauth/coinbase/status");
 }

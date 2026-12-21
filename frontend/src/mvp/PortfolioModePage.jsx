@@ -24,6 +24,7 @@ import {
   portfolioRiskSummary,
   sortHoldingsByUrgency,
 } from "./portfolioRisk.js";
+import PortfolioDeepDiveDrawer from "./PortfolioDeepDiveDrawer.jsx";
 
 const moneyFormatter = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -140,7 +141,7 @@ function PortfolioPulseBar({ holdings, summary, marketContext }) {
   );
 }
 
-function PortfolioRiskTable({ holdings }) {
+function PortfolioRiskTable({ holdings, onOpen }) {
   const sorted = sortHoldingsByUrgency(holdings);
   return (
     <section className="mw-panel mw-risk-board" aria-label="Holdings urgency table">
@@ -149,7 +150,7 @@ function PortfolioRiskTable({ holdings }) {
         {sorted.map((holding) => {
           const state = holding.proximity_state || deriveProximityState(holding);
           const risk = portfolioRiskSummary([holding]).risk;
-          return <tr key={holding.account_id || holding.symbol}><th scope="row"><strong>{holding.symbol}</strong><small>{money(holding.market_value_usd)}</small></th><td><RiskRangeGauge holding={holding} /></td><td><span className={`mw-risk-state is-${state.toLowerCase()}`}>{state.replaceAll("_", " ")}</span><span className={`mw-armed-badge ${normalizeRiskLevels(holding).armed ? "is-armed" : ""}`}>{normalizeRiskLevels(holding).armed ? "Armed" : "Unarmed"}</span></td><td className="mw-risk-driver">{driverSummary(holding, state)}</td><td>{money(risk)}</td></tr>;
+          return <tr key={holding.account_id || holding.symbol} onClick={() => onOpen?.(holding.symbol)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen?.(holding.symbol); } }} tabIndex={0} className="mw-risk-table__row"><th scope="row"><strong>{holding.symbol}</strong><small>{money(holding.market_value_usd)}</small></th><td><RiskRangeGauge holding={holding} /></td><td><span className={`mw-risk-state is-${state.toLowerCase()}`}>{state.replaceAll("_", " ")}</span><span className={`mw-armed-badge ${normalizeRiskLevels(holding).armed ? "is-armed" : ""}`}>{normalizeRiskLevels(holding).armed ? "Armed" : "Unarmed"}</span></td><td className="mw-risk-driver">{driverSummary(holding, state)}</td><td>{money(risk)}</td></tr>;
         })}
       </tbody></table></div> : <p className="mw-portfolio-empty-copy">No non-cash holdings are available.</p>}
     </section>
@@ -622,6 +623,7 @@ export default function PortfolioModePage() {
   const [marketContext, setMarketContext] = useState(null);
   const [oauthConnected, setOauthConnected] = useState(false);
   const [state, setState] = useState({ loading: true, error: null });
+  const [focusedSymbol, setFocusedSymbol] = useState(() => new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
 
   const refreshOAuthStatus = useCallback(async () => {
     try {
@@ -687,6 +689,24 @@ export default function PortfolioModePage() {
   const summary = portfolio?.summary || {};
   const intelSummary = portfolio?.intel_summary || null;
   const intelAvailable = Boolean(portfolio?.intel_available);
+  const focusedHolding = cryptoHoldings.find((holding) => String(holding.symbol || "").toUpperCase() === focusedSymbol) || null;
+
+  const openHolding = (symbol) => {
+    const normalized = String(symbol || "").trim().toUpperCase();
+    if (!normalized) return;
+    window.history.pushState({}, "", `/app/portfolio?focus=${encodeURIComponent(normalized)}`);
+    setFocusedSymbol(normalized);
+  };
+  const closeHolding = () => {
+    window.history.pushState({}, "", "/app/portfolio");
+    setFocusedSymbol(null);
+  };
+
+  useEffect(() => {
+    const syncFocus = () => setFocusedSymbol(new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
+    window.addEventListener("popstate", syncFocus);
+    return () => window.removeEventListener("popstate", syncFocus);
+  }, []);
 
   if (state.loading && !portfolio) {
     return (
@@ -730,10 +750,9 @@ export default function PortfolioModePage() {
 
       <HoldingsBriefPanel />
       <PortfolioPulseBar holdings={cryptoHoldings} summary={summary} marketContext={marketContext} />
-      <PortfolioRiskTable holdings={cryptoHoldings} />
+      <PortfolioRiskTable holdings={cryptoHoldings} onOpen={openHolding} />
 
       <section className="mw-portfolio-summary" aria-label="Portfolio summary">
-        <article className="mw-panel mw-portfolio-stat is-primary"><span>Total portfolio</span><strong>{money(summary.total_value_usd)}</strong><small>{cryptoHoldings.length} crypto holdings</small></article>
         <article className="mw-panel mw-portfolio-stat"><span>Cash available</span><strong>{money(summary.cash_value_usd)}</strong><small>{cashHoldings.map((holding) => holding.symbol).join(" · ") || "No cash balance"}</small></article>
         <article className="mw-panel mw-portfolio-stat"><span>Known unrealized P&amp;L</span><strong className={signClass(summary.known_unrealized_pnl_usd)}>{money(summary.known_unrealized_pnl_usd)}</strong><small>Only complete cost basis included</small></article>
         <article className="mw-panel mw-portfolio-stat"><span>Cost-basis coverage</span><strong>{percent(summary.cost_basis_coverage_pct)}</strong><small>{summary.open_order_count || 0} open orders</small></article>
@@ -767,6 +786,8 @@ export default function PortfolioModePage() {
       </section>
 
       <OpenOrders orders={Array.isArray(portfolio?.open_orders) ? portfolio.open_orders : []} />
+
+      {focusedHolding ? <PortfolioDeepDiveDrawer holding={focusedHolding} onClose={closeHolding} /> : null}
 
       <section className="mw-panel mw-portfolio-proof">
         {(() => {
