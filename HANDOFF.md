@@ -1,5 +1,15 @@
 # Moonwalking / BHABIT Handoff
 
+## Codex cockpit triage integrated onto main — 2026-12-21
+
+Merged `codex/bhabit-cockpit-triage` (4e30061e: Portfolio cockpit redesign,
+focus ticket, Agents triage, `Desk.jsx` session controls, `desk.css`) after
+PRs 78/79. The only conflict was the `PortfolioModePage.jsx` React import
+(kept `useRef` for the background re-read plus Codex's Desk/coin-icon
+imports). The PR 78/79 contract is unchanged: holdings never wait on `/data`,
+the page re-reads while `cache` is `"background"` (20 s, at most 6 times),
+Refresh and cost-basis edits use `?refresh=1`.
+
 ## Portfolio intel: last answer at once, rebuilt behind it — 2026-12-21
 
 Branch `claude/portfolio-intel-cache`. After PR 78 the Coinbase part took
