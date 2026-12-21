@@ -1,5 +1,4 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { formatPrice } from "../utils/format.js";
 import CoinPositioning from "../components/CoinPositioning.jsx";
 import HoldingsBriefPanel from "./HoldingsBriefPanel.jsx";
 import {
@@ -18,6 +17,14 @@ import {
   describeEvidenceTier,
   indexLiveRankings,
 } from "./portfolioSignals.js";
+import {
+  deriveProximityState,
+  normalizeRiskLevels,
+  portfolioRiskSummary,
+  sortHoldingsByUrgency,
+} from "./portfolioRisk.js";
+import PortfolioDeepDiveDrawer from "./PortfolioDeepDiveDrawer.jsx";
+import { AddZoneReadout, CleanZoneRadar, RecentAlertsControls } from "./PortfolioCockpitExtensions.jsx";
 
 const moneyFormatter = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -44,7 +51,7 @@ function unitPrice(value) {
   // separators ($4,281.55). Below that it rounds everything to "$0.00", so
   // hand off to the shared significant-digit formatter.
   if (Math.abs(parsed) >= 1) return money(parsed);
-  return formatPrice(parsed, { fallback: "Unavailable" });
+  return `$${parsed.toLocaleString("en-US", { maximumFractionDigits: 12 })}`;
 }
 
 function number(value, maximumFractionDigits = 8) {
@@ -74,6 +81,84 @@ function finiteOrNull(value) {
   if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+function estimated24hPnl(holdings, summary) {
+  const explicit = finiteOrNull(summary?.pnl_24h_usd ?? summary?.total_24h_pnl_usd);
+  if (explicit !== null) return explicit;
+  let total = 0;
+  for (const holding of holdings || []) {
+    const value = finiteOrNull(holding.market_value_usd);
+    const change = finiteOrNull(holding.price_change_24h_pct);
+    if (value === null || change === null || change <= -100) return null;
+    total += value - value / (1 + change / 100);
+  }
+  return total;
+}
+
+function driverSummary(holding, state) {
+  const levels = normalizeRiskLevels(holding);
+  if (state === "STOP_HIT") return "Live price is at or below the protection level.";
+  if (state === "NEAR_STOP") return "Live price is inside the stop buffer.";
+  if (state === "BROKE_SUPPORT") return "Live price is below the support zone.";
+  if (state === "TESTING_SUPPORT") return "Live price is testing the support zone.";
+  if (state === "NEAR_TRIM") return "Live price is approaching the trim level.";
+  if (state === "TRIM_HIT") return "Live price has reached the trim level.";
+  if (state === "ABOVE_SUPPORT" && levels.supportLow !== null) return "Live price is above the current support zone.";
+  return "Level data is warming; no driver is available yet.";
+}
+
+function RiskRangeGauge({ holding }) {
+  const levels = normalizeRiskLevels(holding);
+  const values = [levels.stop, levels.supportLow, levels.supportHigh, levels.price, levels.entry, levels.trim].filter((value) => value !== null);
+  if (values.length < 2) return <div className="mw-risk-gauge mw-risk-gauge--empty">Range levels unavailable</div>;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const position = (value) => `${Math.max(0, Math.min(100, max === min ? 50 : ((value - min) / (max - min)) * 100))}%`;
+  return (
+    <div className="mw-risk-gauge" aria-label={`Stop to trim range for ${holding.symbol}`}>
+      <div className="mw-risk-gauge__track">
+        {levels.supportLow !== null ? (
+          <span className="mw-risk-gauge__support" style={{ left: position(levels.supportLow), width: `${((levels.supportHigh - levels.supportLow) / (max - min || 1)) * 100}%` }} />
+        ) : null}
+        {levels.stop !== null ? <span className="mw-risk-gauge__level is-stop" style={{ left: position(levels.stop) }} title={`Stop ${unitPrice(levels.stop)}`} /> : null}
+        {levels.entry !== null ? <span className="mw-risk-gauge__level is-entry" style={{ left: position(levels.entry) }} title={`Avg entry ${unitPrice(levels.entry)}`} /> : null}
+        {levels.price !== null ? <span className="mw-risk-gauge__price" style={{ left: position(levels.price) }} title={`Live ${unitPrice(levels.price)}`} /> : null}
+        {levels.trim !== null ? <span className="mw-risk-gauge__level is-trim" style={{ left: position(levels.trim) }} title={`Trim ${unitPrice(levels.trim)}`} /> : null}
+      </div>
+      <div className="mw-risk-gauge__labels"><span>Stop {unitPrice(levels.stop)}</span><span>Avg {unitPrice(holding.average_entry_price ?? holding.cost_basis?.average_price)}</span><span>Trim {unitPrice(levels.trim)}</span></div>
+    </div>
+  );
+}
+
+function PortfolioPulseBar({ holdings, summary, marketContext }) {
+  const risk = portfolioRiskSummary(holdings);
+  const pnl24h = estimated24hPnl(holdings, summary);
+  const regime = marketContext?.market_regime || marketContext?.regime || summary?.market_regime || "Market regime unavailable";
+  return (
+    <section className="mw-portfolio-pulse" aria-label="Portfolio pulse">
+      <article><span>Total portfolio value</span><strong>{money(summary.total_value_usd)}</strong></article>
+      <article><span>24h P&amp;L</span><strong className={pnl24h < 0 ? "is-negative" : "is-positive"}>{money(pnl24h)}</strong></article>
+      <article><span>Value at risk to stop</span><strong>{money(risk.risk)}</strong><small>Known stop levels only</small></article>
+      <article className="mw-portfolio-pulse__regime"><span>Market regime</span><strong>{typeof regime === "string" ? regime : regime.label ?? "Market regime unavailable"}</strong><small>BTC / ETH correlation {finiteOrNull(marketContext?.btc_eth_correlation)?.toFixed(2) ?? "unavailable"}</small></article>
+    </section>
+  );
+}
+
+function PortfolioRiskTable({ holdings, onOpen, focusedSymbol }) {
+  const sorted = sortHoldingsByUrgency(holdings);
+  return (
+    <section className="mw-panel mw-risk-board" aria-label="Holdings urgency table">
+      <div className="mw-risk-board__heading"><div><p className="mw-eyebrow">Portfolio command center</p><h2>Holdings by urgency</h2></div><span>Stop → Support → Add → Trim</span></div>
+      {sorted.length ? <div className="mw-risk-table-wrap"><table className="mw-risk-table"><thead><tr><th>Holding</th><th>Stop-to-trim range</th><th>State</th><th>Add / dip-buy</th><th>Driver</th><th>Value at risk</th></tr></thead><tbody>
+        {sorted.map((holding) => {
+          const state = holding.proximity_state || deriveProximityState(holding);
+          const risk = portfolioRiskSummary([holding]).risk;
+          return <tr key={holding.account_id || holding.symbol} onClick={() => onOpen?.(holding.symbol)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen?.(holding.symbol); } }} tabIndex={0} aria-current={focusedSymbol === holding.symbol.toUpperCase() || undefined} className="mw-risk-table__row"><th scope="row"><strong>{holding.symbol}</strong><small>{money(holding.market_value_usd)}</small></th><td><RiskRangeGauge holding={holding} /></td><td><span className={`mw-risk-state is-${state.toLowerCase()}`}>{state.replaceAll("_", " ")}</span><span className={`mw-armed-badge ${normalizeRiskLevels(holding).armed ? "is-armed" : ""}`}>{normalizeRiskLevels(holding).armed ? "Armed" : "Unarmed"}</span></td><td><AddZoneReadout holding={holding} compact /></td><td className="mw-risk-driver">{driverSummary(holding, state)}</td><td>{money(risk)}</td></tr>;
+        })}
+      </tbody></table></div> : <p className="mw-portfolio-empty-copy">No non-cash holdings are available.</p>}
+    </section>
+  );
 }
 
 function dateTime(value) {
@@ -542,6 +627,19 @@ export default function PortfolioModePage() {
   const [marketContext, setMarketContext] = useState(null);
   const [oauthConnected, setOauthConnected] = useState(false);
   const [state, setState] = useState({ loading: true, error: null });
+  const [focusedSymbol, setFocusedSymbol] = useState(() => new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
+  const [brief, setBrief] = useState(null);
+  const [armedPlans, setArmedPlans] = useState(() => {
+    const plans = {};
+    for (const key of Object.keys(window.localStorage)) {
+      if (!key.startsWith("bhabit.paper_plan.")) continue;
+      try {
+        const plan = JSON.parse(window.localStorage.getItem(key));
+        if (plan?.paper && plan.status === "armed" && plan.action !== "buy") plans[plan.symbol] = plan;
+      } catch { /* Ignore unreadable saved previews. */ }
+    }
+    return plans;
+  });
 
   const refreshOAuthStatus = useCallback(async () => {
     try {
@@ -607,6 +705,54 @@ export default function PortfolioModePage() {
   const summary = portfolio?.summary || {};
   const intelSummary = portfolio?.intel_summary || null;
   const intelAvailable = Boolean(portfolio?.intel_available);
+  const displayedHoldings = cryptoHoldings.map((holding) => {
+    const plan = armedPlans[String(holding.symbol || "").toUpperCase()];
+    const row = brief?.snapshot?.entries?.find(entry => entry.symbol === holding.symbol);
+    const levels = holding.risk_levels ?? holding.levels ?? {};
+    return {
+      ...holding,
+      ...(plan && { armed_plan: plan }),
+      proximity_state: (row?.proximity_state ?? holding.proximity_state)?.toUpperCase(),
+      risk_levels: row?.available ? {
+        ...levels,
+        stop: row.stop_trigger ?? levels.stop, trim: row.first_trim ?? levels.trim,
+        support_low: row.support_low ?? levels.support_low, support_high: row.support_high ?? levels.support_high,
+        hourly_atr: row.atr ?? levels.hourly_atr, support_touches: row.support_touches ?? levels.support_touches,
+      } : levels,
+    };
+  });
+  const focusedHolding = displayedHoldings.find((holding) => String(holding.symbol || "").toUpperCase() === focusedSymbol) || null;
+
+  const openHolding = (symbol) => {
+    const normalized = String(symbol || "").trim().toUpperCase();
+    if (!normalized) return;
+    const url = new URL(window.location.href);
+    if (focusedSymbol === normalized) return;
+    url.searchParams.set("focus", normalized);
+    window.history.pushState(window.history.state, "", url);
+    setFocusedSymbol(normalized);
+  };
+  const closeHolding = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("focus");
+    window.history.pushState(window.history.state, "", url);
+    setFocusedSymbol(null);
+  };
+
+  useEffect(() => {
+    const syncFocus = () => setFocusedSymbol(new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
+    window.addEventListener("popstate", syncFocus);
+    return () => window.removeEventListener("popstate", syncFocus);
+  }, []);
+
+  useEffect(() => {
+    const onPlan = (event) => {
+      const plan = event.detail;
+      if (plan?.symbol) setArmedPlans((current) => ({ ...current, [plan.symbol]: plan }));
+    };
+    window.addEventListener("bhabit:paper-plan", onPlan);
+    return () => window.removeEventListener("bhabit:paper-plan", onPlan);
+  }, []);
 
   if (state.loading && !portfolio) {
     return (
@@ -648,10 +794,13 @@ export default function PortfolioModePage() {
 
       {state.error ? <p className="mw-auth-feedback mw-auth-feedback--error">{state.error.error}</p> : null}
 
-      <HoldingsBriefPanel />
+      <HoldingsBriefPanel onBrief={setBrief} />
+      <PortfolioPulseBar holdings={displayedHoldings} summary={summary} marketContext={marketContext} />
+      <PortfolioRiskTable holdings={displayedHoldings} onOpen={openHolding} focusedSymbol={focusedSymbol} />
+      <RecentAlertsControls briefAlerts={brief?.recent_alerts} holdings={displayedHoldings} />
+      <CleanZoneRadar />
 
       <section className="mw-portfolio-summary" aria-label="Portfolio summary">
-        <article className="mw-panel mw-portfolio-stat is-primary"><span>Total portfolio</span><strong>{money(summary.total_value_usd)}</strong><small>{cryptoHoldings.length} crypto holdings</small></article>
         <article className="mw-panel mw-portfolio-stat"><span>Cash available</span><strong>{money(summary.cash_value_usd)}</strong><small>{cashHoldings.map((holding) => holding.symbol).join(" · ") || "No cash balance"}</small></article>
         <article className="mw-panel mw-portfolio-stat"><span>Known unrealized P&amp;L</span><strong className={signClass(summary.known_unrealized_pnl_usd)}>{money(summary.known_unrealized_pnl_usd)}</strong><small>Only complete cost basis included</small></article>
         <article className="mw-panel mw-portfolio-stat"><span>Cost-basis coverage</span><strong>{percent(summary.cost_basis_coverage_pct)}</strong><small>{summary.open_order_count || 0} open orders</small></article>
@@ -678,13 +827,15 @@ export default function PortfolioModePage() {
         {cryptoHoldings.length ? (
           <div className="mw-portfolio-holding-grid">
             {cryptoHoldings.map((holding) => (
-              <HoldingCard key={holding.account_id || holding.symbol} holding={holding} liveRow={rankings[holding.symbol]} onCostBasisChange={() => load({ force: true })} />
+              <HoldingCard key={holding.account_id || holding.symbol} holding={displayedHoldings.find((row) => row.account_id === holding.account_id) || holding} liveRow={rankings[holding.symbol]} onCostBasisChange={() => load({ force: true })} />
             ))}
           </div>
         ) : <article className="mw-panel mw-portfolio-empty-copy">Coinbase returned no non-cash holdings for this portfolio.</article>}
       </section>
 
       <OpenOrders orders={Array.isArray(portfolio?.open_orders) ? portfolio.open_orders : []} />
+
+      {focusedHolding ? <PortfolioDeepDiveDrawer key={focusedHolding.symbol} holding={{ ...focusedHolding, portfolio_total_usd: summary.total_value_usd }} onClose={closeHolding} /> : null}
 
       <section className="mw-panel mw-portfolio-proof">
         {(() => {

@@ -21,6 +21,8 @@ vi.mock("./portfolioApi.js", () => {
   // The holdings brief is owner-only; these page tests run as a non-owner.
   fetchHoldingsBrief: vi.fn(() => Promise.reject(new PortfolioApiError("forbidden", 403))),
   sendHoldingsBriefTest: vi.fn(),
+  fetchPortfolioChart: vi.fn().mockResolvedValue({}),
+  fetchCoinIntel: vi.fn().mockResolvedValue({}),
   fetchPortfolio: vi.fn(),
   fetchPortfolioIntel: vi.fn(),
   fetchPortfolioMarketContext: vi.fn(),
@@ -422,9 +424,28 @@ describe("PortfolioModePage sub-cent prices", () => {
     render(<PortfolioModePage />);
 
     await waitFor(() => {
-      expect(screen.getByText(/0\.0004281/)).toBeInTheDocument();
+      expect(screen.getAllByText(/0\.0004281/).length).toBeGreaterThan(0);
     });
     // The aggregate keeps grouped, cents-accurate formatting.
     expect(screen.getAllByText("$715.52").length).toBeGreaterThan(0);
   });
+});
+
+it("opens a mixed-case deep link and preserves unrelated URL state through close and row click", async () => {
+  window.history.replaceState({}, "", "/app/portfolio?tab=all&focus=aMp#board");
+  fetchPortfolioIntel.mockResolvedValue({ holdings: [{ symbol: "AMP", quantity: 1, price_usd: 0.00044658, average_entry_price: 0.0002, risk_levels: { stop: 0.00045, trim: 0.0006 } }] });
+  try {
+    render(<PortfolioModePage />);
+    await screen.findByRole("complementary", { name: "AMP coin deep dive" });
+    const row = screen.getByTitle("Live $0.00044658").closest("tr");
+    expect(row).toHaveAttribute("aria-current", "true");
+    expect(screen.getByTitle("Avg entry $0.0002")).toHaveStyle({ left: "0%" });
+    fireEvent.click(screen.getByRole("button", { name: "Close coin deep dive" }));
+    expect(window.location.search).toBe("?tab=all");
+    fireEvent.click(row);
+    expect(window.location.search).toBe("?tab=all&focus=AMP");
+    expect(window.location.hash).toBe("#board");
+  } finally {
+    window.history.replaceState({}, "", "/");
+  }
 });

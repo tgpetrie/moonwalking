@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import {
+  deriveProximityState,
+  dollarValueAtRisk,
+  portfolioRiskSummary,
+  sortHoldingsByUrgency,
+} from "./portfolioRisk.js";
+
+const holding = (overrides = {}) => ({
+  symbol: "AMP",
+  price_usd: 0.00044658,
+  quantity: 1000000,
+  risk_levels: {
+    stop: 0.0004,
+    support_zone: { low: 0.00043, high: 0.00044 },
+    trim: 0.0005,
+    hourly_atr: 0.00001,
+  },
+  ...overrides,
+});
+
+describe("portfolio risk view helpers", () => {
+  it("derives canonical states without rounding micro-prices", () => {
+    expect(deriveProximityState(holding({ price_usd: 0.00039 }))).toBe("STOP_HIT");
+    expect(deriveProximityState(holding({ price_usd: 0.000405 }))).toBe("NEAR_STOP");
+    expect(deriveProximityState(holding({ price_usd: 0.00042 }))).toBe("BROKE_SUPPORT");
+    expect(deriveProximityState(holding())).toBe("ABOVE_SUPPORT");
+  });
+
+  it("sorts most urgent first and calculates dollar distance to stop", () => {
+    const rows = [holding({ symbol: "SAFE", price_usd: 0.00048 }), holding({ symbol: "HIT", price_usd: 0.00039 })];
+    expect(sortHoldingsByUrgency(rows).map((row) => row.symbol)).toEqual(["HIT", "SAFE"]);
+    expect(dollarValueAtRisk(holding())).toBeCloseTo(46.58, 6);
+  });
+
+  it("summarizes state counts and ignores unavailable stop levels", () => {
+    const result = portfolioRiskSummary([holding(), holding({ symbol: "NONE", risk_levels: {} })]);
+    expect(result.byState.ABOVE_SUPPORT).toBe(1);
+    expect(result.risk).toBeCloseTo(46.58, 6);
+  });
+});
+
+it("keeps a narrow AMP support break reachable before near stop", () => {
+  expect(deriveProximityState({ price_usd: 0.0004456, risk_levels: { stop: 0.000445, support_low: 0.000446, hourly_atr: 0.0000044 } })).toBe("BROKE_SUPPORT");
+});

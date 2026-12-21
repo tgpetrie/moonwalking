@@ -82,7 +82,7 @@ function DeliveryChip({ delivery }) {
   return <span className="mw-status-chip" title={`Missing: ${(delivery.missing || []).join(", ")}`}>Telegram not set up</span>;
 }
 
-export default function HoldingsBriefPanel() {
+export default function HoldingsBriefPanel({ onBrief }) {
   const [brief, setBrief] = useState(null);
   const [hidden, setHidden] = useState(false);
   const [error, setError] = useState(null);
@@ -91,16 +91,19 @@ export default function HoldingsBriefPanel() {
 
   const load = useCallback(async () => {
     try {
-      setBrief(await fetchHoldingsBrief());
+      const payload = await fetchHoldingsBrief();
+      setBrief(payload);
+      onBrief?.(payload);
       setError(null);
     } catch (err) {
+      onBrief?.(null);
       if (err instanceof PortfolioApiError && (err.status === 401 || err.status === 403)) {
         setHidden(true);
         return;
       }
       setError(err?.message || "The holdings brief is unavailable.");
     }
-  }, []);
+  }, [onBrief]);
 
   useEffect(() => {
     load();
