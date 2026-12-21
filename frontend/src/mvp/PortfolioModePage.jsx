@@ -17,6 +17,12 @@ import {
   describeEvidenceTier,
   indexLiveRankings,
 } from "./portfolioSignals.js";
+import {
+  deriveProximityState,
+  normalizeRiskLevels,
+  portfolioRiskSummary,
+  sortHoldingsByUrgency,
+} from "./portfolioRisk.js";
 
 const moneyFormatter = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -64,6 +70,80 @@ function finiteOrNull(value) {
   if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+function estimated24hPnl(holdings, summary) {
+  const explicit = finiteOrNull(summary?.pnl_24h_usd ?? summary?.total_24h_pnl_usd);
+  if (explicit !== null) return explicit;
+  return (holdings || []).reduce((total, holding) => {
+    const value = finiteOrNull(holding.market_value_usd);
+    const change = finiteOrNull(holding.price_change_24h_pct);
+    return value === null || change === null ? total : total + value * (change / 100);
+  }, 0);
+}
+
+function driverSummary(holding, state) {
+  const levels = normalizeRiskLevels(holding);
+  if (state === "STOP_HIT") return "Live price is at or below the protection level.";
+  if (state === "NEAR_STOP") return "Live price is inside the stop buffer.";
+  if (state === "BROKE_SUPPORT") return "Live price is below the support zone.";
+  if (state === "TESTING_SUPPORT") return "Live price is testing the support zone.";
+  if (state === "NEAR_TRIM") return "Live price is approaching the trim level.";
+  if (state === "TRIM_HIT") return "Live price has reached the trim level.";
+  if (levels.price !== null) return "Live price is above the current support zone.";
+  return "Level data is warming; no driver is available yet.";
+}
+
+function RiskRangeGauge({ holding }) {
+  const levels = normalizeRiskLevels(holding);
+  const values = [levels.stop, levels.supportLow, levels.supportHigh, levels.price, levels.trim].filter((value) => value !== null);
+  if (values.length < 2) return <div className="mw-risk-gauge mw-risk-gauge--empty">Range levels unavailable</div>;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const position = (value) => `${Math.max(0, Math.min(100, ((value - min) / (max - min || 1)) * 100))}%`;
+  return (
+    <div className="mw-risk-gauge" aria-label={`Stop to trim range for ${holding.symbol}`}>
+      <div className="mw-risk-gauge__track">
+        {levels.supportLow !== null ? (
+          <span className="mw-risk-gauge__support" style={{ left: position(levels.supportLow), width: `${Math.max(2, ((levels.supportHigh - levels.supportLow) / (max - min || 1)) * 100)}%` }} />
+        ) : null}
+        {levels.stop !== null ? <span className="mw-risk-gauge__level is-stop" style={{ left: position(levels.stop) }} title={`Stop ${unitPrice(levels.stop)}`} /> : null}
+        {levels.price !== null ? <span className="mw-risk-gauge__price" style={{ left: position(levels.price) }} title={`Live ${unitPrice(levels.price)}`} /> : null}
+        {levels.trim !== null ? <span className="mw-risk-gauge__level is-trim" style={{ left: position(levels.trim) }} title={`Trim ${unitPrice(levels.trim)}`} /> : null}
+      </div>
+      <div className="mw-risk-gauge__labels"><span>Stop {unitPrice(levels.stop)}</span><span>Avg {unitPrice(holding.average_entry_price ?? holding.cost_basis?.average_price)}</span><span>Trim {unitPrice(levels.trim)}</span></div>
+    </div>
+  );
+}
+
+function PortfolioPulseBar({ holdings, summary, marketContext }) {
+  const risk = portfolioRiskSummary(holdings);
+  const pnl24h = estimated24hPnl(holdings, summary);
+  const regime = marketContext?.market_regime || marketContext?.regime || summary?.market_regime || "Market regime unavailable";
+  return (
+    <section className="mw-portfolio-pulse" aria-label="Portfolio pulse">
+      <article><span>Total portfolio value</span><strong>{money(summary.total_value_usd)}</strong></article>
+      <article><span>24h P&amp;L</span><strong className={pnl24h < 0 ? "is-negative" : "is-positive"}>{money(pnl24h)}</strong></article>
+      <article><span>Value at risk to stop</span><strong>{money(risk.risk)}</strong><small>Known stop levels only</small></article>
+      <article className="mw-portfolio-pulse__regime"><span>Market regime</span><strong>{regime}</strong><small>BTC · ETH correlation context</small></article>
+    </section>
+  );
+}
+
+function PortfolioRiskTable({ holdings }) {
+  const sorted = sortHoldingsByUrgency(holdings);
+  return (
+    <section className="mw-panel mw-risk-board" aria-label="Holdings urgency table">
+      <div className="mw-risk-board__heading"><div><p className="mw-eyebrow">Portfolio command center</p><h2>Holdings by urgency</h2></div><span>Stop → Support → Entry → Trim</span></div>
+      {sorted.length ? <div className="mw-risk-table-wrap"><table className="mw-risk-table"><thead><tr><th>Holding</th><th>Stop-to-trim range</th><th>State</th><th>Driver</th><th>Value at risk</th></tr></thead><tbody>
+        {sorted.map((holding) => {
+          const state = holding.proximity_state || deriveProximityState(holding);
+          const risk = portfolioRiskSummary([holding]).risk;
+          return <tr key={holding.account_id || holding.symbol}><th scope="row"><strong>{holding.symbol}</strong><small>{money(holding.market_value_usd)}</small></th><td><RiskRangeGauge holding={holding} /></td><td><span className={`mw-risk-state is-${state.toLowerCase()}`}>{state.replaceAll("_", " ")}</span><span className={`mw-armed-badge ${normalizeRiskLevels(holding).armed ? "is-armed" : ""}`}>{normalizeRiskLevels(holding).armed ? "Armed" : "Unarmed"}</span></td><td className="mw-risk-driver">{driverSummary(holding, state)}</td><td>{money(risk)}</td></tr>;
+        })}
+      </tbody></table></div> : <p className="mw-portfolio-empty-copy">No non-cash holdings are available.</p>}
+    </section>
+  );
 }
 
 function dateTime(value) {
@@ -637,6 +717,9 @@ export default function PortfolioModePage() {
       </section>
 
       {state.error ? <p className="mw-auth-feedback mw-auth-feedback--error">{state.error.error}</p> : null}
+
+      <PortfolioPulseBar holdings={cryptoHoldings} summary={summary} marketContext={marketContext} />
+      <PortfolioRiskTable holdings={cryptoHoldings} />
 
       <section className="mw-portfolio-summary" aria-label="Portfolio summary">
         <article className="mw-panel mw-portfolio-stat is-primary"><span>Total portfolio</span><strong>{money(summary.total_value_usd)}</strong><small>{cryptoHoldings.length} crypto holdings</small></article>

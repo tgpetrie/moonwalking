@@ -863,6 +863,64 @@
   gap: 22px;
 }
 
+.mw-portfolio-pulse {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--mw-line);
+  border-radius: var(--r-3);
+  background: var(--mw-line);
+}
+
+.mw-portfolio-pulse article {
+  display: grid;
+  gap: 7px;
+  min-height: 112px;
+  padding: 18px;
+  background: rgba(17, 18, 28, 0.92);
+}
+
+.mw-portfolio-pulse span,
+.mw-portfolio-pulse small,
+.mw-risk-board__heading > span,
+.mw-risk-table th small {
+  color: var(--mw-muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.mw-portfolio-pulse strong { font-size: 1.35rem; }
+.mw-portfolio-pulse__regime strong { font-size: 1rem; }
+
+.mw-risk-board { padding: 0; overflow: hidden; }
+.mw-risk-board__heading { display: flex; justify-content: space-between; align-items: end; gap: 18px; padding: 20px 22px 14px; }
+.mw-risk-board__heading h2 { margin: 5px 0 0; }
+.mw-risk-table-wrap { overflow-x: auto; }
+.mw-risk-table { width: 100%; border-collapse: collapse; min-width: 820px; }
+.mw-risk-table th, .mw-risk-table td { padding: 14px 16px; border-top: 1px solid rgba(255,255,255,0.07); text-align: left; vertical-align: middle; }
+.mw-risk-table thead th { color: var(--mw-muted); font-size: 0.68rem; letter-spacing: .08em; text-transform: uppercase; }
+.mw-risk-table tbody th { width: 94px; }
+.mw-risk-table tbody th strong { display: block; font-size: 1.1rem; letter-spacing: .05em; }
+.mw-risk-table tbody th small { display: block; margin-top: 4px; letter-spacing: 0; text-transform: none; }
+.mw-risk-state, .mw-armed-badge { display: inline-flex; margin-right: 6px; border: 1px solid var(--mw-line); border-radius: 999px; padding: 5px 8px; font-size: .64rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+.mw-risk-state.is-stop_hit, .mw-risk-state.is-near_stop, .mw-risk-state.is-broke_support { color: var(--mw-danger); border-color: rgba(255,159,180,.35); background: rgba(255,159,180,.08); }
+.mw-risk-state.is-testing_support, .mw-risk-state.is-near_trim { color: var(--mw-signal); border-color: rgba(255,179,71,.35); background: rgba(255,179,71,.08); }
+.mw-risk-state.is-above_support, .mw-risk-state.is-trim_hit { color: #9de8be; border-color: rgba(104,211,145,.3); background: rgba(104,211,145,.08); }
+.mw-armed-badge { color: var(--mw-muted); }
+.mw-armed-badge.is-armed { color: #9de8be; border-color: rgba(104,211,145,.35); }
+.mw-risk-driver { max-width: 250px; color: rgba(255,255,255,.76); font-size: .82rem; line-height: 1.35; }
+.mw-risk-gauge { min-width: 260px; }
+.mw-risk-gauge--empty { min-width: 190px; color: var(--mw-muted); font-size: .75rem; }
+.mw-risk-gauge__track { position: relative; height: 8px; border-radius: 999px; background: linear-gradient(90deg, rgba(255,159,180,.55), rgba(255,179,71,.35), rgba(104,211,145,.55)); }
+.mw-risk-gauge__support { position: absolute; top: 0; height: 100%; border-radius: 999px; background: rgba(255,255,255,.25); }
+.mw-risk-gauge__level, .mw-risk-gauge__price { position: absolute; top: 50%; z-index: 1; width: 11px; height: 11px; border: 2px solid #11121c; border-radius: 50%; transform: translate(-50%, -50%); }
+.mw-risk-gauge__level.is-stop { background: var(--mw-danger); }
+.mw-risk-gauge__level.is-trim { background: var(--mw-signal); }
+.mw-risk-gauge__price { width: 14px; height: 14px; background: var(--mw-text); box-shadow: 0 0 0 2px var(--mw-accent); }
+.mw-risk-gauge__labels { display: flex; justify-content: space-between; gap: 8px; margin-top: 7px; color: var(--mw-muted); font-size: .68rem; font-variant-numeric: tabular-nums; }
+
 .mw-portfolio-command,
 .mw-portfolio-command__eyebrow-row,
 .mw-portfolio-section-title,
