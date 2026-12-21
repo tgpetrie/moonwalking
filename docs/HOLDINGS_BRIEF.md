@@ -114,6 +114,27 @@ stays quiet, so chop on a line cannot ping twice.
 
 Sharp moves and volume spikes are unchanged and described below.
 
+## Correlated dips: one digest
+
+When three or more holdings enter a downside warning (`support_broken`,
+`near_stop`, `sharp_drop` or `stop_hit`) inside 15 minutes, the watch sends one
+**PORTFOLIO DIP** message instead of one per coin (`backend/holding_digest.py`):
+
+- It lists every coin in the window with its state, 15-minute move and distance
+  to the stop, plus BTC and ETH over 15 minutes and 1 hour and a one-line read:
+  "Market-wide: BTC is falling with your coins" or "BTC is flat: this is your
+  coins, not the market".
+- Further dips in the window edit that same message (an edit does not ping the
+  phone) and each coin's own message is held back (`DIGEST_BUNDLED`, linked by
+  `bundled_into_alert_id`; the coin's cooldown still starts).
+- A stop hit always goes out on its own as well, immediately. If every coin in
+  the window was a stop hit, no digest is added on top.
+- The first two coins are sent on their own: nothing can know a third is coming
+  without delaying them. The digest names them ("Already sent on its own").
+- The digest closes after 15 quiet minutes. It lives in memory, so a restart in
+  the middle of a sell-off starts a new count. The open digest shows as
+  `watch.dip_digest` on the owner `/api/holdings-brief` payload.
+
 ## Legacy flat bands and the other triggers
 
 | Event | Large | Medium |
@@ -223,6 +244,9 @@ in the same chat.
 | `MW_WATCH_SENSITIVITY` | `1.0` | Scales every band and line |
 | `MW_WATCH_PROXIMITY_MODE` | `state` | `legacy` restores flat % stop/trim bands and timer repeats |
 | `MW_WATCH_STATE_HOLD_SECONDS` | `12` | How long a new state must hold (two ticks minimum) |
+| `MW_WATCH_DIGEST_ENABLED` | `1` | `0` sends every coin on its own again |
+| `MW_WATCH_DIGEST_MIN_COINS` | `3` | Coins in the window that open a dip digest |
+| `MW_WATCH_DIGEST_WINDOW_SECONDS` | `900` | Rolling window for counting dips; the digest closes after this much quiet |
 | `MW_WATCH_COOLDOWN_SECONDS` | `1800` | Quiet time per coin and event |
 | `MW_WATCH_MAX_MINOR_PER_DAY` | `10` | Daily cap for minor alerts |
 | `MW_WATCH_MAX_URGENT_PER_HOUR` | `12` | Hourly ceiling for urgent alerts |

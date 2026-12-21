@@ -14113,6 +14113,7 @@ def get_holdings_brief():
                 "last_tick_ts": _HOLDINGS_WATCH_STATE.get("last_tick_ts"),
                 "cooldown_seconds": holdings_watch.cooldown_seconds(),
                 "sensitivity": holdings_watch.sensitivity(),
+                "dip_digest": holdings_watch.digest.snapshot(store),
                 "tiers": {
                     "large_usd": holdings_brief.env_float(
                         "MW_WATCH_LARGE_USD", holdings_brief.DEFAULT_LARGE_USD, 0, 1e9

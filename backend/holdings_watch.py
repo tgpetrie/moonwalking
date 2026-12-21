@@ -28,7 +28,8 @@ small      anything smaller                  page only, except a stop hit (urgen
 Stop and trim alerts default to structural states from
 :mod:`holding_proximity`: one message per state change, never on a timer.
 The flat bands and repeats described here apply to ``MW_WATCH_PROXIMITY_MODE=
-legacy`` and, for sharp moves and volume, always.
+legacy`` and, for sharp moves and volume, always. Three or more coins slipping
+inside 15 minutes fold into one digest message (:mod:`holding_digest`).
 
 Not spammy: one alert per coin and event, then a cooldown (30 minutes by
 default). Inside the cooldown a second message goes out only if the event got
@@ -53,6 +54,7 @@ import holdings_brief as hb
 import holding_levels as levels
 import holding_feed as feed
 import holding_proximity as proximity
+import holding_digest as digest
 import context_enrichment as context
 from contextlib import closing
 
@@ -711,13 +713,14 @@ def at_cap(store, urgent, now):
     return used >= (max_urgent_per_hour() if urgent else max_minor_per_day())
 
 
-def deliver(events, *, store, sender, now):
+def deliver(events, *, store, sender, now, market=None):
     results = []
     with store.delivery_lock:
         writable = flush(store, sender)
         recent = store.recent_dispatches
         while recent and recent[0][1] < now - 86400:
             recent.popleft()
+        queue = []
         for event in events:
             symbol, kind = event["symbol"], event["kind"]
             signal = event.get("episode_signal")
@@ -736,12 +739,26 @@ def deliver(events, *, store, sender, now):
                 ):
                     continue
                 escalation = True
+            queue.append((event, escalation))
+        held, digest_id = optional(
+            "dip digest",
+            lambda: digest.route(store, [e for e, _ in queue], now),
+            (set(), None),
+        )
+        for index, (event, escalation) in enumerate(queue):
+            symbol, kind = event["symbol"], event["kind"]
             text = format_message(event, escalation=escalation)
             receipt = None
-            bundle = optional(
-                "shock grouping", lambda: context.bundle(store, sender, event, now)
+            bundle = (
+                digest_id
+                if index in held
+                else optional(
+                    "shock grouping", lambda: context.bundle(store, sender, event, now)
+                )
             )
-            if bundle:
+            if index in held:
+                delivery = "DIGEST_BUNDLED"
+            elif bundle:
                 delivery = "SHOCK_BUNDLED"
             elif not sender.configured():
                 delivery = "skipped:not_configured"
@@ -788,6 +805,11 @@ def deliver(events, *, store, sender, now):
             if writable:
                 writable = flush(store, sender)
             results.append(dict(symbol=symbol, kind=kind, delivery=delivery))
+        sent = optional(
+            "dip digest send", lambda: digest.publish(store, sender, now, market)
+        )
+        if sent:
+            results.append(dict(symbol="PORTFOLIO", kind="dip_digest", delivery=sent))
     return results
 
 
@@ -796,6 +818,8 @@ class HoldingsWatcher:
 
     def __init__(self) -> None:
         self.tape = PriceTape()
+        # BTC and ETH for the dip digest's market read; an hour plus slack.
+        self.market = PriceTape(keep_seconds=3900)
 
     def tick(
         self,
@@ -808,6 +832,7 @@ class HoldingsWatcher:
         volume_ratios: dict[str, float] | None = None,
     ) -> dict[str, Any]:
 
+        raw_prices = dict(prices or {})
         latest = store.latest()
         if not latest or not latest["entries"]:
             return {
@@ -825,6 +850,9 @@ class HoldingsWatcher:
         ):
             return {"skipped": "prices_stale"}
         volume_ratios = dict(volume_ratios or {})
+        for symbol in digest.MARKET_SYMBOLS:
+            if raw_prices.get(symbol):
+                self.market.add(symbol, prices_ts or now, raw_prices[symbol])
         for entry in entries:
             price = prices.get(entry["symbol"])
             if price:
@@ -861,7 +889,13 @@ class HoldingsWatcher:
                 [],
             )
             events = sort_events(events + transition_events(moves, observations))
-        sent = deliver(events, store=store, sender=sender, now=now)
+        sent = deliver(
+            events,
+            store=store,
+            sender=sender,
+            now=now,
+            market=digest.market_context(self.market, now),
+        )
         return {"events": len(events), "recorded": sent}
 
 
