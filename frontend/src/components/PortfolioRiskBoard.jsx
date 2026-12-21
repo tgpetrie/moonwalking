@@ -15,11 +15,21 @@ const price = (value) => value == null ? "Unavailable" : formatPrice(value, { fa
 const cadence = deriveDashboardCadence(import.meta.env).PUBLISH_BANNER_MS;
 // The board can take half a minute to build (portfolio read plus candle history
 // per coin), so keep the last good answer for this tab and show it at once.
-const SNAPSHOT_KEY = "mw_risk_board_snapshot";
+// Scoped to the signed-in account and cleared on logout, so one member never
+// sees another's positions in a shared tab.
+const SNAPSHOT_PREFIX = "mw_risk_board_snapshot:";
 
-function readSnapshot() {
+export function clearRiskBoardSnapshots() {
   try {
-    const raw = sessionStorage.getItem(SNAPSHOT_KEY);
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith(SNAPSHOT_PREFIX)) sessionStorage.removeItem(key);
+  } catch {
+    // Storage blocked: nothing was saved.
+  }
+}
+
+function readSnapshot(owner) {
+  try {
+    const raw = sessionStorage.getItem(SNAPSHOT_PREFIX + owner);
     const payload = raw ? JSON.parse(raw) : null;
     return payload && Array.isArray(payload.rows) && payload.summary ? payload : null;
   } catch {
@@ -27,9 +37,10 @@ function readSnapshot() {
   }
 }
 
-function saveSnapshot(payload) {
+function saveSnapshot(owner, payload) {
   try {
-    sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify(payload));
+    clearRiskBoardSnapshots();
+    sessionStorage.setItem(SNAPSHOT_PREFIX + owner, JSON.stringify(payload));
   } catch {
     // Too large or storage blocked: the board still works, just without the head start.
   }
@@ -84,6 +95,7 @@ export function RiskLevelCard({ row, source, iconUrl }) {
       <div className="prb-card__heading">
         <div className="prb-card__title">
           <img
+            key={iconUrl || "guess"}
             className="prb-card__icon"
             src={iconUrl || tokenIconUrl(row.symbol)}
             alt=""
@@ -142,8 +154,8 @@ export function RiskLevelCard({ row, source, iconUrl }) {
   );
 }
 
-export default function PortfolioRiskBoard() {
-  const [data, setData] = useState(readSnapshot);
+export default function PortfolioRiskBoard({ owner = "guest" }) {
+  const [data, setData] = useState(() => readSnapshot(owner));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const refresh = useRef(() => {});
@@ -163,7 +175,7 @@ export default function PortfolioRiskBoard() {
         if (!response.ok) throw new Error(`Could not refresh risk levels (HTTP ${response.status}).`);
         const payload = await response.json();
         if (!Array.isArray(payload.rows) || !payload.summary || !["portfolio", "watchlist"].includes(payload.source)) throw new Error("The risk board response is unavailable.");
-        if (!disposed) { setData(payload); setError(""); saveSnapshot(payload); }
+        if (!disposed) { setData(payload); setError(""); saveSnapshot(owner, payload); }
       } catch (cause) {
         if (!disposed) setError(cause.name === "AbortError" ? "Refresh timed out. Try again." : cause.message);
       } finally {

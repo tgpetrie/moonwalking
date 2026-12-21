@@ -82,11 +82,18 @@ describe("Portfolio Risk Board", () => {
   });
 
   it("shows the last snapshot from this tab at once while the new read loads", async () => {
-    sessionStorage.setItem("mw_risk_board_snapshot", JSON.stringify(payload()));
+    sessionStorage.setItem("mw_risk_board_snapshot:guest", JSON.stringify(payload()));
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     render(<PortfolioRiskBoard />);
     expect(screen.getByRole("article", { name: "BTC risk levels" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(/Updating/);
+  });
+
+  it("never shows another account's snapshot", () => {
+    sessionStorage.setItem("mw_risk_board_snapshot:a@example.test", JSON.stringify(payload()));
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<PortfolioRiskBoard owner="b@example.test" />);
+    expect(screen.queryByRole("article", { name: "BTC risk levels" })).not.toBeInTheDocument();
   });
 
   it("shows placeholders and a running timer instead of a blank page on the first load", () => {

@@ -9,7 +9,7 @@ import { DataProvider, useData } from "../context/DataContext.jsx";
 import { getBackendBase } from "../config/api.js";
 import { useCoinIconMap } from "../utils/coinIcons.js";
 import PortfolioModePage from "./PortfolioModePage.jsx";
-import PortfolioRiskBoard from "../components/PortfolioRiskBoard.jsx";
+import PortfolioRiskBoard, { clearRiskBoardSnapshots } from "../components/PortfolioRiskBoard.jsx";
 import AgentsPage from "./AgentsPage.jsx";
 import ScorecardRedesignPage from "../components/ScorecardRedesignPage.jsx";
 import bhabitWordmark from "../assets/brand/bhabit-wordmark.svg";
@@ -2103,6 +2103,7 @@ export default function MvpApp() {
     } catch (_error) {
       // Keep local logout behavior even if network request fails.
     }
+    clearRiskBoardSnapshots();
     setSession(defaultSession);
     setWatchlists(initialWatchlists);
     setSelectedWatchlistId(initialWatchlists[0]?.id || "");
@@ -2394,7 +2395,7 @@ export default function MvpApp() {
         return <AgentsPage />;
       case APP_RISK_PATH:
       case PUBLIC_RISK_PATH:
-        return <PortfolioRiskBoard key={session?.email || session?.id || "guest"} />;
+        return <PortfolioRiskBoard key={session?.email || session?.id || "guest"} owner={session?.isAuthenticated ? session.email || session.username : "guest"} />;
       // Old variant paths render the same page for the instant before the
       // legacy redirect replaces the URL, so there's no not-found flash.
       case PUBLIC_SCORECARD_PATH:
