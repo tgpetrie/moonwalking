@@ -315,6 +315,25 @@ class CoinbaseAdvancedTradeClient:
     def get_product(self, product_id: str) -> dict[str, Any]:
         return self.get(f"/api/v3/brokerage/products/{product_id}")
 
+    def list_products(self, product_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Many products in one request each 100 ids, keyed by product id.
+
+        One call replaces ~90 sequential get_product calls, which made a full
+        portfolio load take 25-57 s. Ids Coinbase does not list are absent.
+        """
+        found: dict[str, dict[str, Any]] = {}
+        ids = list(dict.fromkeys(product_ids))
+        for start in range(0, len(ids), 100):
+            chunk = ids[start : start + 100]
+            payload = self.get(
+                "/api/v3/brokerage/products",
+                params={"product_ids": chunk, "limit": len(chunk)},
+            )
+            for product in payload.get("products") or []:
+                if isinstance(product, dict) and product.get("product_id"):
+                    found[str(product["product_id"]).upper()] = product
+        return found
+
 
 def _fill_base_quantity(fill: dict[str, Any]) -> Decimal:
     size = _decimal(fill.get("size"))
@@ -572,6 +591,7 @@ class PortfolioService:
         # ~25 s Coinbase load. _refresh_lock keeps loads one at a time.
         self._lock = threading.Lock()
         self._refresh_lock = threading.Lock()
+        self._background_refresh: threading.Thread | None = None
 
     @staticmethod
     def _safe_permissions(raw: dict[str, Any]) -> dict[str, Any]:
@@ -628,6 +648,50 @@ class PortfolioService:
                 self._cache_time = now
             return snapshot
 
+    def snapshot_for_page(self) -> dict[str, Any]:
+        """What a page visit shows: the last load at once, refreshed behind it.
+
+        The owner refresher reloads every ~120 s, but snapshot() only trusts a
+        30 s cache, so most visits used to wait for their own 25-57 s Coinbase
+        load. Here any load younger than the stale window is returned at once,
+        with its age, and an older-than-fresh copy starts one background
+        refresh. Only an empty cache (first visit after boot) waits.
+        """
+        now = time.monotonic()
+        with self._lock:
+            cached = deepcopy(self._cache) if self._cache else None
+            age = now - self._cache_time
+        if cached is None or age >= self.stale_ttl_seconds:
+            return self.snapshot()
+        cached["cache"] = "fresh" if age < self.cache_ttl_seconds else "background"
+        cached["age_seconds"] = int(age)
+        if age >= self.cache_ttl_seconds:
+            self._start_background_refresh()
+        return cached
+
+    def _start_background_refresh(self) -> None:
+        with self._lock:
+            running = self._background_refresh
+            if running is not None and running.is_alive():
+                return
+
+            def run():
+                try:
+                    self.snapshot()
+                except Exception:
+                    logging.getLogger(__name__).warning(
+                        "Background portfolio refresh failed", exc_info=True
+                    )
+
+            thread = threading.Thread(
+                target=run, name="portfolio-page-refresh", daemon=True
+            )
+            self._background_refresh = thread
+            # Started under _lock so no caller can see it published but not
+            # yet alive and start a second load. start() does not wait for
+            # run(), which takes _lock only from the new thread.
+            thread.start()
+
     def held_symbols(self, *, fetch: bool = False) -> set[str]:
         """Non-cash currencies currently held, as base symbols (e.g. {"BTC"}).
 
@@ -683,6 +747,19 @@ class PortfolioService:
             account_rows.append((account, quantity, available, held))
 
         prices: dict[str, tuple[Decimal, str | None, dict[str, Any]]] = {}
+        listed: dict[str, dict[str, Any]] | None = None
+        batch = getattr(self.client, "list_products", None)
+        if callable(batch):
+            wanted = [
+                f"{str(account.get('currency') or '').upper()}-{quote}"
+                for account, *_ in account_rows
+                if str(account.get("currency") or "").upper() not in USD_EQUIVALENTS
+                for quote in ("USD", "USDC")
+            ]
+            try:
+                listed = batch(wanted) if wanted else {}
+            except CoinbaseRequestError:
+                listed = None  # fall back to one request per coin below
         for account, _quantity, _available, _held in account_rows:
             currency = str(account.get("currency") or "").upper()
             if currency in USD_EQUIVALENTS:
@@ -692,11 +769,15 @@ class PortfolioService:
             product_id: str | None = None
             for quote in ("USD", "USDC"):
                 candidate = f"{currency}-{quote}"
-                try:
-                    product_payload = self.client.get_product(candidate)
+                if listed is not None:
+                    product_payload = listed.get(candidate) or {}
                     price = _decimal(product_payload.get("price"))
-                except CoinbaseRequestError:
-                    continue
+                else:
+                    try:
+                        product_payload = self.client.get_product(candidate)
+                        price = _decimal(product_payload.get("price"))
+                    except CoinbaseRequestError:
+                        continue
                 if price > 0:
                     product_id = candidate
                     prices[currency] = (price, product_id, product_payload)
@@ -1190,7 +1271,10 @@ def portfolio_snapshot():
 
     force = str(request.args.get("refresh") or "").lower() in {"1", "true", "yes"}
     try:
-        snapshot = get_portfolio_service().snapshot(force=force)
+        service = get_portfolio_service()
+        snapshot = (
+            service.snapshot(force=True) if force else service.snapshot_for_page()
+        )
     except PortfolioModeError as error:
         return _error_payload(error)
 

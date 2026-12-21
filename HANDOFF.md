@@ -1,5 +1,19 @@
 # Moonwalking / BHABIT Handoff
 
+## Portfolio page: last load at once, prices in one request — 2026-12-21
+
+Branch `claude/portfolio-fast-load`. The page waited ~94 s on the Mac: the
+service trusted its cache for only 30 s while the owner refresher reloads
+every 120 s, so most visits ran their own Coinbase load, and each load priced
+coins with ~90 sequential `get_product` calls (25-57 s). Now
+`PortfolioService.snapshot_for_page()` returns any load younger than the 300 s
+stale window at once (`cache: "background"`, `age_seconds`) and starts one
+background refresh; only `?refresh=1` waits. `_load` prices everything with
+`list_products` (chunks of 100 ids; per-coin fallback if that call fails):
+0.46 s vs 19.8 s on the live account, same 81 coins priced. The page no longer
+waits for `/data`, and re-reads once 20 s after a background answer. The intel
+route logs `[Portfolio] intel served in …` with per-stage times.
+
 ## Member UI: real logos, list table, icon rail, Risk Board progress — 2026-12-21
 
 Branch `claude/ui-polish-logos-nav-riskboard`. Coin logos lost their white
