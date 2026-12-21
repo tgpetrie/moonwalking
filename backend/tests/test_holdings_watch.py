@@ -396,3 +396,35 @@ def test_alert_carries_context_lines_not_the_old_faq():
     assert "Why this alert" not in text and "<blockquote" not in text
     assert "• 1h -2.0% vs BTC -0.1%: weaker than BTC." in text
     assert "/app/portfolio?focus=SOL" in text
+
+
+def test_cap_reset_reopens_the_daily_minor_cap(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_MAX_MINOR_PER_DAY", "1")
+    sender = FakeSender()
+
+    def minor(sym):
+        return hw.evaluate(
+            [_entry(sym, trim=101)],
+            {sym: 100.5},
+            tape=hw.PriceTape(),
+            now=1,
+            total_usd=50_000,
+        )
+
+    assert (
+        hw.deliver(minor("AAA"), store=store, sender=sender, now=10)[0]["delivery"]
+        == "sent"
+    )
+    assert (
+        hw.deliver(minor("BBB"), store=store, sender=sender, now=20)[0]["delivery"]
+        == "skipped:daily_cap"
+    )
+    monkeypatch.setenv("MW_ALERT_CAP_RESET_TS", "25")
+    assert (
+        hw.deliver(minor("CCC"), store=store, sender=sender, now=30)[0]["delivery"]
+        == "sent"
+    )
+    assert (
+        hw.deliver(minor("DDD"), store=store, sender=sender, now=40)[0]["delivery"]
+        == "skipped:daily_cap"
+    )

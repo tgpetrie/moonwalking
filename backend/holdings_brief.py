@@ -99,6 +99,18 @@ def max_per_day() -> int:
     return env_int("MW_HOLDINGS_BRIEF_MAX_PER_DAY", DEFAULT_MAX_PER_DAY, 0, 48)
 
 
+def cap_since(since_ts: float) -> float:
+    """Start of a cap's counting window. ``MW_ALERT_CAP_RESET_TS`` (epoch
+    seconds) restarts every Telegram cap from that moment without deleting
+    sent rows; the caps themselves stay on, and the setting stops mattering
+    once the window has moved past it."""
+    try:
+        floor = float(os.environ.get("MW_ALERT_CAP_RESET_TS") or 0)
+    except ValueError:
+        floor = 0.0
+    return max(float(since_ts), floor)
+
+
 def carry_max_seconds() -> int:
     """How long a coin may keep its last published levels (default 2 h)."""
     return env_int(
@@ -766,7 +778,7 @@ def run_cycle(
     elif to_send:
         if not sender.configured():
             delivery = "skipped:not_configured"
-        elif store.brief_sent_since(now - 86_400) >= max_per_day():
+        elif store.brief_sent_since(cap_since(now - 86_400)) >= max_per_day():
             delivery = "skipped:daily_cap"
         else:
             ok, detail = sender.send_html(brief_message(to_send))

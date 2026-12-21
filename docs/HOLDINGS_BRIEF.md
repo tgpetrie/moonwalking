@@ -290,6 +290,7 @@ in the same chat.
 | `MW_WATCH_MAX_URGENT_PER_HOUR` | `12` | Hourly ceiling for urgent alerts |
 | `MW_HOLDINGS_BRIEF_NOTIFY_KINDS` | `stop_moved` | Brief changes that message you |
 | `MW_HOLDINGS_BRIEF_MAX_PER_DAY` | `6` | Daily cap for brief messages |
+| `MW_ALERT_CAP_RESET_TS` | unset | Epoch seconds. Every Telegram cap (brief per day, minor per day, urgent per hour, news) counts only sends after this moment. Restarts spent caps without deleting rows; harmless once 24 h have passed. |
 | `MW_HOLDINGS_BRIEF_CARRY_MAX_SECONDS` | `7200` | How long a coin keeps its last levels when a cycle can't compute them |
 | `MW_PRICE_HELD_COINS` | `1` | `0` stops adding held coins to the live price set |
 | `MW_APP_BASE_URL` | `https://bhabit.net` | Base of the link in messages |

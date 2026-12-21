@@ -582,7 +582,7 @@ def flush(store, sender):
 
 
 def at_cap(store, urgent, now):
-    since = now - (3600 if urgent else 86400)
+    since = hb.cap_since(now - (3600 if urgent else 86400))
 
     def count(rows):
         return sum(
