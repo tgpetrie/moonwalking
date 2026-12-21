@@ -34,8 +34,8 @@ describe("portfolio risk view helpers", () => {
   });
 
   it("summarizes state counts and ignores unavailable stop levels", () => {
-    const result = portfolioRiskSummary([holding({ price_usd: 0.00039 }), holding({ risk_levels: {} })]);
-    expect(result.byState.STOP_HIT).toBe(1);
+    const result = portfolioRiskSummary([holding(), holding({ symbol: "NONE", risk_levels: {} })]);
+    expect(result.byState.TESTING_SUPPORT).toBe(1);
     expect(result.risk).toBeCloseTo(46.58, 6);
   });
 });
