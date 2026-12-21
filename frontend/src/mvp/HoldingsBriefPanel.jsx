@@ -82,7 +82,7 @@ function DeliveryChip({ delivery }) {
   return <span className="mw-status-chip" title={`Missing: ${(delivery.missing || []).join(", ")}`}>Telegram not set up</span>;
 }
 
-export default function HoldingsBriefPanel({ onBrief }) {
+export default function HoldingsBriefPanel({ onBrief, controls }) {
   const [brief, setBrief] = useState(null);
   const [hidden, setHidden] = useState(false);
   const [error, setError] = useState(null);
@@ -129,7 +129,7 @@ export default function HoldingsBriefPanel({ onBrief }) {
   const stale = Boolean(freshness?.stale);
   const staleNote = staleText(freshness, brief?.snapshot?.created_ts);
 
-  return (
+  const panel = (
     <section className={`mw-panel mw-holdings-brief${stale ? " is-stale" : ""}`} aria-label="Holdings brief">
       <div className="mw-panel__header mw-holdings-brief__header">
         <div>
@@ -159,7 +159,7 @@ export default function HoldingsBriefPanel({ onBrief }) {
       {error ? <p className="mw-auth-feedback mw-auth-feedback--error">{error}</p> : null}
       {staleNote ? <p className="mw-holdings-brief__stale-note" role="status">{staleNote}</p> : null}
 
-      {allEntries.length ? (
+      {!controls && allEntries.length ? (
         <div className="mw-holdings-brief__scope" role="group" aria-label="Which coins to show">
           <button type="button" className="mw-button mw-button--ghost" aria-pressed={scope === "all"} onClick={() => setScope("all")}>
             All holdings ({allEntries.length})
@@ -201,7 +201,7 @@ export default function HoldingsBriefPanel({ onBrief }) {
         </div>
       ) : null}
 
-      {!brief ? (
+      {controls && brief ? null : !brief ? (
         <p className="mw-holdings-brief__empty">Loading the holdings brief…</p>
       ) : brief.status === "pending" ? (
         <p className="mw-holdings-brief__empty">The first brief runs at {clock(brief.next_run_ts)}.</p>
@@ -287,4 +287,13 @@ export default function HoldingsBriefPanel({ onBrief }) {
       </p>
     </section>
   );
+  if (!controls) return panel;
+  const visible = controls.quiet ? alerts.filter(alert => alert.urgent) : alerts;
+  const paused = controls.until > Date.now();
+  return <details className="desk-log">
+    <summary><strong>Live alerts · {visible.length}</strong>
+      <span>{error || (paused ? "Summary snoozed" : visible[0]?.text || (brief ? "No recent alerts" : "Loading…"))}</span>
+      <b>History</b></summary>
+    {panel}
+  </details>;
 }

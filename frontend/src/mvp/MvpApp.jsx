@@ -8,6 +8,7 @@ import {
 import { DataProvider, useData } from "../context/DataContext.jsx";
 import { getBackendBase } from "../config/api.js";
 import { useCoinIconMap } from "../utils/coinIcons.js";
+import { DeskProvider } from "./Desk.jsx";
 import PortfolioModePage from "./PortfolioModePage.jsx";
 import PortfolioRiskBoard, { clearRiskBoardSnapshots } from "../components/PortfolioRiskBoard.jsx";
 import AgentsPage from "./AgentsPage.jsx";
@@ -1211,8 +1212,8 @@ function MemberShell({
         </div>
       </aside>
 
-      <main className="mw-workspace">
-        <header className="mw-member-header">
+      <main className="mw-workspace" key={session.id || session.email || session.username}>
+        {![APP_PORTFOLIO_PATH, APP_AGENTS_PATH].includes(currentPath) && <header className="mw-member-header">
           <div>
             <p className="mw-eyebrow">Member workspace</p>
             <h1>
@@ -1225,8 +1226,8 @@ function MemberShell({
             </span>
             <span className="mw-status-chip mw-status-chip--accent">{session.plan}</span>
           </div>
-        </header>
-        {children}
+        </header>}
+        <DeskProvider>{children}</DeskProvider>
       </main>
     </div>
   );
@@ -1947,6 +1948,7 @@ export default function MvpApp() {
 
     setSession({
       isAuthenticated: true,
+      id: user.id,
       name: user.name || defaultSession.name,
       email: user.email || defaultSession.email,
       username:
@@ -2390,7 +2392,7 @@ export default function MvpApp() {
           /></DataProvider>
         );
       case APP_PORTFOLIO_PATH:
-        return <PortfolioModePage />;
+        return <PortfolioModePage owner={session.id || session.email || session.username} />;
       case APP_AGENTS_PATH:
         return <AgentsPage />;
       case APP_RISK_PATH:
@@ -2442,6 +2444,11 @@ export default function MvpApp() {
     watchlistSyncError,
     watchlists,
   ]);
+
+  // Do not mount private polling surfaces while the cookie check or redirect is pending.
+  if (protectedPaths.has(route.name) && (!authHydrated || !session.isAuthenticated)) {
+    return <div className="mw-app" role="status">Checking session…</div>;
+  }
 
   return (
     <div className="mw-app">
