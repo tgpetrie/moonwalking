@@ -1148,6 +1148,12 @@
 .mw-deep-dive__level-strip strong { display: block; margin-top: 4px; color: var(--mw-text); font-variant-numeric: tabular-nums; }
 .mw-deep-dive__why { margin-top: 16px; padding: 16px; border: 1px solid rgba(185,160,255,.25); border-radius: var(--r-3); background: rgba(185,160,255,.06); }
 .mw-deep-dive__why p { margin: 8px 0 0; line-height: 1.5; }
+.mw-deep-dive__context { margin-top: 16px; padding: 16px; border: 1px solid var(--mw-line); border-radius: var(--r-3); background: rgba(255,255,255,.02); }
+.mw-deep-dive__context > p { margin: 8px 0 0; color: rgba(255,255,255,.76); line-height: 1.45; }
+.mw-deep-dive__context-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; }
+.mw-deep-dive__context-grid div { display: grid; gap: 5px; }
+.mw-deep-dive__context-grid span { color: var(--mw-muted); font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; }
+.mw-deep-dive__context-grid strong { font-size: .82rem; }
 
 .mw-portfolio-command,
 .mw-portfolio-command__eyebrow-row,

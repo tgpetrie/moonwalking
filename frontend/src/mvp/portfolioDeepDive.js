@@ -41,3 +41,39 @@ export function supportTouchCount(chart) {
   const match = zones.find((candidate) => candidate?.kind === "support" && support && Number(candidate.high) >= support.low && Number(candidate.low) <= support.high);
   return finite(match?.touches);
 }
+
+function returns(chart) {
+  const candles = chartCandles(chart);
+  return candles.slice(1).map((candle, index) => {
+    const previous = candles[index][4];
+    return previous > 0 ? candle[4] / previous - 1 : null;
+  }).filter((value) => value !== null);
+}
+
+function correlation(left, right) {
+  const count = Math.min(left.length, right.length);
+  if (count < 3) return null;
+  const a = left.slice(-count);
+  const b = right.slice(-count);
+  const meanA = a.reduce((sum, value) => sum + value, 0) / count;
+  const meanB = b.reduce((sum, value) => sum + value, 0) / count;
+  const numerator = a.reduce((sum, value, index) => sum + (value - meanA) * (b[index] - meanB), 0);
+  const denominator = Math.sqrt(a.reduce((sum, value) => sum + (value - meanA) ** 2, 0) * b.reduce((sum, value) => sum + (value - meanB) ** 2, 0));
+  return denominator ? numerator / denominator : null;
+}
+
+export function relativeStrengthContext(asset, btc, eth) {
+  const assetReturns = returns(asset);
+  const assetMove = assetReturns.reduce((sum, value) => sum + value, 0);
+  const benchmark = (chart, symbol) => {
+    const benchmarkReturns = returns(chart);
+    if (!benchmarkReturns.length) return { symbol, move: null, relative: null, correlation: null };
+    return {
+      symbol,
+      move: benchmarkReturns.reduce((sum, value) => sum + value, 0),
+      relative: assetReturns.length ? assetMove - benchmarkReturns.slice(-assetReturns.length).reduce((sum, value) => sum + value, 0) : null,
+      correlation: correlation(assetReturns, benchmarkReturns),
+    };
+  };
+  return { BTC: benchmark(btc, "BTC"), ETH: benchmark(eth, "ETH") };
+}

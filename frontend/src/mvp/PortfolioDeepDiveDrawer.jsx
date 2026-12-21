@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { formatPrice } from "../utils/format.js";
-import { fetchPortfolioChart } from "./portfolioApi.js";
-import { chartCandles, computeDeepDiveLevels, supportTouchCount } from "./portfolioDeepDive.js";
+import { fetchCoinIntel, fetchPortfolioChart } from "./portfolioApi.js";
+import { chartCandles, computeDeepDiveLevels, relativeStrengthContext, supportTouchCount } from "./portfolioDeepDive.js";
 
 const price = (value) => {
   const parsed = Number(value);
@@ -38,13 +38,27 @@ export default function PortfolioDeepDiveDrawer({ holding, onClose }) {
   const [chart, setChart] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [context, setContext] = useState(null);
 
   useEffect(() => {
     let disposed = false;
     setLoading(true);
     setError("");
-    fetchPortfolioChart(holding.symbol, mode)
-      .then((payload) => { if (!disposed) setChart(payload); })
+    Promise.allSettled([
+      fetchPortfolioChart(holding.symbol, mode),
+      fetchPortfolioChart("BTC", mode),
+      fetchPortfolioChart("ETH", mode),
+      fetchCoinIntel(holding.symbol),
+    ])
+      .then(([asset, btc, eth, intel]) => {
+        if (disposed) return;
+        if (asset.status === "fulfilled") setChart(asset.value);
+        setContext({
+          relative: relativeStrengthContext(asset.status === "fulfilled" ? asset.value : {}, btc.status === "fulfilled" ? btc.value : {}, eth.status === "fulfilled" ? eth.value : {}),
+          intel: intel.status === "fulfilled" ? intel.value : null,
+        });
+        if (asset.status === "rejected") setError(asset.reason?.message || "Chart context is unavailable.");
+      })
       .catch((cause) => { if (!disposed) setError(cause?.message || "Chart context is unavailable."); })
       .finally(() => { if (!disposed) setLoading(false); });
     return () => { disposed = true; };
@@ -52,6 +66,9 @@ export default function PortfolioDeepDiveDrawer({ holding, onClose }) {
 
   const levels = useMemo(() => computeDeepDiveLevels({ holding, chart, mode }), [holding, chart, mode]);
   const touches = supportTouchCount(chart);
+  const social = context?.intel?.social;
+  const catalyst = chart?.catalyst_sentiment;
+  const trend = chart?.direction?.label || chart?.wave_analysis?.higher_tf_trend || "Unavailable";
   const why = levels.atr === null
     ? "ATR buffer math is unavailable until the selected candle history warms."
     : `${touches === null ? "Support touch count is unavailable" : `The support zone has ${touches} observed touch${touches === 1 ? "" : "es"}`} and the ${mode === "intraday" ? "1-hour" : "daily"} ATR buffer is ${price(levels.atr)}. That buffer places the stop below support to leave room for ordinary movement.`;
@@ -65,6 +82,8 @@ export default function PortfolioDeepDiveDrawer({ holding, onClose }) {
       <LevelChart chart={chart} levels={levels} symbol={holding.symbol} />
       <div className="mw-deep-dive__level-strip"><span>Stop <strong>{price(levels.stop)}</strong></span><span>Avg Entry <strong>{price(levels.entry)}</strong></span><span>Trim <strong>{price(levels.trim)}</strong></span></div>
       <section className="mw-deep-dive__why"><p className="mw-eyebrow">Why these levels?</p><p>{why}</p><p>{levels.rewardRisk === null ? "Reward-to-risk is unavailable until both stop and trim are present." : `The current plan offers approximately ${levels.rewardRisk.toFixed(2)}× reward-to-risk from the live price to trim versus the stop buffer.`}</p></section>
+      <section className="mw-deep-dive__context"><p className="mw-eyebrow">Trend &amp; market context</p><div className="mw-deep-dive__context-grid"><div><span>Selected trend</span><strong>{trend}</strong></div>{["BTC", "ETH"].map((symbol) => { const item = context?.relative?.[symbol]; return <div key={symbol}><span>Relative vs {symbol}</span><strong>{item?.relative === null || item?.relative === undefined ? "Unavailable" : `${(item.relative * 100).toFixed(2)}% · corr ${item.correlation === null ? "n/a" : item.correlation.toFixed(2)}`}</strong></div>; })}</div></section>
+      <section className="mw-deep-dive__context"><p className="mw-eyebrow">Social, news &amp; catalysts</p><p>{social?.status === "live" && social?.metrics ? `Social heat ${social.metrics.social_heat ?? "unavailable"}; ${social.metrics.posts_24h ?? "unavailable"} posts in 24h.` : "Coin-specific social context is unavailable or warming."}</p><p>{catalyst?.status === "live" && catalyst.summary ? catalyst.summary : "No verified catalyst summary is available for this symbol."}</p></section>
     </aside>
   );
 }

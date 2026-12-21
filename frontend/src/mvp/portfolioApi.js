@@ -114,6 +114,10 @@ export function fetchPortfolioChart(symbol, mode = "intraday") {
   return jsonRequest(`/api/chart-read/${encodeURIComponent(String(symbol || "").toUpperCase())}?horizon=${horizon}`);
 }
 
+export function fetchCoinIntel(symbol) {
+  return jsonRequest(`/api/coin-intel?symbol=${encodeURIComponent(String(symbol || "").toUpperCase())}`);
+}
+
 export function fetchCoinbaseOAuthStatus() {
   return jsonRequest("/api/oauth/coinbase/status");
 }
