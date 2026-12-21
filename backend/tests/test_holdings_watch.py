@@ -385,14 +385,14 @@ def test_expire_carried_only_touches_old_carried_levels(monkeypatch):
     assert out["ETH"]["atr_pct"] == carried["atr_pct"]
 
 
-def test_alert_explains_why_in_a_folded_block():
+def test_alert_carries_context_lines_not_the_old_faq():
     events = hw.evaluate(
         [_entry()], {"SOL": 97.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
     )
-    reasons = hw.explain(events[0])
-    assert any("warn inside 3.0%" in r for r in reasons)
-    assert any("Large means at least $5,000" in r for r in reasons)
-    assert any("sell-level formula" in r for r in reasons)
-    text = hw.format_message(events[0])
-    assert "<blockquote expandable><b>Why this alert</b>" in text
-    assert text.count("<blockquote") == text.count("</blockquote>") == 1
+    text = hw.format_message(
+        events[0],
+        context_lines=["1h -2.0% vs BTC -0.1%: weaker than BTC."],
+    )
+    assert "Why this alert" not in text and "<blockquote" not in text
+    assert "• 1h -2.0% vs BTC -0.1%: weaker than BTC." in text
+    assert "/app/portfolio?focus=SOL" in text

@@ -55,6 +55,7 @@ import holding_levels as levels
 import holding_feed as feed
 import holding_proximity as proximity
 import holding_digest as digest
+import holding_alert_context as alert_context
 import context_enrichment as context
 from contextlib import closing
 
@@ -444,134 +445,15 @@ def _headline(event: dict[str, Any]) -> str:
     return f"{s} alert"
 
 
-def _tier_rule_text(tier: str) -> str:
-    if tier == "large":
-        usd = hb.env_float("MW_WATCH_LARGE_USD", hb.DEFAULT_LARGE_USD, 0, 1e9)
-        share = hb.env_float(
-            "MW_WATCH_LARGE_SHARE_PCT", hb.DEFAULT_LARGE_SHARE_PCT, 0, 100
-        )
-        return f"Large means at least {hb.fmt_usd(usd)} or {share:.0f}% of the portfolio, so it gets the widest warning bands."
-    if tier == "medium":
-        usd = hb.env_float("MW_WATCH_MEDIUM_USD", hb.DEFAULT_MEDIUM_USD, 0, 1e9)
-        share = hb.env_float(
-            "MW_WATCH_MEDIUM_SHARE_PCT", hb.DEFAULT_MEDIUM_SHARE_PCT, 0, 100
-        )
-        return (
-            f"Medium means at least {hb.fmt_usd(usd)} or {share:.0f}% of the portfolio."
-        )
-    return "Small positions only alert when the stop is hit."
-
-
-def explain(event: dict[str, Any]) -> list[str]:
-    """Plain-text reasons for an alert: which rule fired, why that line, where
-    the levels come from. Shown folded under the alert."""
-    tier = event["tier"]
-    rule = TIER_RULES.get(tier) or {}
-    sens = sensitivity()
-    kind = event["kind"]
-    s = event["symbol"]
-    out: list[str] = []
-    if kind == "stop_hit":
-        out.append(
-            f"Price {hb.fmt_price(event['price'])} is at or below the stop trigger {hb.fmt_price(event['stop'])}."
-        )
-    elif kind == "near_stop" and event.get("transition"):
-        out.append(
-            f"Price {hb.fmt_price(event['price'])} is {event['stop_dist']:.1f}% above the stop "
-            f"{hb.fmt_price(event['stop'])}, inside its near-stop line "
-            f"{hb.fmt_price(event['lines']['near_stop'])}."
-        )
-    elif kind == "near_stop":
-        out.append(
-            f"Price is {event['stop_dist']:.1f}% above the stop. {tier.capitalize()} positions "
-            f"warn inside {rule['near_stop_pct'] * sens:.1f}% of it."
-        )
-    elif kind == "support_broken":
-        out.append(
-            f"Price {hb.fmt_price(event['price'])} is below the support zone "
-            f"{hb.fmt_price(event.get('support_low'))}–{hb.fmt_price(event.get('support_high'))} "
-            f"and still above the stop {hb.fmt_price(event.get('stop'))}."
-        )
-    elif kind == "support_held":
-        out.append(
-            f"After breaking support, price {hb.fmt_price(event['price'])} is back at or above "
-            f"{hb.fmt_price(event.get('support_low'))}."
-        )
-    elif kind == "near_trim" and event.get("transition"):
-        out.append(
-            f"Price {hb.fmt_price(event['price'])} is {event['trim_dist']:.1f}% below the first trim "
-            f"{hb.fmt_price(event['trim'])}, inside its near-trim line "
-            f"{hb.fmt_price(event['lines']['near_trim'])}."
-        )
-    elif kind == "trim_hit":
-        out.append(
-            f"Price {hb.fmt_price(event['price'])} is at or above the first trim {hb.fmt_price(event['trim'])}."
-        )
-    elif kind == "near_trim":
-        out.append(
-            f"Price is {event['trim_dist']:.1f}% below the first trim. {tier.capitalize()} positions "
-            f"warn inside {rule['near_trim_pct'] * sens:.1f}% of it."
-        )
-    elif kind in {"sharp_drop", "sharp_rise"}:
-        minutes = event["window_minutes"]
-        moved = f"{s} moved {event['move_pct']:+.1f}% in {minutes} min; its alert line is {event['line_pct']:.1f}%."
-        out.append(moved)
-        atr = event.get("atr_pct")
-        if atr:
-            normal = atr * math.sqrt(minutes / 60.0)
-            out.append(
-                f"A normal {minutes}-min swing for {s} is about {normal:.1f}% (hourly ATR {atr:.1f}%). "
-                f"The line is {event['move_k']:g}× that, never below {event['move_floor']:.1f}%."
-            )
-        else:
-            out.append("No volatility history yet, so it uses a fixed line.")
-    elif kind == "volume_spike":
-        out.append(
-            f"Last hour's volume was {event['volume_ratio']:.1f}× the hour before. "
-            f"{tier.capitalize()} positions alert at {event['volume_line']:g}×."
-        )
-    size = hb.fmt_usd(event.get("value_usd"))
-    share = event.get("share_pct")
-    out.append(
-        f"Position: {size}"
-        + (f", {share:.0f}% of the portfolio. " if share is not None else ". ")
-        + _tier_rule_text(tier)
-    )
-    if event.get("stop") or event.get("trim"):
-        lo, hi = event.get("support_low"), event.get("support_high")
-        zone = (
-            f" Support zone {hb.fmt_price(lo)}–{hb.fmt_price(hi)}." if lo and hi else ""
-        )
-        atr = event.get("atr_pct")
-        vol = (
-            f" Hourly ATR {atr:.1f}%."
-            if atr and kind not in {"sharp_drop", "sharp_rise"}
-            else ""
-        )
-        out.append(
-            "Stop and trim come from BHABIT's sell-level formula, built from recent price "
-            f"structure and volatility.{zone}{vol}"
-        )
-    if kind == "stop_hit" and event.get("active_mode") == "v2":
-        out.append(
-            "During cooldown, the first limit breach or another half ATR decline can trigger a repeat."
-        )
-        return out
-    if event.get("transition"):
-        out.append(
-            f"{s} sends again only when its state changes; re-entering the same state "
-            f"within {cooldown_seconds() // 60} min stays quiet."
-        )
-        return out
-    out.append(
-        f"The same alert for {s} stays quiet for {cooldown_seconds() // 60} min unless it gets 50% worse."
-    )
-    return out
-
-
-def format_message(event: dict[str, Any], *, escalation: bool = False) -> str:
+def format_message(
+    event: dict[str, Any],
+    *,
+    escalation: bool = False,
+    context_lines: list[str] | None = None,
+) -> str:
     """Telegram HTML, laid out to scan: alert level, what happened, the
-    position, an aligned block of levels, then the link and the caveat."""
+    position, an aligned block of levels, up to three lines of real context
+    (:mod:`holding_alert_context`), then the coin's link and the caveat."""
     tier = event["tier"]
     if event["kind"] == "pair_halted":
         return "🔴 " + _headline(event)
@@ -608,12 +490,19 @@ def format_message(event: dict[str, Any], *, escalation: bool = False) -> str:
         html.escape(size),
         "",
         f"<pre>{html.escape(table)}</pre>",
+    ]
+    if context_lines:
+        lines += [""] + ["• " + html.escape(line) for line in context_lines]
+    if event.get("transition") and event["kind"] != "stop_hit":
+        lines.append(
+            "<i>"
+            + html.escape(f"Sends again only when {event['symbol']}'s state changes.")
+            + "</i>"
+        )
+    lines += [
         "",
-        "<blockquote expandable><b>Why this alert</b>\n"
-        + "\n".join("• " + html.escape(reason) for reason in explain(event))
-        + "</blockquote>",
-        "",
-        f'<a href="{html.escape(hb.app_url())}">Open the Portfolio page →</a>',
+        f'<a href="{html.escape(alert_context.focus_url(event["symbol"]))}">'
+        f"Open {html.escape(event['symbol'])} on the Portfolio page →</a>",
         "<i>Sell-level formula, not proven to predict. Alert only: no orders placed.</i>",
     ]
     return "\n".join(lines)
@@ -739,6 +628,14 @@ def deliver(events, *, store, sender, now, market=None):
                 ):
                     continue
                 escalation = True
+            if kind not in alert_context.NEVER_SNOOZED and optional(
+                "snooze read", lambda: alert_context.snoozed_until(store, symbol, now)
+            ):
+                item = (event, now, "SNOOZED", None, None, escalation, "")
+                recent.append(item)
+                store.pending_alerts.append(item)
+                results.append(dict(symbol=symbol, kind=kind, delivery="SNOOZED"))
+                continue
             queue.append((event, escalation))
         held, digest_id = optional(
             "dip digest",
@@ -747,7 +644,19 @@ def deliver(events, *, store, sender, now, market=None):
         )
         for index, (event, escalation) in enumerate(queue):
             symbol, kind = event["symbol"], event["kind"]
-            text = format_message(event, escalation=escalation)
+            held_back = index in held
+            text = format_message(
+                event,
+                escalation=escalation,
+                context_lines=(
+                    None
+                    if held_back
+                    else optional(
+                        "alert context",
+                        lambda: alert_context.lines(store, event, market, now),
+                    )
+                ),
+            )
             receipt = None
             bundle = (
                 digest_id
@@ -786,7 +695,9 @@ def deliver(events, *, store, sender, now, market=None):
                             )
                             else "TRIMS"
                         )
-                        ok, detail = sender.dispatch(text, topic)
+                        ok, detail = sender.dispatch(
+                            text, topic, markup=alert_context.buttons(event)
+                        )
                         receipt = sender.local.receipt
                     else:
                         ok, detail = sender.send_html(text)
@@ -805,6 +716,8 @@ def deliver(events, *, store, sender, now, market=None):
             if writable:
                 writable = flush(store, sender)
             results.append(dict(symbol=symbol, kind=kind, delivery=delivery))
+        if writable and store.pending_alerts:
+            flush(store, sender)  # snoozed alerts recorded above
         sent = optional(
             "dip digest send", lambda: digest.publish(store, sender, now, market)
         )

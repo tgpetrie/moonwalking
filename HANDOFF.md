@@ -13,10 +13,20 @@ and all coins together sent 98 `near_stop` in 48 h. There were no true duplicate
 sends: the extra rows are unsent v2 shadow observations.
 `MW_WATCH_PROXIMITY_MODE=legacy` reverts. Not deployed to the Mac.
 
+Slices 2 and 3 are on the same branch (PR 71), to deploy together with Codex's
+frontend PR once CI is green:
+
+- Slice 2, `backend/holding_digest.py`: the third holding to enter a downside
+  warning inside 15 min opens one PORTFOLIO DIP message with BTC/ETH 15m and 1h;
+  later dips edit it; stop hits still go out alone.
+- Slice 3, `backend/holding_alert_context.py`: alerts carry support-touch,
+  trend-vs-BTC and catalyst lines instead of the FAQ, link to
+  `/app/portfolio?focus=SYM`, and have Open / Snooze 1h / Snooze 4h buttons.
+  Presses are polled from Telegram (`getUpdates`, callback queries only) and
+  count only from the owner in `MW_TELEGRAM_CHAT_ID`. Only one server may poll
+  the bot: set `MW_TELEGRAM_BUTTONS=0` on the PC backend if it shares the token.
+
 Remaining slices, agreed with the user:
-2. Correlated-dip digest (3+ holdings warning in 15 min → one message, BTC/ETH context).
-3. Telegram rewrite: one context line (support break, touches, 1H/24H vs BTC,
-   social/catalyst when present), `?focus=SYM` deep link, Open/Snooze buttons.
 4. Portfolio overview: pulse bar, urgency-sorted rows, Stop–Support–Price–Entry–Trim gauge.
 5. Coin drawer: chart with level lines, "why these levels", Intraday/Swing ATR toggle.
 6. Drawer context: trend, BTC/ETH correlation, social/catalysts, dollar impact.

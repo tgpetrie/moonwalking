@@ -114,6 +114,42 @@ stays quiet, so chop on a line cannot ping twice.
 
 Sharp moves and volume spikes are unchanged and described below.
 
+## What an alert message says
+
+Each holdings alert (`backend/holding_alert_context.py`) carries the level table
+and up to three lines of real context instead of the old "Why this alert" FAQ:
+
+- **Structure**: how the support zone behaved over the cached hourly candles,
+  e.g. "Support 0.000449–0.000450 tested 3 times in 50 h, held each time; price
+  is below it now". A touch is a run of hourly bars whose low reached the zone;
+  it held when the run's last close stayed at or above the zone low.
+- **Trend vs BTC**: the coin's 1 h and 24 h move next to BTC's, read as weaker,
+  in line or stronger (2-point gap).
+- **Catalyst**: the newest verified or corroborated report naming the coin in
+  the last hour, or "No verified news or vetted social catalyst in the last
+  hour". Unverified claims never reach Telegram.
+
+Candles come from the level cache the half-hourly brief already fills (it also
+warms BTC and ETH now); the watch never fetches candles. A missing input drops
+its line.
+
+Buttons under each alert:
+
+- **Open SYMBOL** goes to `https://bhabit.net/app/portfolio?focus=SYMBOL`. The
+  text link under the message goes there too.
+- **Snooze 1h / Snooze 4h** mutes that coin's alerts. Snoozed alerts are still
+  recorded (`SNOOZED`) and shown on the page. A snooze never mutes a stop hit
+  or a halted pair, and stop-hit messages have no Snooze button. Open snoozes
+  show as `watch.snoozes` on the owner payload.
+- Only presses from `MW_TELEGRAM_CHAT_ID` count, and only from the owner: in a
+  private chat that is the chat itself; in a group set
+  `MW_TELEGRAM_OWNER_USER_ID`. Anyone else gets "Not allowed". The server asks
+  Telegram for button presses only (`getUpdates` with `callback_query`), never
+  for ordinary messages.
+- Only one server may poll a bot token. Set `MW_TELEGRAM_BUTTONS=0` on any other
+  backend that shares the token (a dev backend on the PC), or Telegram answers
+  409 and the buttons stop working.
+
 ## Correlated dips: one digest
 
 When three or more holdings enter a downside warning (`support_broken`,
@@ -245,6 +281,8 @@ in the same chat.
 | `MW_WATCH_PROXIMITY_MODE` | `state` | `legacy` restores flat % stop/trim bands and timer repeats |
 | `MW_WATCH_STATE_HOLD_SECONDS` | `12` | How long a new state must hold (two ticks minimum) |
 | `MW_WATCH_DIGEST_ENABLED` | `1` | `0` sends every coin on its own again |
+| `MW_TELEGRAM_BUTTONS` | `1` | `0` drops Open/Snooze buttons and stops polling the bot for presses |
+| `MW_TELEGRAM_OWNER_USER_ID` | unset | Group chats only: the Telegram user id allowed to press Snooze |
 | `MW_WATCH_DIGEST_MIN_COINS` | `3` | Coins in the window that open a dip digest |
 | `MW_WATCH_DIGEST_WINDOW_SECONDS` | `900` | Rolling window for counting dips; the digest closes after this much quiet |
 | `MW_WATCH_COOLDOWN_SECONDS` | `1800` | Quiet time per coin and event |

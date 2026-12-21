@@ -46,7 +46,7 @@ class Sender:
     def configured(self):
         return True
 
-    def dispatch(self, text, topic, edit=None):
+    def dispatch(self, text, topic, edit=None, markup=None):
         self.local.receipt = None
         if edit:
             self.edits.append((edit[2], text))
