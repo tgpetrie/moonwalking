@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { formatPrice } from "../utils/format.js";
 import { fetchCoinIntel, fetchPortfolioChart } from "./portfolioApi.js";
 import { chartCandles, computeDeepDiveLevels, relativeStrengthContext, supportTouchCount } from "./portfolioDeepDive.js";
 import PaperPlanBuilder from "./PaperPlanBuilder.jsx";
@@ -7,10 +6,9 @@ import { AddZoneReadout } from "./PortfolioCockpitExtensions.jsx";
 
 const price = (value) => {
   const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return "Unavailable";
+  if (value == null || !Number.isFinite(parsed)) return "Unavailable";
   if (parsed >= 1) return `$${parsed.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
-  const formatted = formatPrice(parsed);
-  return formatted.startsWith("$") ? formatted : `$${formatted}`;
+  return `$${parsed.toLocaleString("en-US", { maximumFractionDigits: 12 })}`;
 };
 
 function LevelChart({ chart, levels, symbol }) {
@@ -26,7 +24,7 @@ function LevelChart({ chart, levels, symbol }) {
   return (
     <svg className="mw-deep-dive__svg" viewBox="0 0 760 280" role="img" aria-label={`${symbol} price chart with portfolio levels`}>
       {levels.support ? <rect x="12" y={y(levels.support.high)} width="576" height={supportHeight} fill="#5fdbad" opacity=".16" aria-label="Support zone" /> : null}
-      {candles.map((candle, index) => { const rising = candle[4] >= candle[3]; const color = rising ? "#5fdbad" : "#ff829a"; return <g key={`${candle[0]}-${index}`}><line x1={x(index)} x2={x(index)} y1={y(candle[2])} y2={y(candle[1])} stroke={color} /><rect x={x(index) - 3} y={y(Math.max(candle[3], candle[4]))} width="6" height={Math.max(1, Math.abs(y(candle[3]) - y(candle[4])))} fill={color} /></g>; })}
+      {candles.map((candle, index) => { const rising = candle[4] >= candle[3]; const color = rising ? "#5fdbad" : "#ff829a"; return <g key={`${candle[0]}-${index}`}><title>{`${new Date(candle[0] * 1000).toISOString()} · O ${price(candle[3])} H ${price(candle[2])} L ${price(candle[1])} C ${price(candle[4])}`}</title><line x1={x(index)} x2={x(index)} y1={y(candle[2])} y2={y(candle[1])} stroke={color} /><rect x={x(index) - 3} y={y(Math.max(candle[3], candle[4]))} width="6" height={Math.max(1, Math.abs(y(candle[3]) - y(candle[4])))} fill={color} /></g>; })}
       {line(levels.stop, "#ff829a", "Stop")}
       {line(levels.entry, "#e6edf5", "Avg Entry")}
       {line(levels.current, "#b9a0ff", "Live")}
@@ -45,6 +43,8 @@ export default function PortfolioDeepDiveDrawer({ holding, onClose }) {
   useEffect(() => {
     let disposed = false;
     setLoading(true);
+    setChart(null);
+    setContext(null);
     setError("");
     Promise.allSettled([
       fetchPortfolioChart(holding.symbol, mode),
@@ -73,7 +73,7 @@ export default function PortfolioDeepDiveDrawer({ holding, onClose }) {
   const trend = chart?.direction?.label || chart?.wave_analysis?.higher_tf_trend || "Unavailable";
   const why = levels.atr === null
     ? "ATR buffer math is unavailable until the selected candle history warms."
-    : `${touches === null ? "Support touch count is unavailable" : `The support zone has ${touches} observed touch${touches === 1 ? "" : "es"}`} and the ${mode === "intraday" ? "1-hour" : "daily"} ATR buffer is ${price(levels.atr)}. That buffer places the stop below support to leave room for ordinary movement.`;
+    : `${touches === null ? "Support touch count is unavailable" : `The support zone has ${touches} observed touch${touches === 1 ? "" : "es"}`} and the ${mode === "intraday" ? "1-hour" : "daily"} ATR buffer is ${price(levels.atr)}. ${levels.support && levels.stop != null ? `The stop is ${price(levels.support.low - levels.stop)} below the support floor.` : "The stop distance is unavailable."}`;
 
   return (
     <aside className="mw-deep-dive" aria-label={`${holding.symbol} coin deep dive`}>
@@ -82,7 +82,7 @@ export default function PortfolioDeepDiveDrawer({ holding, onClose }) {
       {loading ? <p className="mw-deep-dive__status">Loading {mode === "intraday" ? "1-hour" : "daily"} chart context…</p> : null}
       {error ? <p className="mw-deep-dive__status is-muted">{error}</p> : null}
       <LevelChart chart={chart} levels={levels} symbol={holding.symbol} />
-      <div className="mw-deep-dive__level-strip"><span>Stop <strong>{price(levels.stop)}</strong></span><span>Avg Entry <strong>{price(levels.entry)}</strong></span><span>Trim <strong>{price(levels.trim)}</strong></span><span>Add / Dip-Buy <strong><AddZoneReadout holding={{ ...holding, levels: { ...(holding.levels || {}), support_zone: levels.support } }} /></strong></span></div>
+      <div className="mw-deep-dive__level-strip"><span>Stop <strong>{price(levels.stop)}</strong></span><span>Avg Entry <strong>{price(levels.entry)}</strong></span><span>Trim <strong>{price(levels.trim)}</strong></span><span>Add / Dip-Buy <strong><AddZoneReadout holding={{ ...holding, trend_state: chart?.wave_analysis?.higher_tf_trend ?? holding.trend_state, risk_levels: { ...(holding.risk_levels || holding.levels), support_zone: levels.support && { ...levels.support, touches } } }} /></strong></span></div>
       <section className="mw-deep-dive__why"><p className="mw-eyebrow">Why these levels?</p><p>{why}</p><p>{levels.rewardRisk === null ? "Reward-to-risk is unavailable until both stop and trim are present." : `The current plan offers approximately ${levels.rewardRisk.toFixed(2)}× reward-to-risk from the live price to trim versus the stop buffer.`}</p></section>
       <section className="mw-deep-dive__context"><p className="mw-eyebrow">Trend &amp; market context</p><div className="mw-deep-dive__context-grid"><div><span>Selected trend</span><strong>{trend}</strong></div>{["BTC", "ETH"].map((symbol) => { const item = context?.relative?.[symbol]; return <div key={symbol}><span>Relative vs {symbol}</span><strong>{item?.relative === null || item?.relative === undefined ? "Unavailable" : `${(item.relative * 100).toFixed(2)}% · corr ${item.correlation === null ? "n/a" : item.correlation.toFixed(2)}`}</strong></div>; })}</div></section>
       <section className="mw-deep-dive__context"><p className="mw-eyebrow">Social, news &amp; catalysts</p><p>{social?.status === "live" && social?.metrics ? `Social heat ${social.metrics.social_heat ?? "unavailable"}; ${social.metrics.posts_24h ?? "unavailable"} posts in 24h.` : "Coin-specific social context is unavailable or warming."}</p><p>{catalyst?.status === "live" && catalyst.summary ? catalyst.summary : "No verified catalyst summary is available for this symbol."}</p></section>

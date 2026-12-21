@@ -4,13 +4,17 @@ const finite = (value) => {
 };
 
 export function chartCandles(payload) {
-  return (payload?.candles || []).filter((candle) => Array.isArray(candle) && candle.length >= 6 && candle.slice(0, 6).every(Number.isFinite));
+  return (Array.isArray(payload?.candles) ? payload.candles : []).map((bar) => Array.isArray(bar) ? bar : [bar?.timestamp, bar?.low, bar?.high, bar?.open, bar?.close, bar?.volume]).filter((candle) => Array.isArray(candle) && candle.length >= 6 && candle.slice(0, 6).every(Number.isFinite));
 }
 
 export function averageTrueRange(candles, period = 14) {
-  const rows = chartCandles({ candles }).slice(-period);
+  const rows = chartCandles({ candles });
   if (!rows.length) return null;
-  return rows.reduce((sum, candle) => sum + Math.max(0, candle[2] - candle[1]), 0) / rows.length;
+  const ranges = rows.map((bar, index) => {
+    const previous = rows[index - 1]?.[4] ?? bar[3];
+    return Math.max(bar[2], previous) - Math.min(bar[1], previous);
+  }).slice(-period);
+  return ranges.reduce((sum, range) => sum + range, 0) / ranges.length;
 }
 
 function zone(payload, key) {
@@ -42,14 +46,6 @@ export function supportTouchCount(chart) {
   return finite(match?.touches);
 }
 
-function returns(chart) {
-  const candles = chartCandles(chart);
-  return candles.slice(1).map((candle, index) => {
-    const previous = candles[index][4];
-    return previous > 0 ? candle[4] / previous - 1 : null;
-  }).filter((value) => value !== null);
-}
-
 function correlation(left, right) {
   const count = Math.min(left.length, right.length);
   if (count < 3) return null;
@@ -63,17 +59,21 @@ function correlation(left, right) {
 }
 
 export function relativeStrengthContext(asset, btc, eth) {
-  const assetReturns = returns(asset);
-  const assetMove = assetReturns.reduce((sum, value) => sum + value, 0);
+  const bars = chartCandles(asset);
   const benchmark = (chart, symbol) => {
-    const benchmarkReturns = returns(chart);
-    if (!benchmarkReturns.length) return { symbol, move: null, relative: null, correlation: null };
-    return {
-      symbol,
-      move: benchmarkReturns.reduce((sum, value) => sum + value, 0),
-      relative: assetReturns.length ? assetMove - benchmarkReturns.slice(-assetReturns.length).reduce((sum, value) => sum + value, 0) : null,
-      correlation: correlation(assetReturns, benchmarkReturns),
-    };
+    const closes = new Map(chartCandles(chart).map(bar => [bar[0], bar[4]]));
+    const matched = bars.filter(bar => bar[4] > 0 && closes.get(bar[0]) > 0);
+    if (matched.length < 2) return { symbol, move: null, relative: null, correlation: null };
+    const first = matched[0], last = matched.at(-1);
+    const move = closes.get(last[0]) / closes.get(first[0]) - 1;
+    const assetMove = last[4] / first[4] - 1;
+    const left = [], right = [];
+    for (let i = 1; i < matched.length; i++) {
+      const prev = matched[i - 1], next = matched[i];
+      left.push(next[4] / prev[4] - 1);
+      right.push(closes.get(next[0]) / closes.get(prev[0]) - 1);
+    }
+    return { symbol, move, relative: assetMove - move, correlation: correlation(left, right) };
   };
   return { BTC: benchmark(btc, "BTC"), ETH: benchmark(eth, "ETH") };
 }

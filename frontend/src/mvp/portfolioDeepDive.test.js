@@ -36,3 +36,9 @@ describe("portfolio deep dive helpers", () => {
     expect(context.ETH.move).toBeNull();
   });
 });
+
+it("includes the gap from the prior close for API-shaped candles", () => {
+  const bars = [{ timestamp: 1, low: 90, high: 100, open: 95, close: 98, volume: 1 },
+    { timestamp: 2, low: 110, high: 120, open: 112, close: 115, volume: 1 }];
+  expect(averageTrueRange(bars, 1)).toBe(22);
+});

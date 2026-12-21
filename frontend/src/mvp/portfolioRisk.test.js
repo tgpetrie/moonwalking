@@ -24,7 +24,7 @@ describe("portfolio risk view helpers", () => {
     expect(deriveProximityState(holding({ price_usd: 0.00039 }))).toBe("STOP_HIT");
     expect(deriveProximityState(holding({ price_usd: 0.000405 }))).toBe("NEAR_STOP");
     expect(deriveProximityState(holding({ price_usd: 0.00042 }))).toBe("BROKE_SUPPORT");
-    expect(deriveProximityState(holding())).toBe("TESTING_SUPPORT");
+    expect(deriveProximityState(holding())).toBe("ABOVE_SUPPORT");
   });
 
   it("sorts most urgent first and calculates dollar distance to stop", () => {
@@ -35,7 +35,11 @@ describe("portfolio risk view helpers", () => {
 
   it("summarizes state counts and ignores unavailable stop levels", () => {
     const result = portfolioRiskSummary([holding(), holding({ symbol: "NONE", risk_levels: {} })]);
-    expect(result.byState.TESTING_SUPPORT).toBe(1);
+    expect(result.byState.ABOVE_SUPPORT).toBe(1);
     expect(result.risk).toBeCloseTo(46.58, 6);
   });
+});
+
+it("keeps a narrow AMP support break reachable before near stop", () => {
+  expect(deriveProximityState({ price_usd: 0.0004456, risk_levels: { stop: 0.000445, support_low: 0.000446, hourly_atr: 0.0000044 } })).toBe("BROKE_SUPPORT");
 });
