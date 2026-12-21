@@ -33,6 +33,13 @@ const ACTION_SEVERITIES = new Set(["critical", "warning", "watch"]);
 // the same finding every pass, so an old row is history, not news.
 const FRESH_FOR_S = 24 * 3600;
 
+// Trade proposals have a lifecycle (approved, rejected, auto-run as a dry
+// run) that their ledger rows never reflect; the Cycle Strategist deck shows
+// their live state, so they stay out of "Needs you".
+function isProposal(observation) {
+  return /^trade_proposal_/.test(observation.kind || "");
+}
+
 export function isSystemFinding(observation) {
   return SYSTEM_AGENTS.has(observation.agent) || SYSTEM_KINDS.has(observation.kind);
 }
@@ -247,7 +254,7 @@ export default function AgentsPage() {
   );
   const now = Date.now();
   const current = latestOnly(observations.filter((o) => !isExpired(o, now) && isFresh(o, now)));
-  const needsYou = current.filter((o) => !isSystemFinding(o) && ACTION_SEVERITIES.has(o.severity));
+  const needsYou = current.filter((o) => !isSystemFinding(o) && !isProposal(o) && ACTION_SEVERITIES.has(o.severity));
   const systemIssues = current.filter((o) => isSystemFinding(o) && o.agent !== "audit_triage" && (o.severity === "critical" || o.severity === "warning"));
   const ranCount = summaries.filter((s) => s.state !== "never_run").length;
   const ran = summaries.filter((s) => s.state !== "never_run");

@@ -193,6 +193,7 @@ describe("AgentsPage", () => {
       obs(3, "data_quality", "warning", "gainers_1m has rows without a usable current price."),
       obs(4, "portfolio_watch", "warning", "AMP is near its stop.", { kind: "holding_protection_watch", symbol: "AMP", created_ts: NOW - 900 }),
       obs(5, "portfolio_watch", "critical", "LINK broke support.", { kind: "holding_protection_watch", symbol: "LINK", created_ts: NOW - 27 * 86400 }),
+      obs(6, "cycle_strategist", "warning", "Trim ETH 25%.", { kind: "trade_proposal_trim", symbol: "ETH" }),
     ]);
     render(<AgentsPage />);
     const needs = await screen.findByRole("region", { name: "Needs you" });
