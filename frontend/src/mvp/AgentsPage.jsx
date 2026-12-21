@@ -4,6 +4,9 @@ import PaperExecutionControls from "../components/PaperExecutionControls.jsx";
 import PaperLoopPanel from "../components/PaperLoopPanel.jsx";
 import CycleStrategistDeck from "../components/CycleStrategistDeck.jsx";
 import "../styles/agents-page.css";
+import { fetchPortfolioMarketContext } from "./portfolioApi.js";
+import { CoinMark, Telemetry, useDeskControls } from "./Desk.jsx";
+import { useCoinIconMap } from "../utils/coinIcons.js";
 
 const POLL_MS = 30000;
 const SEVERITY_ORDER = ["critical", "warning", "watch", "info"];
@@ -44,16 +47,18 @@ export function isSystemFinding(observation) {
   return SYSTEM_AGENTS.has(observation.agent) || SYSTEM_KINDS.has(observation.kind);
 }
 
-function isFresh(observation, now = Date.now()) {
-  return now / 1000 - Number(observation.created_ts || 0) <= FRESH_FOR_S;
+function isFresh(observation, now, days) {
+  return now / 1000 - Number(observation.created_ts || 0) <= days * FRESH_FOR_S;
 }
 
 // Newest first in, newest first out: keep only the latest copy of a finding
 // that an agent repeats every pass.
+const findingKey = o => JSON.stringify([o.agent, o.kind, o.symbol || "", o.summary]);
+
 export function latestOnly(observations) {
   const seen = new Set();
   return observations.filter((o) => {
-    const key = [o.agent, o.kind, o.symbol || "", o.summary].join("|");
+    const key = findingKey(o);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -142,15 +147,19 @@ function AgentCard({ summary }) {
   );
 }
 
-function NeedsYouRow({ observation, label }) {
+function NeedsYouRow({ observation, label, repeats, icon }) {
   const link = actionLink(observation);
+  const title = [observation.symbol, label].filter(Boolean).join(" / ");
   return (
     <li className="mw-needs-you__item">
       <SeverityChip severity={observation.severity} />
-      {observation.symbol ? <strong className="mw-finding__symbol">{observation.symbol}</strong> : null}
-      <span className="mw-needs-you__summary">{observation.summary}</span>
-      <span className="mw-finding__agent">{label} · {ago(observation.created_ts)}</span>
-      {link ? <a className="mw-needs-you__link" href={link.href}>{link.label}</a> : null}
+      {observation.symbol ? <CoinMark symbol={observation.symbol} src={icon} /> : <span />}
+      <div>
+        <strong>{link ? <a href={link.href} aria-label={link.label}>{title}</a> : title}</strong>
+        <div className="mw-needs-you__summary">{observation.summary}</div>
+      </div>
+      <b className="desk-repeat">×{repeats}</b>
+      <time>{ago(observation.created_ts)}</time>
     </li>
   );
 }
@@ -196,6 +205,9 @@ function FindingRow({ observation, label, expired }) {
 
 export default function AgentsPage() {
   const [status, setStatus] = useState(null);
+  const [controls, setControls] = useDeskControls();
+  const [windowName, setWindowName] = useState("24H");
+  const [market, setMarket] = useState(null);
   const [observations, setObservations] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -247,23 +259,41 @@ export default function AgentsPage() {
     };
   }, [load]);
 
+  useEffect(() => {
+    if (!status) return;
+    let disposed = false;
+    fetchPortfolioMarketContext().then(data => {
+      if (!disposed) setMarket(data);
+    }).catch(() => { if (!disposed) setMarket(null); });
+    return () => { disposed = true; };
+  }, [status]);
+
   const summaries = status?.agent_summaries || [];
   const labels = useMemo(
     () => Object.fromEntries(summaries.map((s) => [s.agent, s.label])),
     [summaries]
   );
   const now = Date.now();
-  const current = latestOnly(observations.filter((o) => !isExpired(o, now) && isFresh(o, now)));
-  const needsYou = current.filter((o) => !isSystemFinding(o) && !isProposal(o) && ACTION_SEVERITIES.has(o.severity));
+  const days = { "24H": 1, "7D": 7, ALL: Infinity }[windowName];
+  const inRange = observations.filter(o => !isExpired(o, now) && isFresh(o, now, days));
+  const current = latestOnly(inRange);
+  const needsYou = current.filter(o => !isSystemFinding(o) && !isProposal(o) && ACTION_SEVERITIES.has(o.severity));
+  const repeats = new Map();
+  for (const o of inRange) {
+    const key = findingKey(o);
+    repeats.set(key, (repeats.get(key) || 0) + 1);
+  }
+  const icons = useCoinIconMap(needsYou.map(o => o.symbol).filter(Boolean));
   const systemIssues = current.filter((o) => isSystemFinding(o) && o.agent !== "audit_triage" && (o.severity === "critical" || o.severity === "warning"));
   const ranCount = summaries.filter((s) => s.state !== "never_run").length;
-  const ran = summaries.filter((s) => s.state !== "never_run");
+  const idle = summaries.filter(s => s.state === "idle");
+  const ran = summaries.filter(s => !["idle", "never_run"].includes(s.state));
   const neverRan = summaries.filter((s) => s.state === "never_run");
   const lastPass = status?.last_run?.finished_ts || status?.last_run?.started_ts || null;
   const cycleRun = summaries.find((summary) => summary.agent === "cycle_strategist")?.latest_run;
   const lastCycleRun = cycleRun?.finished_ts ? cycleRun.id : null;
 
-  const visible = (showOlder ? observations : latestOnly(observations.filter((o) => !isExpired(o, now) && isFresh(o, now))))
+  const visible = (showOlder ? observations : current)
     .filter((o) => o.agent !== "audit_triage")
     .filter((o) => showSystem || !isSystemFinding(o))
     .filter((o) => agentFilter === "all" || o.agent === agentFilter)
@@ -295,42 +325,42 @@ export default function AgentsPage() {
   const llm = status?.local_llm || {};
 
   return (
-    <div className="mw-stack mw-agents">
-      <section className="mw-panel mw-agents-intro">
-        <div>
-          <p className="mw-eyebrow">Local agents</p>
-          <p>
-            Desk agents refresh while Mission Control is open for the owner. Run Desk Pass refreshes them on demand.
-          </p>
+    <div className="desk mw-agents">
+      <Telemetry controls={controls} onChange={setControls} market={market} snapshot={status} />
+      <header className="desk-title">
+        <div><p className="mw-eyebrow">Workspace / Agents</p><h1>Agents</h1>
+          <span role="status">{needsYou.length} actionable · {error ? error + " Showing the last snapshot." : loading ? "Refreshing…" : "Updated " + ago(status.generated_ts)}</span>
         </div>
-        <div className="mw-agents-intro__actions">
-          <span className="mw-agents-updated" role="status">
-            {error ? `${error} Showing the last snapshot.` : loading ? "Refreshing…" : `Updated ${ago(status?.generated_ts)}`}
-          </span>
-          <button type="button" className="mw-button mw-button--ghost mw-button--sm" onClick={() => load()} disabled={loading}>
-            Refresh
-          </button>
+        <div className="desk-period" role="group" aria-label="Finding window">
+          {["24H", "7D", "ALL"].map(name => <button key={name} aria-pressed={name === windowName}
+            onClick={() => setWindowName(name)}>{name}</button>)}
         </div>
-      </section>
-
-      <section className="mw-stat-grid mw-agents-stats" aria-label="Agent summary">
-        <article className="mw-panel mw-stat-card"><span>Needs you</span><strong className={needsYou.length ? "is-attention" : ""}>{needsYou.length}</strong><small>About your coins, last 24 hr</small></article>
-        <article className="mw-panel mw-stat-card"><span>System checks</span><strong>{systemIssues.length}</strong><small>App data issues, not your coins</small></article>
-        <article className="mw-panel mw-stat-card"><span>Agents running</span><strong>{ranCount} of {summaries.length}</strong><small>{neverRan.length ? `${neverRan.length} not run on this machine` : "All have run here"}</small></article>
-        <article className="mw-panel mw-stat-card"><span>Last pass</span><strong>{lastPass ? ago(lastPass) : "Never"}</strong><small>{status?.last_run ? `by ${labels[status.last_run.agent] || status.last_run.agent}` : "No runs recorded"}</small></article>
-      </section>
-
+      </header>
       <section className="mw-panel mw-needs-you" aria-label="Needs you">
         <div className="mw-panel__header">
-          <div><h3>Needs you</h3><span>Protection, entry and move cues on your coins from the last 24 hours, newest first</span></div>
+          <h3>Needs attention ({needsYou.length})</h3>
         </div>
         {needsYou.length ? (
           <ul className="mw-needs-you__list">
-            {needsYou.map((o) => <NeedsYouRow key={o.id} observation={o} label={labels[o.agent] || o.agent} />)}
+            {needsYou.map((o) => <NeedsYouRow key={o.id} observation={o} icon={icons.get(o.symbol)} repeats={repeats.get(findingKey(o))} label={labels[o.agent] || o.agent} />)}
           </ul>
         ) : (
-          <p className="mw-agents-note">Nothing needs you right now. No agent has flagged a protection, entry or fast-move cue on your coins in the last 24 hours.</p>
+          <p className="mw-agents-note">Nothing needs you right now.</p>
         )}
+      </section>
+
+      <details className="desk-more"><summary>Idle / never run ({idle.length + neverRan.length})</summary>
+        {!!idle.length && <div className="mw-agents-grid">{idle.map(s => <AgentCard key={s.agent} summary={s} />)}</div>}
+        <p>Not run on this machine yet: {neverRan.map(s => s.label).join(", ") || "None"}.</p>
+      </details>
+      <details className="desk-more">
+        <summary>Diagnostics &amp; System Audit ({current.filter(isSystemFinding).length})</summary>
+        <button onClick={() => load()} disabled={loading}>Refresh</button>
+      <section className="mw-stat-grid mw-agents-stats" aria-label="Agent summary">
+        <article className="mw-panel mw-stat-card"><span>Needs you</span><strong className={needsYou.length ? "is-attention" : ""}>{needsYou.length}</strong><small>About your coins · {windowName}</small></article>
+        <article className="mw-panel mw-stat-card"><span>System checks</span><strong>{systemIssues.length}</strong><small>App data issues, not your coins</small></article>
+        <article className="mw-panel mw-stat-card"><span>Agents running</span><strong>{ranCount} of {summaries.length}</strong><small>{neverRan.length ? `${neverRan.length} not run on this machine` : "All have run here"}</small></article>
+        <article className="mw-panel mw-stat-card"><span>Last pass</span><strong>{lastPass ? ago(lastPass) : "Never"}</strong><small>{status?.last_run ? `by ${labels[status.last_run.agent] || status.last_run.agent}` : "No runs recorded"}</small></article>
       </section>
 
       <PaperExecutionControls />
@@ -352,16 +382,11 @@ export default function AgentsPage() {
         {ran.length ? <div className="mw-agents-grid">
           {ran.map((summary) => <AgentCard key={summary.agent} summary={summary} />)}
         </div> : null}
-        {neverRan.length ? (
-          <p className="mw-agents-note mw-agents-never">
-            <span className="mw-agents-chip is-state-never_run">Never run</span> Not run on this machine yet: {neverRan.map((s) => s.label).join(", ")}.
-          </p>
-        ) : null}
       </section>
 
       <section className="mw-panel" aria-label="Findings">
         <div className="mw-panel__header">
-          <div><h3>Findings</h3><span>Newest first, last 24 hours, one row per finding, with the evidence each one cites</span></div>
+          <div><h3>Findings</h3><span>Newest first · {windowName} · up to 250 recent observations</span></div>
         </div>
         <div className="mw-agents-filters">
           <label>
@@ -390,7 +415,7 @@ export default function AgentsPage() {
             {visible.map((o) => <FindingRow key={o.id} observation={o} label={labels[o.agent] || o.agent} expired={isExpired(o, now)} />)}
           </ul>
         ) : (
-          <p className="mw-agents-note">{!observations.length ? "No findings recorded yet." : !showOlder && !current.length ? "Nothing in the last 24 hours. Tick Show older and expired for the history." : `No findings match these filters.${!showSystem && systemIssues.length ? " System checks are hidden; tick Include system checks to see them." : ""}`}</p>
+          <p className="mw-agents-note">{!observations.length ? "No findings recorded yet." : !showOlder && !current.length ? "Nothing in this window. Tick Show older and expired for the history." : `No findings match these filters.${!showSystem && systemIssues.length ? " System checks are hidden; tick Include system checks to see them." : ""}`}</p>
         )}
       </section>
 
@@ -425,6 +450,7 @@ export default function AgentsPage() {
             : "Off. Findings come from the deterministic agents only."}
         </p>
       </section>
+      </details>
     </div>
   );
 }

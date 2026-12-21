@@ -201,6 +201,12 @@ describe("AgentsPage", () => {
     // app's own data checks do not count.
     expect(within(needs).getAllByRole("listitem")).toHaveLength(1);
     expect(within(needs).getByRole("link", { name: "Open AMP in Portfolio" })).toHaveAttribute("href", "/app/portfolio?focus=AMP");
+    expect(within(needs).getByText("×2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "7D" }));
+    expect(within(needs).getAllByRole("listitem")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "ALL" }));
+    expect(within(needs).getAllByRole("listitem")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "24H" }));
     const stats = screen.getByRole("region", { name: "Agent summary" });
     expect(within(stats).getByText("Needs you").nextSibling).toHaveTextContent("1");
     expect(within(stats).getByText("System checks").nextSibling).toHaveTextContent("1");

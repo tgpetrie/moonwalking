@@ -439,7 +439,8 @@ it("opens a mixed-case deep link and preserves unrelated URL state through close
     await screen.findByRole("complementary", { name: "AMP coin deep dive" });
     const row = screen.getByTitle("Live $0.00044658").closest("tr");
     expect(row).toHaveAttribute("aria-current", "true");
-    expect(screen.getByTitle("Avg entry $0.0002")).toHaveStyle({ left: "0%" });
+    expect(screen.queryByTitle("Avg entry $0.0002")).not.toBeInTheDocument();
+    expect(screen.getByText("Avg Entry")).toHaveTextContent("$0.0002");
     fireEvent.click(screen.getByRole("button", { name: "Close coin deep dive" }));
     expect(window.location.search).toBe("?tab=all");
     fireEvent.click(row);
@@ -448,4 +449,23 @@ it("opens a mixed-case deep link and preserves unrelated URL state through close
   } finally {
     window.history.replaceState({}, "", "/");
   }
+});
+
+it("shows cached age, folds only priced dust and keeps selection separate from focus", async () => {
+  fetchPortfolioIntel.mockResolvedValue({
+    status: "live", cache: "background", age_seconds: 120,
+    holdings: [
+      { symbol: "AMP", market_value_usd: 0.25 },
+      { symbol: "ZEC", market_value_usd: 100 },
+      { symbol: "ETH", market_value_usd: null },
+    ],
+  });
+  render(<PortfolioModePage owner="alpha" />);
+  expect(await screen.findByText("Cached 2m")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Select AMP")).toBeNull();
+  fireEvent.click(screen.getByLabelText("Select visible holdings"));
+  expect(screen.getByLabelText("Select ETH")).toBeChecked();
+  expect(screen.queryByRole("complementary")).toBeNull();
+  fireEvent.click(screen.getByText("Show dust (1)"));
+  expect(screen.getByLabelText("Select AMP")).not.toBeChecked();
 });

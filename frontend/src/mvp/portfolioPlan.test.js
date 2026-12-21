@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPaperPlan, roundToIncrement } from "./portfolioPlan.js";
+import { buildPaperPlan, roundToIncrement, savePaperPlan } from "./portfolioPlan.js";
 
 describe("paper portfolio plan builder", () => {
   it("rounds prices and lots to Coinbase-compatible increments", () => {
@@ -48,4 +48,15 @@ it("rejects oversubscribed ladders and aggregates distinct rounded fills", () =>
 
 it("requires known product rules before arming a preview", () => {
   expect(buildPaperPlan({ holding: { quantity: 1 }, levels: { current: 1 } }).errors).toContain("Enter positive price and base increments.");
+});
+
+it("keeps armed previews separate between owners of the same symbol", () => {
+  const keys = ["alpha", "beta"].map(id => "bhabit.paper_plan." + id + ".AMP");
+  try {
+    savePaperPlan("AMP", { paper: true, action: "exit", slice_pct: 25 }, "alpha");
+    savePaperPlan("AMP", { paper: true, action: "exit", slice_pct: 50 }, "beta");
+    expect(keys.map(key => JSON.parse(localStorage.getItem(key)).slice_pct)).toEqual([25, 50]);
+  } finally {
+    keys.forEach(key => localStorage.removeItem(key));
+  }
 });
