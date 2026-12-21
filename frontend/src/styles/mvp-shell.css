@@ -2157,3 +2157,104 @@
   border-color: rgba(255, 179, 71, 0.55);
   box-shadow: 0 0 0 1px rgba(255, 179, 71, 0.25);
 }
+
+/* Social sign-in (Google, GitHub, Apple), in the sign-in pages' outlined
+   style: small uppercase labels, a gold outline that strengthens on hover,
+   and each provider's own logo. Quieter than the gold Log In button so the
+   email form stays the main action. */
+.mw-social-signin {
+  display: grid;
+  gap: 14px;
+  margin-top: 22px;
+}
+
+.mw-social-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--mw-muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.mw-social-divider::before,
+.mw-social-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 179, 71, 0.4), transparent);
+}
+
+.mw-social-list {
+  display: grid;
+  gap: 10px;
+}
+
+.mw-social-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--r-2);
+  border: 1px solid rgba(255, 179, 71, 0.3);
+  background: transparent;
+  color: var(--mw-text);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
+}
+
+.mw-social-button:hover:not(:disabled) {
+  border-color: var(--mw-signal);
+  background: rgba(255, 179, 71, 0.08);
+  color: var(--mw-signal);
+}
+
+.mw-social-button:focus-visible {
+  outline: none;
+  border-color: rgba(255, 179, 71, 0.55);
+  box-shadow: 0 0 0 1px rgba(255, 179, 71, 0.25);
+}
+
+.mw-social-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Settings rows: the same outline at the size of .mw-password__toggle. */
+.mw-social-button--compact {
+  width: auto;
+  min-height: 30px;
+  min-width: 52px;
+  padding: 0 10px;
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+}
+
+.mw-social-logo {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+/* Beats ".mw-session-row > div", which stacks a row's identity as a grid. */
+.mw-session-row > .mw-linked-signin__name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.mw-linked-signin__name > div {
+  display: grid;
+  gap: 2px;
+}

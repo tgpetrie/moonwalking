@@ -17,6 +17,9 @@ from collections import defaultdict, deque
 RESET_REQUEST_PER_EMAIL = (3, 15 * 60)
 RESET_REQUEST_PER_IP = (10, 60 * 60)
 RESET_CONFIRM_PER_IP = (10, 15 * 60)
+# Social sign-in (Google, GitHub, Apple). Each start stores a pending flow row.
+OAUTH_START_PER_IP = (30, 15 * 60)
+OAUTH_CALLBACK_PER_IP = (30, 15 * 60)
 
 
 class SlidingWindowLimiter:
@@ -82,3 +85,13 @@ def allow_reset_request(email_key: str) -> tuple[bool, bool]:
 def allow_reset_confirm() -> bool:
     """Budget check for submitting a reset token, to slow token guessing."""
     return limiter.check("reset-confirm-ip:%s" % client_ip(), *RESET_CONFIRM_PER_IP)
+
+
+def allow_oauth_start() -> bool:
+    """Budget check for starting a social sign-in (stores a pending flow)."""
+    return limiter.check("oauth-start-ip:%s" % client_ip(), *OAUTH_START_PER_IP)
+
+
+def allow_oauth_callback() -> bool:
+    """Budget check for a social sign-in callback (calls the provider)."""
+    return limiter.check("oauth-callback-ip:%s" % client_ip(), *OAUTH_CALLBACK_PER_IP)

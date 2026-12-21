@@ -26,6 +26,9 @@ pydantic>=2.9,<3
 # Environment management
 python-dotenv==1.0.1
 
+# Sign in with Apple signs its client secret (ES256).
+cryptography>=42
+
 # Monitoring and logging
 sentry-sdk[flask]==2.21.0
 

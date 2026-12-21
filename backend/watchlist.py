@@ -1,17 +1,20 @@
-from flask import Blueprint, jsonify, request, session
+from flask import Blueprint, jsonify, redirect, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 import logging
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlencode
 
 import auth_rate_limit
 import mailer
 import password_reset
+import social_auth
 
 try:
     from watchlist_insights import Memory, smart_watchlist_insights
@@ -35,6 +38,8 @@ _insights_memory = (
 
 _SESSION_USER_KEY = "mw_user_id"
 _SESSION_VERSION_KEY = "mw_session_version"
+# Id of the server-side row holding an outstanding social sign-in flow.
+_SESSION_OAUTH_FLOW_KEY = "mw_oauth_flow"
 # On hosts with ephemeral filesystems (e.g. Render without a disk), the
 # default path is wiped on every deploy — point WATCHLIST_DB_PATH at a
 # persistent mount in production.
@@ -187,7 +192,15 @@ def _ensure_watchlist_schema():
                     "ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1"
                 )
 
+            # Accounts created through social sign-in have no password the
+            # person knows. Existing rows all came from email signup.
+            if "has_password" not in user_columns:
+                conn.execute(
+                    "ALTER TABLE users ADD COLUMN has_password INTEGER NOT NULL DEFAULT 1"
+                )
+
             password_reset.ensure_schema(conn)
+            social_auth.ensure_schema(conn)
 
             conn.commit()
         finally:
@@ -692,6 +705,7 @@ def auth_reset_password():
                 """
                 UPDATE users
                 SET password_hash = ?,
+                    has_password = 1,
                     session_version = session_version + 1,
                     updated_at = ?
                 WHERE id = ?
@@ -707,6 +721,360 @@ def auth_reset_password():
     session.pop(_SESSION_USER_KEY, None)
     session.pop(_SESSION_VERSION_KEY, None)
     return jsonify({"ok": True, "message": "Password updated. You can log in now."}), 200
+
+
+# --- social sign-in (Google, GitHub, Apple) ----------------------------------
+#
+# Protocol details live in social_auth.py. These handlers decide which account
+# a provider identity belongs to:
+#
+# * An identity already linked signs in to its account.
+# * Otherwise, if the provider says the email is verified and it matches an
+#   existing account, the identity is linked to that account.
+# * Otherwise, with a verified email, a new account is created.
+# * Without a verified email nothing is linked or created: an unverified
+#   address could belong to someone else.
+#
+# The portfolio owner's account is never linked automatically, because owner
+# authority rides on it. The owner links providers from Settings while
+# signed in.
+
+_OAUTH_LOGIN_DEFAULT_NEXT = "/app/watchlists"
+_OAUTH_SETTINGS_PATH = "/app/settings"
+
+
+def _owner_email():
+    return _normalize_email(os.environ.get("COINBASE_PORTFOLIO_OWNER_EMAIL"))
+
+
+def _passkey_count(conn, user_id):
+    # Passkeys ship on a separate branch; count them once that table exists.
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'webauthn_credentials'"
+    ).fetchone()
+    if not exists:
+        return 0
+    return conn.execute(
+        "SELECT COUNT(*) FROM webauthn_credentials WHERE user_id = ?", (user_id,)
+    ).fetchone()[0]
+
+
+def _has_password(conn, user_id):
+    row = conn.execute("SELECT has_password FROM users WHERE id = ?", (user_id,)).fetchone()
+    return bool(row and row["has_password"])
+
+
+def sign_in_method_count(conn, user_id):
+    """Ways this account can sign in: password, linked providers, passkeys."""
+    identities = conn.execute(
+        "SELECT COUNT(*) FROM user_identities WHERE user_id = ?", (user_id,)
+    ).fetchone()[0]
+    return int(_has_password(conn, user_id)) + identities + _passkey_count(conn, user_id)
+
+
+def _oauth_redirect(path, **params):
+    query = urlencode({key: value for key, value in params.items() if value})
+    return redirect(f"{path}?{query}" if query else path, code=302)
+
+
+def _send_link_notice(email, display_name, provider):
+    label = social_auth.PROVIDER_LABELS.get(provider, provider)
+    body = (
+        f"Hi {display_name or 'there'},\n\n"
+        f"Sign in with {label} was just linked to your Moonwalking account "
+        f"({email}).\n\n"
+        "If this was you, there is nothing to do. If it was not, reset your "
+        f"password and remove {label} under Settings.\n"
+    )
+    try:
+        mailer.send_email(
+            to=email, subject=f"{label} sign-in linked to your Moonwalking account", body=body
+        )
+    except mailer.MailNotConfigured:
+        logging.info("oauth_link_notice_skipped: SMTP is not configured")
+    except mailer.MailSendError:
+        logging.error("oauth_link_notice_failed")
+
+
+def _create_social_user(conn, identity, email):
+    now = _utc_now_iso()
+    name = str(identity.name or "").strip()[:120] or email.split("@", 1)[0]
+    username = _claim_username(conn, name)
+    conn.execute(
+        """
+        INSERT INTO users
+            (email, password_hash, display_name, username, created_at, updated_at, has_password)
+        VALUES (?, ?, ?, ?, ?, ?, 0)
+        """,
+        # A random hash nobody knows, so the password form can never match.
+        (email, generate_password_hash(secrets.token_urlsafe(32)), name, username, now, now),
+    )
+    return conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+
+def _complete_social_login(conn, identity):
+    """Return (user_id, notice) for a login-intent callback, or raise."""
+    existing = social_auth.identity_by_subject(conn, identity.provider, identity.subject)
+    if existing:
+        social_auth.touch_identity(conn, existing["id"], identity)
+        return existing["user_id"], None
+
+    email = _normalize_email(identity.email)
+    if not identity.email_verified or "@" not in email:
+        raise social_auth.SocialAuthError(
+            "email_not_verified",
+            "That account has no verified email address.",
+        )
+    if _owner_email() and email == _owner_email():
+        raise social_auth.SocialAuthError(
+            "link_from_settings",
+            "Sign in with your password, then link this from Settings.",
+        )
+
+    user = _user_by_email(conn, email)
+    if user:
+        if social_auth.identity_for_user(conn, user["id"], identity.provider):
+            # The account already has a different login at this provider.
+            raise social_auth.SocialAuthError(
+                "provider_already_linked",
+                "Your account is linked to a different login at that provider.",
+            )
+        social_auth.link_identity(conn, user["id"], identity)
+        return user["id"], (user["email"], user["display_name"])
+
+    user_id = _create_social_user(conn, identity, email)
+    social_auth.link_identity(conn, user_id, identity)
+    return user_id, None
+
+
+def _complete_social_link(conn, identity, flow_user_id, current):
+    """Link a provider to the signed-in account. Returns a notice or None.
+
+    ``current`` is the session's user id, read before taking the DB lock.
+    """
+    if not current or current != flow_user_id:
+        raise social_auth.SocialAuthError(
+            "session_changed", "You were signed out. Sign in and try again."
+        )
+    existing = social_auth.identity_by_subject(conn, identity.provider, identity.subject)
+    if existing:
+        if existing["user_id"] == current:
+            social_auth.touch_identity(conn, existing["id"], identity)
+            return None
+        raise social_auth.SocialAuthError(
+            "identity_in_use", "That login is already linked to another account."
+        )
+    if social_auth.identity_for_user(conn, current, identity.provider):
+        raise social_auth.SocialAuthError(
+            "provider_already_linked",
+            "Remove the current link for that provider first.",
+        )
+    social_auth.link_identity(conn, current, identity)
+    user = _user_by_id(conn, current)
+    return (user["email"], user["display_name"]) if user else None
+
+
+@watchlist_bp.route("/api/auth/oauth/providers", methods=["GET"])
+def oauth_providers():
+    return jsonify(
+        {
+            "providers": [
+                {"id": name, "label": social_auth.PROVIDER_LABELS[name]}
+                for name in social_auth.configured_providers()
+            ]
+        }
+    )
+
+
+@watchlist_bp.route("/api/auth/oauth/<string:provider>/start", methods=["POST"])
+def oauth_start(provider):
+    # POST + JSON from our own page, so another site cannot start a link flow
+    # for a signed-in visitor (the Lax session cookie is not sent cross-site).
+    if provider not in social_auth.PROVIDERS:
+        return jsonify({"error": "Unknown sign-in provider"}), 404
+    if not auth_rate_limit.allow_oauth_start():
+        return jsonify({"error": "Too many attempts. Try again later."}), 429
+    data = request.get_json(silent=True) or {}
+    intent = str(data.get("intent") or social_auth.INTENT_LOGIN)
+    user_id = None
+    if intent == social_auth.INTENT_LINK:
+        user_id, error = _require_auth_user()
+        if error:
+            return error
+        default_next = _OAUTH_SETTINGS_PATH
+    else:
+        intent = social_auth.INTENT_LOGIN
+        default_next = _OAUTH_LOGIN_DEFAULT_NEXT
+    next_path = social_auth.safe_next_path(data.get("next"), default_next)
+
+    with _DB_LOCK:
+        conn = _db_connect()
+        try:
+            social_auth.purge_expired_flows(conn)
+            try:
+                flow_id, url = social_auth.begin_flow(
+                    conn, provider, intent=intent, user_id=user_id, next_path=next_path
+                )
+            except social_auth.SocialAuthError as exc:
+                status = 503 if exc.code == "not_configured" else 400
+                return jsonify({"error": exc.message}), status
+            conn.commit()
+        finally:
+            conn.close()
+    session[_SESSION_OAUTH_FLOW_KEY] = flow_id
+    return jsonify({"url": url})
+
+
+@watchlist_bp.route("/api/auth/oauth/<string:provider>/callback", methods=["GET", "POST"])
+def oauth_callback(provider):
+    if provider not in social_auth.PROVIDERS:
+        return jsonify({"error": "Unknown sign-in provider"}), 404
+
+    if request.method == "POST":
+        # Apple posts the result cross-site, so the Lax session cookie is
+        # missing here. Bounce it to a GET on our own origin, which is a
+        # top-level navigation and does carry the cookie.
+        params = {
+            key: request.form.get(key)
+            for key in ("code", "state", "error", "user")
+            if request.form.get(key)
+        }
+        return redirect(
+            f"/api/auth/oauth/{provider}/callback?{urlencode(params)}", code=303
+        )
+
+    flow_id = session.pop(_SESSION_OAUTH_FLOW_KEY, None)
+    code = request.args.get("code")
+    state = request.args.get("state")
+    provider_error = request.args.get("error")
+
+    if not auth_rate_limit.allow_oauth_callback():
+        return _oauth_redirect("/login", oauth_error="rate_limited")
+
+    # Consume the pending flow first so its state can never be replayed,
+    # whatever happens next.
+    flow = None
+    failure = None
+    with _DB_LOCK:
+        conn = _db_connect()
+        try:
+            try:
+                flow = social_auth.consume_flow(conn, flow_id, provider, state)
+            except social_auth.SocialAuthError as exc:
+                failure = exc
+            conn.commit()
+        finally:
+            conn.close()
+
+    is_link = bool(flow and flow["intent"] == social_auth.INTENT_LINK)
+    error_path = _OAUTH_SETTINGS_PATH if is_link else "/login"
+
+    if provider_error and not failure:
+        failure = social_auth.SocialAuthError("cancelled", "Sign-in was cancelled.")
+    if failure:
+        logging.warning("oauth_callback_rejected: provider=%s code=%s", provider, failure.code)
+        return _oauth_redirect(error_path, oauth_error=failure.code)
+
+    try:
+        identity = social_auth.fetch_identity(
+            provider, flow, code, apple_user=request.args.get("user")
+        )
+    except social_auth.SocialAuthError as exc:
+        logging.warning("oauth_exchange_failed: provider=%s code=%s", provider, exc.code)
+        return _oauth_redirect(error_path, oauth_error=exc.code)
+    except Exception as exc:  # network failures, malformed keys
+        logging.error("oauth_exchange_error: provider=%s %s", provider, type(exc).__name__)
+        return _oauth_redirect(error_path, oauth_error="provider_error")
+
+    notice = None
+    current_user_id = _session_user_id() if is_link else None
+    with _DB_LOCK:
+        conn = _db_connect()
+        try:
+            try:
+                if is_link:
+                    notice = _complete_social_link(
+                        conn, identity, flow["user_id"], current_user_id
+                    )
+                    user_id = flow["user_id"]
+                else:
+                    user_id, notice = _complete_social_login(conn, identity)
+            except social_auth.SocialAuthError as exc:
+                conn.rollback()
+                logging.warning(
+                    "oauth_account_refused: provider=%s code=%s", provider, exc.code
+                )
+                return _oauth_redirect(error_path, oauth_error=exc.code)
+            except sqlite3.IntegrityError:
+                # Lost a race with another callback for the same identity.
+                conn.rollback()
+                return _oauth_redirect(error_path, oauth_error="identity_in_use")
+            _seed_default_watchlist(conn, user_id)
+            conn.commit()
+            if not is_link:
+                _start_session(conn, user_id)
+        finally:
+            conn.close()
+
+    if notice:
+        _send_link_notice(notice[0], notice[1], provider)
+
+    if is_link:
+        return _oauth_redirect(_OAUTH_SETTINGS_PATH, linked=provider)
+    return redirect(
+        social_auth.safe_next_path(flow.get("next_path"), _OAUTH_LOGIN_DEFAULT_NEXT),
+        code=302,
+    )
+
+
+@watchlist_bp.route("/api/auth/identities", methods=["GET"])
+def list_linked_identities():
+    user_id, error = _require_auth_user()
+    if error:
+        return error
+    with _DB_LOCK:
+        conn = _db_connect()
+        try:
+            payload = {
+                "identities": social_auth.list_identities(conn, user_id),
+                "hasPassword": _has_password(conn, user_id),
+                "passkeys": _passkey_count(conn, user_id),
+                "available": [
+                    {"id": name, "label": social_auth.PROVIDER_LABELS[name]}
+                    for name in social_auth.configured_providers()
+                ],
+            }
+        finally:
+            conn.close()
+    return jsonify(payload)
+
+
+@watchlist_bp.route("/api/auth/identities/<string:provider>", methods=["DELETE"])
+def unlink_identity(provider):
+    user_id, error = _require_auth_user()
+    if error:
+        return error
+    with _DB_LOCK:
+        conn = _db_connect()
+        try:
+            if not social_auth.identity_for_user(conn, user_id, provider):
+                return jsonify({"error": "That provider is not linked"}), 404
+            if sign_in_method_count(conn, user_id) <= 1:
+                return (
+                    jsonify(
+                        {
+                            "error": "This is your only way to sign in. Set a password "
+                            "(Forgot password) or link another option first."
+                        }
+                    ),
+                    409,
+                )
+            social_auth.unlink_identity(conn, user_id, provider)
+            conn.commit()
+            identities = social_auth.list_identities(conn, user_id)
+        finally:
+            conn.close()
+    return jsonify({"ok": True, "identities": identities})
 
 
 @watchlist_bp.route("/api/watchlists", methods=["GET"])
