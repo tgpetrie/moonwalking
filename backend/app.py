@@ -14014,6 +14014,40 @@ def _holdings_brief_owner_or_error():
     return user, None
 
 
+@app.get("/api/clean-zone-springs")
+def get_clean_zone_springs():
+    """Clean-zone buy setups from the latest background scan. Read-only.
+
+    Owner only: the scan leaves out the coins the owner holds. Never triggers a
+    scan or a network call; ``?grade=A`` keeps A and A+ only.
+    """
+    import clean_zone_scanner
+
+    _user, error = _holdings_brief_owner_or_error()
+    if error:
+        return error
+    data = clean_zone_scanner.latest()
+    grade = str(request.args.get("grade") or "").upper()
+    if grade in ("A", "A+"):
+        keep = {"A+"} if grade == "A+" else {"A", "A+"}
+        data["setups"] = [s for s in data.get("setups", []) if s["grade"] in keep]
+    try:
+        limit = int(request.args.get("limit") or 0)
+    except ValueError:
+        limit = 0
+    if limit > 0:
+        data["setups"] = list(data.get("setups", []))[: min(limit, 100)]
+    data["enabled"] = os.environ.get("MW_CLEAN_ZONE_ENABLED", "1") == "1"
+    data["interval_seconds"] = clean_zone_scanner.interval_seconds()
+    data["note"] = (
+        "Chart setups, not proven to predict. Read-only: no orders are placed, "
+        "prepared or sized."
+    )
+    response = jsonify(data)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.get("/api/holdings-brief")
 def get_holdings_brief():
     """Sell levels for the owner's holdings, recent changes and live alerts."""
@@ -18320,6 +18354,75 @@ def _holdings_brief_loop(stop_event):
         stop_event.wait(watch_every)
 
 
+def _clean_zone_inputs():
+    import clean_zone_scanner
+    import holdings_brief
+    from telegram_delivery import sender as telegram_sender
+
+    def products():
+        response = _coinbase_http().get(
+            COINBASE_MARKET_PRODUCTS_URL,
+            params={"product_type": "SPOT", "limit": 1000},
+            timeout=10,
+        )
+        response.raise_for_status()
+        return (response.json() or {}).get("products") or []
+
+    def ticker(product_id):
+        response = _coinbase_http().get(
+            f"https://api.exchange.coinbase.com/products/{product_id}/ticker",
+            timeout=5,
+        )
+        response.raise_for_status()
+        return response.json() or {}
+
+    def candles(product_id, granularity, count):
+        return _fetch_coinbase_candles(product_id, granularity=granularity, count=count)
+
+    store = holdings_brief.get_store()
+    latest = store.latest() or {}
+    held = {str(e.get("symbol") or "").upper() for e in latest.get("entries") or []}
+    watchlist = set()
+    try:
+        from watchlist import _db_connect, _serialize_watchlists
+
+        user_id = _holdings_brief_owner_user_id()
+        if user_id:
+            conn = _db_connect()
+            try:
+                for item in (
+                    i
+                    for w in _serialize_watchlists(conn, user_id)
+                    for i in w.get("items", [])
+                ):
+                    watchlist.add(str(item.get("itemKey") or "").upper().split("-")[0])
+            finally:
+                conn.close()
+    except Exception:
+        logging.warning("Clean-zone scan: watchlist unavailable")
+    return dict(
+        fetcher=clean_zone_scanner.Fetcher(products, ticker, candles),
+        held={h for h in held if h},
+        watchlist=watchlist,
+        store=store,
+        sender=telegram_sender,
+    )
+
+
+def _start_clean_zone_scanner():
+    """Background clean-zone scan every 30 min (MW_CLEAN_ZONE_ENABLED=0 stops it)."""
+    import clean_zone_scanner
+
+    if os.environ.get("MW_CLEAN_ZONE_ENABLED", "1") != "1":
+        return
+    threading.Thread(
+        target=clean_zone_scanner.loop,
+        args=(_HOLDINGS_BRIEF_STOP, _clean_zone_inputs),
+        name="mw-clean-zone-scanner",
+        daemon=True,
+    ).start()
+
+
 def _maybe_start_holdings_brief():
     global _HOLDINGS_BRIEF_THREAD
     if os.environ.get("MW_HOLDINGS_BRIEF_ENABLED", "1") != "1":
@@ -18331,6 +18434,7 @@ def _maybe_start_holdings_brief():
             return
         try:
             _HOLDINGS_BRIEF_STOP.clear()
+            _start_clean_zone_scanner()
             t = threading.Thread(
                 target=_holdings_brief_loop,
                 args=(_HOLDINGS_BRIEF_STOP,),

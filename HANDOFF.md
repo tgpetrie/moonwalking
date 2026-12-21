@@ -1,5 +1,16 @@
 # Moonwalking / BHABIT Handoff
 
+## Clean-zone scanner and /api/clean-zone-springs — 2026-12-21
+
+PR 74. `backend/clean_zone_scanner.py` scans liquid, unrestricted Coinbase USD
+books the owner does not hold every 30 min for support springs and clean retests
+in daily uptrends. It returns buy zone, ATR-padded stop, two trims, reward/risk
+and why lines on the owner-only, read-only `/api/clean-zone-springs`, with flat
+aliases (`setup_type`, `invalidation_stop`, `touches`, increments) for the PR 73
+cockpit. Alerts default to `web_only`; `MW_CLEAN_ZONE_ALERTS=digest` allows at
+most 2 A+ a day, each coin once per 24 h. See
+[docs/CLEAN_ZONE_SCANNER.md](docs/CLEAN_ZONE_SCANNER.md).
+
 ## Holdings alerts, 3-layer plan: Slice 1 structural states — 2026-12-21
 
 Branch `Allen/bhabit-3-layer-alerts-026ce0`. Stop and trim alerts now come
