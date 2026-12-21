@@ -71,6 +71,7 @@
 .desk-book tr:is(:hover,[aria-current="true"],[data-checked="true"]) { background: var(--wash); }
 .desk-book tr[aria-current="true"] td:first-child { box-shadow: inset 3px 0 var(--mw-signal); }
 .desk-book small { display: block; margin-top: 5px; color: var(--mw-muted); font-size: .91em; font-weight: 500; }
+.desk-book small.desk-stale-levels { color: var(--mw-signal); }
 .desk-book .is-positive { color: var(--signal-positive); }
 .desk-book .is-negative { color: var(--signal-negative); }
 .desk .desk-asset { gap: 8px; }
