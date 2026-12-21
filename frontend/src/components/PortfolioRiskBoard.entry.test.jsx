@@ -61,7 +61,7 @@ function payload(overrides = {}) {
   };
 }
 function respond(body) { return Promise.resolve({ ok: true, json: async () => body }); }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
 
 describe("Portfolio Risk Board entry read", () => {
   it("shows the protection read and the entry read on the same card", async () => {

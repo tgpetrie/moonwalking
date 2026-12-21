@@ -68,3 +68,12 @@
   .prb-card__heading { flex-direction: column; gap: 10px; }
   .prb-chips { flex-direction: row; flex-wrap: wrap; align-items: flex-start; }
 }
+.prb-update--busy::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: #b9a0ff; vertical-align: 1px; animation: prb-pulse 1.2s ease-in-out infinite; }
+.prb-card--skeleton { display: grid; gap: 12px; min-height: 180px; }
+.prb-card--skeleton span { display: block; height: 12px; border-radius: 3px; background: linear-gradient(90deg, #ffffff08, #ffffff14, #ffffff08); background-size: 200% 100%; animation: prb-shimmer 1.4s linear infinite; }
+.prb-card--skeleton span:first-child { width: 45%; height: 18px; }
+.prb-card--skeleton span:nth-child(2) { width: 80%; }
+.prb-card--skeleton span:nth-child(3) { width: 65%; }
+@keyframes prb-pulse { 50% { opacity: .3; } }
+@keyframes prb-shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .prb-update--busy::before, .prb-card--skeleton span { animation: none; } }
