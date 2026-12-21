@@ -3,6 +3,7 @@ import { formatPrice } from "../utils/format.js";
 import { fetchCoinIntel, fetchPortfolioChart } from "./portfolioApi.js";
 import { chartCandles, computeDeepDiveLevels, relativeStrengthContext, supportTouchCount } from "./portfolioDeepDive.js";
 import PaperPlanBuilder from "./PaperPlanBuilder.jsx";
+import { AddZoneReadout } from "./PortfolioCockpitExtensions.jsx";
 
 const price = (value) => {
   const parsed = Number(value);
@@ -81,7 +82,7 @@ export default function PortfolioDeepDiveDrawer({ holding, onClose }) {
       {loading ? <p className="mw-deep-dive__status">Loading {mode === "intraday" ? "1-hour" : "daily"} chart context…</p> : null}
       {error ? <p className="mw-deep-dive__status is-muted">{error}</p> : null}
       <LevelChart chart={chart} levels={levels} symbol={holding.symbol} />
-      <div className="mw-deep-dive__level-strip"><span>Stop <strong>{price(levels.stop)}</strong></span><span>Avg Entry <strong>{price(levels.entry)}</strong></span><span>Trim <strong>{price(levels.trim)}</strong></span></div>
+      <div className="mw-deep-dive__level-strip"><span>Stop <strong>{price(levels.stop)}</strong></span><span>Avg Entry <strong>{price(levels.entry)}</strong></span><span>Trim <strong>{price(levels.trim)}</strong></span><span>Add / Dip-Buy <strong><AddZoneReadout holding={{ ...holding, levels: { ...(holding.levels || {}), support_zone: levels.support } }} /></strong></span></div>
       <section className="mw-deep-dive__why"><p className="mw-eyebrow">Why these levels?</p><p>{why}</p><p>{levels.rewardRisk === null ? "Reward-to-risk is unavailable until both stop and trim are present." : `The current plan offers approximately ${levels.rewardRisk.toFixed(2)}× reward-to-risk from the live price to trim versus the stop buffer.`}</p></section>
       <section className="mw-deep-dive__context"><p className="mw-eyebrow">Trend &amp; market context</p><div className="mw-deep-dive__context-grid"><div><span>Selected trend</span><strong>{trend}</strong></div>{["BTC", "ETH"].map((symbol) => { const item = context?.relative?.[symbol]; return <div key={symbol}><span>Relative vs {symbol}</span><strong>{item?.relative === null || item?.relative === undefined ? "Unavailable" : `${(item.relative * 100).toFixed(2)}% · corr ${item.correlation === null ? "n/a" : item.correlation.toFixed(2)}`}</strong></div>; })}</div></section>
       <section className="mw-deep-dive__context"><p className="mw-eyebrow">Social, news &amp; catalysts</p><p>{social?.status === "live" && social?.metrics ? `Social heat ${social.metrics.social_heat ?? "unavailable"}; ${social.metrics.posts_24h ?? "unavailable"} posts in 24h.` : "Coin-specific social context is unavailable or warming."}</p><p>{catalyst?.status === "live" && catalyst.summary ? catalyst.summary : "No verified catalyst summary is available for this symbol."}</p></section>

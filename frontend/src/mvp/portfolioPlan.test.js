@@ -20,4 +20,11 @@ describe("paper portfolio plan builder", () => {
     expect(plan.trim_ladder.map((rung) => rung.quantity)).toEqual([25, 25, 50]);
     expect(plan.move_stop_to_breakeven).toBe(true);
   });
+
+  it("previews an add with tokens and a new average entry", () => {
+    const plan = buildPaperPlan({ action: "buy", buySpendUsd: 100, holding: { quantity: 100, market_value_usd: 50, cost_basis: { average_price: 0.4 } }, levels: { current: 0.5, stop: 0.4, trim: 0.6 }, portfolioTotalUsd: 500 });
+    expect(plan.buy_tokens).toBe(200);
+    expect(plan.new_average_entry).toBeCloseTo(0.4666667, 6);
+    expect(plan.updated_portfolio_weight).toBeCloseTo(0.3, 6);
+  });
 });

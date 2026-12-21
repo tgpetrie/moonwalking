@@ -25,6 +25,7 @@ import {
   sortHoldingsByUrgency,
 } from "./portfolioRisk.js";
 import PortfolioDeepDiveDrawer from "./PortfolioDeepDiveDrawer.jsx";
+import { AddZoneReadout, CleanZoneRadar, RecentAlertsControls } from "./PortfolioCockpitExtensions.jsx";
 
 const moneyFormatter = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -145,12 +146,12 @@ function PortfolioRiskTable({ holdings, onOpen }) {
   const sorted = sortHoldingsByUrgency(holdings);
   return (
     <section className="mw-panel mw-risk-board" aria-label="Holdings urgency table">
-      <div className="mw-risk-board__heading"><div><p className="mw-eyebrow">Portfolio command center</p><h2>Holdings by urgency</h2></div><span>Stop → Support → Entry → Trim</span></div>
-      {sorted.length ? <div className="mw-risk-table-wrap"><table className="mw-risk-table"><thead><tr><th>Holding</th><th>Stop-to-trim range</th><th>State</th><th>Driver</th><th>Value at risk</th></tr></thead><tbody>
+      <div className="mw-risk-board__heading"><div><p className="mw-eyebrow">Portfolio command center</p><h2>Holdings by urgency</h2></div><span>Stop → Support → Add → Trim</span></div>
+      {sorted.length ? <div className="mw-risk-table-wrap"><table className="mw-risk-table"><thead><tr><th>Holding</th><th>Stop-to-trim range</th><th>State</th><th>Add / dip-buy</th><th>Driver</th><th>Value at risk</th></tr></thead><tbody>
         {sorted.map((holding) => {
           const state = holding.proximity_state || deriveProximityState(holding);
           const risk = portfolioRiskSummary([holding]).risk;
-          return <tr key={holding.account_id || holding.symbol} onClick={() => onOpen?.(holding.symbol)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen?.(holding.symbol); } }} tabIndex={0} className="mw-risk-table__row"><th scope="row"><strong>{holding.symbol}</strong><small>{money(holding.market_value_usd)}</small></th><td><RiskRangeGauge holding={holding} /></td><td><span className={`mw-risk-state is-${state.toLowerCase()}`}>{state.replaceAll("_", " ")}</span><span className={`mw-armed-badge ${normalizeRiskLevels(holding).armed ? "is-armed" : ""}`}>{normalizeRiskLevels(holding).armed ? "Armed" : "Unarmed"}</span></td><td className="mw-risk-driver">{driverSummary(holding, state)}</td><td>{money(risk)}</td></tr>;
+          return <tr key={holding.account_id || holding.symbol} onClick={() => onOpen?.(holding.symbol)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen?.(holding.symbol); } }} tabIndex={0} className="mw-risk-table__row"><th scope="row"><strong>{holding.symbol}</strong><small>{money(holding.market_value_usd)}</small></th><td><RiskRangeGauge holding={holding} /></td><td><span className={`mw-risk-state is-${state.toLowerCase()}`}>{state.replaceAll("_", " ")}</span><span className={`mw-armed-badge ${normalizeRiskLevels(holding).armed ? "is-armed" : ""}`}>{normalizeRiskLevels(holding).armed ? "Armed" : "Unarmed"}</span></td><td><AddZoneReadout holding={holding} compact /></td><td className="mw-risk-driver">{driverSummary(holding, state)}</td><td>{money(risk)}</td></tr>;
         })}
       </tbody></table></div> : <p className="mw-portfolio-empty-copy">No non-cash holdings are available.</p>}
     </section>
@@ -765,6 +766,8 @@ export default function PortfolioModePage() {
       <HoldingsBriefPanel />
       <PortfolioPulseBar holdings={displayedHoldings} summary={summary} marketContext={marketContext} />
       <PortfolioRiskTable holdings={displayedHoldings} onOpen={openHolding} />
+      <RecentAlertsControls holdings={displayedHoldings} />
+      <CleanZoneRadar />
 
       <section className="mw-portfolio-summary" aria-label="Portfolio summary">
         <article className="mw-panel mw-portfolio-stat"><span>Cash available</span><strong>{money(summary.cash_value_usd)}</strong><small>{cashHoldings.map((holding) => holding.symbol).join(" · ") || "No cash balance"}</small></article>

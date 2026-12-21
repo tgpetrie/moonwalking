@@ -23,6 +23,9 @@ export function buildPaperPlan({
   moveStopToBreakeven = false,
   feePct = 0.6,
   spreadPct = 0.1,
+  action = "exit",
+  buySpendUsd = 100,
+  portfolioTotalUsd = null,
   tickSize = 0.00000001,
   lotSize = 0.00000001,
 }) {
@@ -40,8 +43,13 @@ export function buildPaperPlan({
   const grossPnl = trimPrice !== null && entry !== null && sliceQuantity !== null ? (trimPrice - entry) * sliceQuantity : null;
   const netCash = trimPrice !== null && sliceQuantity !== null ? trimPrice * sliceQuantity - (cost || 0) : null;
   const ladder = trimMode === "ladder" ? trimRungs.map((pct) => ({ pct: Number(pct) || 0, quantity: roundToIncrement(quantity * (Number(pct) || 0) / 100, lotSize), price: trimPrice })) : [{ pct: Number(slicePct) || 0, quantity: sliceQuantity, price: trimPrice }];
+  const buyPrice = roundToIncrement(current, tickSize);
+  const buyTokens = action === "buy" && buyPrice ? roundToIncrement(Number(buySpendUsd || 0) / buyPrice, lotSize) : null;
+  const newAverageEntry = action === "buy" && buyTokens !== null && entry !== null && quantity > 0 ? ((entry * quantity) + (buyPrice * buyTokens)) / (quantity + buyTokens) : null;
+  const updatedWeight = action === "buy" && portfolioTotalUsd && buyPrice && buyTokens !== null ? ((Number(holding?.market_value_usd) || 0) + buyPrice * buyTokens) / portfolioTotalUsd : null;
   return {
     paper: true,
+    action,
     status: "preview",
     stop_mode: stopMode,
     stop_trigger_price: stopTrigger,
@@ -57,6 +65,11 @@ export function buildPaperPlan({
     net_cash_unlocked: netCash,
     realized_pnl: grossPnl === null ? null : grossPnl - (cost || 0),
     remaining_quantity: quantity - (sliceQuantity || 0),
+    buy_price: buyPrice,
+    buy_spend_usd: action === "buy" ? Number(buySpendUsd || 0) : null,
+    buy_tokens: buyTokens,
+    new_average_entry: newAverageEntry,
+    updated_portfolio_weight: updatedWeight,
   };
 }
 
