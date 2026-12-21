@@ -187,9 +187,14 @@ def classify(price: float, g: dict[str, Any]) -> str:
 
 def candidate(current: str, price: float, g: dict[str, Any]) -> str:
     """The state price points to, with hysteresis toward the neutral middle."""
-    c, r = RANK[current], RANK[classify(price, g)]
+    raw = classify(price, g)
+    c, r = RANK[current], RANK[raw]
     if r == c:
         return current
+    if raw in IMMEDIATE:
+        # A hit is a hit from any state: never soften it with hysteresis, even
+        # when price crosses the neutral middle in one tick (near trim -> stop).
+        return raw
     away = (c <= NEUTRAL and r < c) or (c >= NEUTRAL and r > c)
     if away:
         return STATES[r]

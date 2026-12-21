@@ -361,3 +361,51 @@ def test_first_sight_adopts_state_quietly_except_a_stop_hit(store):
     assert hp.load(store)["AMP"]["state"] == "NEAR_STOP"
     hit = [dict(symbol="ZZZ", price=AMP_STOP * 0.99, lines=g, tier="large")]
     assert [m["kind"] for m in hp.update(store, hit, 0)] == ["stop_hit"]
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        "TRIM_HIT",
+        "NEAR_TRIM",
+        "ABOVE_SUPPORT",
+        "TESTING_SUPPORT",
+        "BROKE_SUPPORT",
+        "NEAR_STOP",
+    ],
+)
+def test_stop_hit_confirms_on_tick_one_from_any_state(start):
+    g = _lines()
+    rec, move = hp.advance({"state": start}, AMP_STOP * 0.999, g, 1000)
+    assert rec["state"] == "STOP_HIT"
+    assert move == {"from": start, "to": "STOP_HIT", "kind": "stop_hit"}
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        "STOP_HIT",
+        "NEAR_STOP",
+        "BROKE_SUPPORT",
+        "TESTING_SUPPORT",
+        "ABOVE_SUPPORT",
+        "NEAR_TRIM",
+    ],
+)
+def test_trim_hit_confirms_on_tick_one_from_any_state(start):
+    g = _lines()
+    rec, move = hp.advance({"state": start}, g["trim"] * 1.001, g, 1000)
+    assert rec["state"] == "TRIM_HIT"
+    assert move == {"from": start, "to": "TRIM_HIT", "kind": "trim_hit"}
+
+
+def test_watch_sends_stop_hit_on_a_one_tick_crash_from_near_trim(store):
+    sender, tick = _watch(store, dict(AMP))
+    tick(1000, 0.0004530)  # first sight, above support
+    for t in range(1008, 1100, 8):
+        tick(t, 0.0004700)  # settles into near trim
+    assert hp.load(store)["AMP"]["state"] == "NEAR_TRIM"
+    sent_before = len(sender.sent)
+    tick(1108, AMP_STOP * 0.995)
+    assert len(sender.sent) == sent_before + 1
+    assert "at or below its stop" in sender.sent[-1]
