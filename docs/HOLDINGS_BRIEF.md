@@ -52,7 +52,126 @@ halve without changing the account much. Override with `MW_WATCH_LARGE_USD`,
 `MW_WATCH_LARGE_SHARE_PCT`, `MW_WATCH_MEDIUM_USD` and
 `MW_WATCH_MEDIUM_SHARE_PCT`.
 
-## What triggers an alert
+## Stop and trim alerts: structural states
+
+Since 2026-12-21 (`MW_WATCH_PROXIMITY_MODE=state`, the default) stop and trim
+alerts come from a per-coin **state**, not a flat % band, and a message goes
+out only when the state changes ([holding_proximity.py](../backend/holding_proximity.py)).
+
+```
+Stop hit < Near stop < Broke support < Testing support < Above support < Near trim < Trim hit
+```
+
+Every line is measured in the coin's hourly ATR (no ATR yet: 1% is assumed).
+When the support zone sits above the stop, the lines are also capped by the
+room between them (`gap = support_low − stop`), so the states never overlap:
+
+| State | Price is… |
+| --- | --- |
+| Stop hit | at or below the stop trigger |
+| Near stop | at or below stop + min(0.5 ATR, 0.45 gap). No zone above the stop: stop + 1.5 ATR (large) or 1.2 ATR (others) |
+| Broke support | at or below support_low − min(0.15 ATR, 0.25 gap) |
+| Testing support | at or below support_high + 0.5 ATR |
+| Near trim | at or above trim − 0.5 ATR |
+| Trim hit | at or above the first trim |
+
+Example (AMP, 2026-12-21 01:48): stop 0.00044658, support from 0.00044885,
+ATR 0.6%. Broke support starts at 0.00044845 and near stop at 0.00044760, so
+0.0004483 is **Broke support**, one message, instead of another "0.4% above
+its stop".
+
+**When a message is sent**
+
+| Move | Large | Medium | Small |
+| --- | --- | --- | --- |
+| into Broke support | urgent | yes | — |
+| into Near stop | urgent | — | — |
+| into Stop hit | urgent | urgent | urgent |
+| back above support after a break ("support held") | yes | — | — |
+| into Near trim | yes | yes | — |
+| into Trim hit | urgent | yes | yes |
+
+Testing support shows on the page only. Staying in a state never sends
+again: no repeat when 30 minutes pass and no "worse than the last alert"
+re-pings for distance. Re-entering the same state within the cooldown (30 min)
+stays quiet, so chop on a line cannot ping twice.
+
+- Stop hit and trim hit confirm on the first tick.
+- Every other change must be seen on at least two consecutive watch ticks
+  spanning 12 s (`MW_WATCH_STATE_HOLD_SECONDS`); with the 8 s watch that is
+  the third sample, about 16 s.
+- Moving back toward the middle (for example Near stop up to Broke support,
+  or reclaiming support) needs price to clear the line by 0.25 ATR.
+- The confirmed state is saved (`holding_proximity_state` table), so a
+  restart does not resend. A coin seen for the first time, including every
+  coin on the first run after deploy, adopts its current state quietly; only
+  a stop already hit is sent.
+- The owner page shows the confirmed state as `proximity_state` and colours
+  "near stop" from the same lines the watch uses.
+- `MW_WATCH_PROXIMITY_MODE=legacy` restores the flat bands below. The v1/v2
+  shadow comparison keeps recording with the flat bands so its numbers stay
+  comparable.
+
+Sharp moves and volume spikes are unchanged and described below.
+
+## What an alert message says
+
+Each holdings alert (`backend/holding_alert_context.py`) carries the level table
+and up to three lines of real context instead of the old "Why this alert" FAQ:
+
+- **Structure**: how the support zone behaved over the cached hourly candles,
+  e.g. "Support 0.000449–0.000450 tested 3 times in 50 h, held each time; price
+  is below it now". A touch is a run of hourly bars whose low reached the zone;
+  it held when the run's last close stayed at or above the zone low.
+- **Trend vs BTC**: the coin's 1 h and 24 h move next to BTC's, read as weaker,
+  in line or stronger (2-point gap).
+- **Catalyst**: the newest verified or corroborated report naming the coin in
+  the last hour, or "No verified news or vetted social catalyst in the last
+  hour". Unverified claims never reach Telegram.
+
+Candles come from the level cache the half-hourly brief already fills (it also
+warms BTC and ETH now); the watch never fetches candles. A missing input drops
+its line.
+
+Buttons under each alert:
+
+- **Open SYMBOL** goes to `https://bhabit.net/app/portfolio?focus=SYMBOL`. The
+  text link under the message goes there too.
+- **Snooze 1h / Snooze 4h** mutes that coin's alerts. Snoozed alerts are still
+  recorded (`SNOOZED`) and shown on the page. A snooze never mutes a stop hit
+  or a halted pair, and stop-hit messages have no Snooze button. Open snoozes
+  show as `watch.snoozes` on the owner payload.
+- Only presses from `MW_TELEGRAM_CHAT_ID` count, and only from the owner: in a
+  private chat that is the chat itself; in a group set
+  `MW_TELEGRAM_OWNER_USER_ID`. Anyone else gets "Not allowed". The server asks
+  Telegram for button presses only (`getUpdates` with `callback_query`), never
+  for ordinary messages.
+- Only one server may poll a bot token. Set `MW_TELEGRAM_BUTTONS=0` on any other
+  backend that shares the token (a dev backend on the PC), or Telegram answers
+  409 and the buttons stop working.
+
+## Correlated dips: one digest
+
+When three or more holdings enter a downside warning (`support_broken`,
+`near_stop`, `sharp_drop` or `stop_hit`) inside 15 minutes, the watch sends one
+**PORTFOLIO DIP** message instead of one per coin (`backend/holding_digest.py`):
+
+- It lists every coin in the window with its state, 15-minute move and distance
+  to the stop, plus BTC and ETH over 15 minutes and 1 hour and a one-line read:
+  "Market-wide: BTC is falling with your coins" or "BTC is flat: this is your
+  coins, not the market".
+- Further dips in the window edit that same message (an edit does not ping the
+  phone) and each coin's own message is held back (`DIGEST_BUNDLED`, linked by
+  `bundled_into_alert_id`; the coin's cooldown still starts).
+- A stop hit always goes out on its own as well, immediately. If every coin in
+  the window was a stop hit, no digest is added on top.
+- The first two coins are sent on their own: nothing can know a third is coming
+  without delaying them. The digest names them ("Already sent on its own").
+- The digest closes after 15 quiet minutes. It lives in memory, so a restart in
+  the middle of a sell-off starts a new count. The open digest shows as
+  `watch.dip_digest` on the owner `/api/holdings-brief` payload.
+
+## Legacy flat bands and the other triggers
 
 | Event | Large | Medium |
 | --- | --- | --- |
@@ -159,6 +278,13 @@ in the same chat.
 | `MW_WATCH_LARGE_USD` / `_SHARE_PCT` | `5000` / `10` | Large tier |
 | `MW_WATCH_MEDIUM_USD` / `_SHARE_PCT` | `500` / `2` | Medium tier |
 | `MW_WATCH_SENSITIVITY` | `1.0` | Scales every band and line |
+| `MW_WATCH_PROXIMITY_MODE` | `state` | `legacy` restores flat % stop/trim bands and timer repeats |
+| `MW_WATCH_STATE_HOLD_SECONDS` | `12` | How long a new state must hold (two ticks minimum) |
+| `MW_WATCH_DIGEST_ENABLED` | `1` | `0` sends every coin on its own again |
+| `MW_TELEGRAM_BUTTONS` | `1` | `0` drops Open/Snooze buttons and stops polling the bot for presses |
+| `MW_TELEGRAM_OWNER_USER_ID` | unset | Group chats only: the Telegram user id allowed to press Snooze |
+| `MW_WATCH_DIGEST_MIN_COINS` | `3` | Coins in the window that open a dip digest |
+| `MW_WATCH_DIGEST_WINDOW_SECONDS` | `900` | Rolling window for counting dips; the digest closes after this much quiet |
 | `MW_WATCH_COOLDOWN_SECONDS` | `1800` | Quiet time per coin and event |
 | `MW_WATCH_MAX_MINOR_PER_DAY` | `10` | Daily cap for minor alerts |
 | `MW_WATCH_MAX_URGENT_PER_HOUR` | `12` | Hourly ceiling for urgent alerts |

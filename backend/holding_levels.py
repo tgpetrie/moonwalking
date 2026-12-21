@@ -311,7 +311,13 @@ def compare(store, entries, prices, ratios, now, total, tape, history, sender):
             elif old and old[1] == "v2" and row["stop_trigger"] >= old[0] * 1.01:
                 moves.append(f"{s} {row['stop_trigger']:.8g}")
         for event in w.evaluate(
-            shadow, prices, tape=tape, now=now, total_usd=total, volume_ratios=adjusted
+            shadow,
+            prices,
+            tape=tape,
+            now=now,
+            total_usd=total,
+            volume_ratios=adjusted,
+            level_mode="legacy",  # keep the v1/v2 comparison on its original bands
         ):
             scope = "shadow:" + event["symbol"]
             args = (scope, event["kind"])

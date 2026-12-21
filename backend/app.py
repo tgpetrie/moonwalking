@@ -14052,6 +14052,17 @@ def get_holdings_brief():
             ],
             key=lambda e: -(e.get("value_usd") or 0),
         )
+        try:
+            import holding_proximity
+
+            confirmed = holding_proximity.load(store)
+        except Exception as exc:
+            holdings_watch.feed.warn("proximity read", exc)
+            confirmed = {}
+        for e in latest["entries"]:
+            record = confirmed.get(e["symbol"]) or {}
+            e["proximity_state"] = record.get("state")
+            e["proximity_since_ts"] = record.get("since_ts")
     brief_age = int(now - latest["created_ts"]) if latest else None
     brief_stale = brief_age is not None and brief_age > 2 * interval + 300
     recent = [
@@ -14102,6 +14113,8 @@ def get_holdings_brief():
                 "last_tick_ts": _HOLDINGS_WATCH_STATE.get("last_tick_ts"),
                 "cooldown_seconds": holdings_watch.cooldown_seconds(),
                 "sensitivity": holdings_watch.sensitivity(),
+                "dip_digest": holdings_watch.digest.snapshot(store),
+                "snoozes": holdings_watch.alert_context.active_snoozes(store, now),
                 "tiers": {
                     "large_usd": holdings_brief.env_float(
                         "MW_WATCH_LARGE_USD", holdings_brief.DEFAULT_LARGE_USD, 0, 1e9
@@ -14124,6 +14137,7 @@ def get_holdings_brief():
                 },
             },
             "thresholds": {
+                "proximity_mode": __import__("holding_proximity").mode(),
                 "near_stop_pct": {
                     t: r["near_stop_pct"] * holdings_watch.sensitivity()
                     for t, r in holdings_watch.TIER_RULES.items()
@@ -18173,6 +18187,14 @@ def _holdings_brief_cycle(now=None):
     now = float(now if now is not None else time.time())
     try:
         data, skipped = _holdings_brief_rows()
+        try:
+            # Alerts compare each coin with BTC; keep its hourly candles warm.
+            live = _live_price_map()
+            _gather_levels_for_symbols(
+                {s for s in ("BTC", "ETH") if live.get(s)}, live, fetch_cap=2
+            )
+        except Exception:
+            logging.warning("BTC/ETH candles for alert context unavailable")
         if skipped:
             result = {"skipped": skipped}
         else:
@@ -18317,8 +18339,39 @@ def _maybe_start_holdings_brief():
             t.daemon = True
             t.start()
             _HOLDINGS_BRIEF_THREAD = t
+            _start_holdings_buttons()
         except Exception as e:
             logging.warning(f"Failed to start holdings brief: {e}")
+
+
+def _holdings_cached_candles(symbol):
+    """1h candles the level cache already holds for ``symbol``; never fetches."""
+    with _LEVELS_CANDLE_LOCK:
+        cached = _LEVELS_CANDLE_CACHE.get(f"{str(symbol).upper()}-USD")
+        return list(cached.get("candles") or []) if cached else None
+
+
+def _holdings_button_press(data):
+    import holding_alert_context
+    import holdings_brief
+
+    return holding_alert_context.handle_callback(holdings_brief.get_store(), data)
+
+
+def _start_holdings_buttons():
+    """Owner-only Snooze buttons on holdings alerts (one poller per bot)."""
+    import holding_alert_context
+    import telegram_delivery
+
+    holding_alert_context.candle_source = _holdings_cached_candles
+    if os.environ.get("MW_TELEGRAM_BUTTONS", "1") != "1":
+        return
+    threading.Thread(
+        target=telegram_delivery.poll_callbacks,
+        args=(_holdings_button_press, _HOLDINGS_BRIEF_STOP),
+        name="mw-telegram-buttons",
+        daemon=True,
+    ).start()
 
 
 atexit.register(_HOLDINGS_BRIEF_STOP.set)

@@ -25,6 +25,12 @@ medium     >= $500 or >= 2% of portfolio     narrower bands, higher lines, "Head
 small      anything smaller                  page only, except a stop hit (urgent)
 =========  ===============================  ======================================
 
+Stop and trim alerts default to structural states from
+:mod:`holding_proximity`: one message per state change, never on a timer.
+The flat bands and repeats described here apply to ``MW_WATCH_PROXIMITY_MODE=
+legacy`` and, for sharp moves and volume, always. Three or more coins slipping
+inside 15 minutes fold into one digest message (:mod:`holding_digest`).
+
 Not spammy: one alert per coin and event, then a cooldown (30 minutes by
 default). Inside the cooldown a second message goes out only if the event got
 materially worse (severity up 50%: deeper below the stop, a bigger move, more
@@ -47,6 +53,9 @@ from typing import Any, Iterable
 import holdings_brief as hb
 import holding_levels as levels
 import holding_feed as feed
+import holding_proximity as proximity
+import holding_digest as digest
+import holding_alert_context as alert_context
 import context_enrichment as context
 from contextlib import closing
 
@@ -79,11 +88,13 @@ TIER_RULES: dict[str, dict[str, float] | None] = {
 KIND_ORDER = (
     "stop_hit",
     "near_stop",
+    "support_broken",
     "sharp_drop",
     "trim_hit",
     "near_trim",
     "sharp_rise",
     "volume_spike",
+    "support_held",
 )
 
 
@@ -106,7 +117,12 @@ def max_urgent_per_hour() -> int:
 def is_urgent(kind: str, tier: str) -> bool:
     if kind in ("stop_hit", "pair_halted"):
         return True
-    return tier == "large" and kind in {"near_stop", "trim_hit", "sharp_drop"}
+    return tier == "large" and kind in {
+        "near_stop",
+        "support_broken",
+        "trim_hit",
+        "sharp_drop",
+    }
 
 
 class PriceTape:
@@ -166,7 +182,7 @@ def move_threshold(
     return line / sens
 
 
-def position(entry, price, ts, now, total):
+def position(entry, price, ts, now, total, level_mode=None):
     from alert_state import evaluate_position_state
 
     tiers = [
@@ -184,7 +200,12 @@ def position(entry, price, ts, now, total):
         entry,
         quote,
         {},
-        dict(tiers=tiers, rules=TIER_RULES, sensitivity=sensitivity()),
+        dict(
+            tiers=tiers,
+            rules=TIER_RULES,
+            sensitivity=sensitivity(),
+            level_mode=level_mode or proximity.mode(),
+        ),
         now * 1000,
         dict(total_usd=total),
     )
@@ -198,9 +219,19 @@ def evaluate(
     now: float,
     total_usd: float | None = None,
     volume_ratios: dict[str, float] | None = None,
+    observations: list[dict[str, Any]] | None = None,
+    level_mode: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Events for this tick, most serious first. Pure apart from reading the tape."""
+    """Events for this tick, most serious first. Pure apart from reading the tape.
+
+    In ``state`` level mode (the default, see :mod:`holding_proximity`) stop and
+    trim events are not emitted here: each coin's price and lines are appended
+    to ``observations`` and the state tracker decides what changed. ``legacy``
+    keeps the flat % bands; the v2 shadow comparison still uses it.
+    """
     sens = sensitivity()
+    level_mode = level_mode or proximity.mode()
+    state_mode = level_mode == "state"
     volume_ratios = volume_ratios or {}
     events: list[dict[str, Any]] = []
     for entry in entries:
@@ -221,7 +252,7 @@ def evaluate(
             continue
         if not symbol or not price or price <= 0:
             continue
-        entry = position(entry, price, now, now, total_usd)
+        entry = position(entry, price, now, now, total_usd, level_mode)
         value, share, tier = entry["value_usd"], entry["share_pct"], entry["tier"]
         rule = TIER_RULES.get(tier)
         stop = entry.get("stop_trigger") if entry.get("available") else None
@@ -261,7 +292,25 @@ def evaluate(
         if entry["feed_state"] == "PAIR_HALTED":
             add("pair_halted", 1)
             continue
-        if stop and price <= stop:
+        if state_mode:
+            lines = entry.get("proximity_lines")
+            if observations is not None and lines:
+                observations.append(
+                    dict(symbol=symbol, price=price, lines=lines, tier=tier, base=base)
+                )
+            # A v2 breach follow-up is its own structural event.
+            if (
+                stop
+                and price <= stop
+                and entry.get("active_mode") == "v2"
+                and entry.get("episode_signal") == "continuation"
+            ):
+                add(
+                    "stop_hit",
+                    2.0 + (stop - price) / stop * 100.0,
+                    episode_signal="continuation",
+                )
+        elif stop and price <= stop:
             signal = (
                 entry.get("episode_signal")
                 if entry.get("active_mode") == "v2"
@@ -281,7 +330,9 @@ def evaluate(
             add("near_stop", (rule["near_stop_pct"] * sens) / max(stop_dist, 0.05))
         if not rule:
             continue  # small positions: stop hit only
-        if trim and price >= trim:
+        if state_mode:
+            pass
+        elif trim and price >= trim:
             add("trim_hit", 2.0 + (price - trim) / trim * 100.0)
         elif entry["near_trim"]:
             add("near_trim", (rule["near_trim_pct"] * sens) / max(trim_dist, 0.05))
@@ -316,17 +367,54 @@ def evaluate(
                 volume_line=round(rule["volume_x"] / sens, 2),
             )
 
+    return sort_events(events)
+
+
+def sort_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rank = {k: i for i, k in enumerate(KIND_ORDER)}
     tier_rank = {t: i for i, t in enumerate(hb.TIERS)}
-    events.sort(
+    return sorted(
+        events,
         key=lambda e: (
             not e["urgent"],
             tier_rank[e["tier"]],
             rank.get(e["kind"], -1),
             -(e["value_usd"] or 0),
-        )
+        ),
     )
-    return events
+
+
+def transition_events(
+    moves: list[dict[str, Any]], observations: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Alert events for confirmed state changes from :mod:`holding_proximity`."""
+    bases = {o["symbol"]: o for o in observations}
+    out = []
+    for move in moves:
+        obs = bases.get(move["symbol"])
+        if not obs:
+            continue
+        base, kind = obs["base"], move["kind"]
+        stop, price = base.get("stop"), base["price"]
+        severity = (
+            2.0 + (stop - price) / stop * 100.0 if kind == "stop_hit" and stop else 1.0
+        )
+        lines = obs["lines"]
+        out.append(
+            {
+                **base,
+                "support_low": lines.get("support_low") or base.get("support_low"),
+                "support_high": lines.get("support_high") or base.get("support_high"),
+                "lines": lines,
+                "kind": kind,
+                "severity": round(severity, 4),
+                "urgent": is_urgent(kind, base["tier"]),
+                "transition": True,
+                "state_from": move["from"],
+                "state_to": move["to"],
+            }
+        )
+    return out
 
 
 def _headline(event: dict[str, Any]) -> str:
@@ -342,6 +430,10 @@ def _headline(event: dict[str, Any]) -> str:
         return f"{s} reached its first trim"
     if kind == "near_trim":
         return f"{s} is {event['trim_dist']:.1f}% below its first trim"
+    if kind == "support_broken":
+        return f"{s} slipped below its support zone ({hb.fmt_price(event.get('support_low'))})"
+    if kind == "support_held":
+        return f"{s} reclaimed its support zone after breaking it"
     if kind in {"sharp_drop", "sharp_rise"}:
         verb = "fell" if kind == "sharp_drop" else "rose"
         return (
@@ -353,105 +445,15 @@ def _headline(event: dict[str, Any]) -> str:
     return f"{s} alert"
 
 
-def _tier_rule_text(tier: str) -> str:
-    if tier == "large":
-        usd = hb.env_float("MW_WATCH_LARGE_USD", hb.DEFAULT_LARGE_USD, 0, 1e9)
-        share = hb.env_float(
-            "MW_WATCH_LARGE_SHARE_PCT", hb.DEFAULT_LARGE_SHARE_PCT, 0, 100
-        )
-        return f"Large means at least {hb.fmt_usd(usd)} or {share:.0f}% of the portfolio, so it gets the widest warning bands."
-    if tier == "medium":
-        usd = hb.env_float("MW_WATCH_MEDIUM_USD", hb.DEFAULT_MEDIUM_USD, 0, 1e9)
-        share = hb.env_float(
-            "MW_WATCH_MEDIUM_SHARE_PCT", hb.DEFAULT_MEDIUM_SHARE_PCT, 0, 100
-        )
-        return (
-            f"Medium means at least {hb.fmt_usd(usd)} or {share:.0f}% of the portfolio."
-        )
-    return "Small positions only alert when the stop is hit."
-
-
-def explain(event: dict[str, Any]) -> list[str]:
-    """Plain-text reasons for an alert: which rule fired, why that line, where
-    the levels come from. Shown folded under the alert."""
-    tier = event["tier"]
-    rule = TIER_RULES.get(tier) or {}
-    sens = sensitivity()
-    kind = event["kind"]
-    s = event["symbol"]
-    out: list[str] = []
-    if kind == "stop_hit":
-        out.append(
-            f"Price {hb.fmt_price(event['price'])} is at or below the stop trigger {hb.fmt_price(event['stop'])}."
-        )
-    elif kind == "near_stop":
-        out.append(
-            f"Price is {event['stop_dist']:.1f}% above the stop. {tier.capitalize()} positions "
-            f"warn inside {rule['near_stop_pct'] * sens:.1f}% of it."
-        )
-    elif kind == "trim_hit":
-        out.append(
-            f"Price {hb.fmt_price(event['price'])} is at or above the first trim {hb.fmt_price(event['trim'])}."
-        )
-    elif kind == "near_trim":
-        out.append(
-            f"Price is {event['trim_dist']:.1f}% below the first trim. {tier.capitalize()} positions "
-            f"warn inside {rule['near_trim_pct'] * sens:.1f}% of it."
-        )
-    elif kind in {"sharp_drop", "sharp_rise"}:
-        minutes = event["window_minutes"]
-        moved = f"{s} moved {event['move_pct']:+.1f}% in {minutes} min; its alert line is {event['line_pct']:.1f}%."
-        out.append(moved)
-        atr = event.get("atr_pct")
-        if atr:
-            normal = atr * math.sqrt(minutes / 60.0)
-            out.append(
-                f"A normal {minutes}-min swing for {s} is about {normal:.1f}% (hourly ATR {atr:.1f}%). "
-                f"The line is {event['move_k']:g}× that, never below {event['move_floor']:.1f}%."
-            )
-        else:
-            out.append("No volatility history yet, so it uses a fixed line.")
-    elif kind == "volume_spike":
-        out.append(
-            f"Last hour's volume was {event['volume_ratio']:.1f}× the hour before. "
-            f"{tier.capitalize()} positions alert at {event['volume_line']:g}×."
-        )
-    size = hb.fmt_usd(event.get("value_usd"))
-    share = event.get("share_pct")
-    out.append(
-        f"Position: {size}"
-        + (f", {share:.0f}% of the portfolio. " if share is not None else ". ")
-        + _tier_rule_text(tier)
-    )
-    if event.get("stop") or event.get("trim"):
-        lo, hi = event.get("support_low"), event.get("support_high")
-        zone = (
-            f" Support zone {hb.fmt_price(lo)}–{hb.fmt_price(hi)}." if lo and hi else ""
-        )
-        atr = event.get("atr_pct")
-        vol = (
-            f" Hourly ATR {atr:.1f}%."
-            if atr and kind not in {"sharp_drop", "sharp_rise"}
-            else ""
-        )
-        out.append(
-            "Stop and trim come from BHABIT's sell-level formula, built from recent price "
-            f"structure and volatility.{zone}{vol}"
-        )
-    if kind == "stop_hit" and event.get("active_mode") == "v2":
-        out.append(
-            "During cooldown, the first limit breach or another half ATR decline can trigger a repeat."
-        )
-        return out
-    out.append(
-        f"The same alert for {s} stays quiet for {cooldown_seconds() // 60} min unless it gets 50% worse."
-    )
-    return out
-
-
-def format_message(event: dict[str, Any], *, escalation: bool = False) -> str:
+def format_message(
+    event: dict[str, Any],
+    *,
+    escalation: bool = False,
+    context_lines: list[str] | None = None,
+) -> str:
     """Telegram HTML, laid out to scan: alert level, what happened, the
-    position, an aligned block of levels, then the link and the caveat."""
+    position, an aligned block of levels, up to three lines of real context
+    (:mod:`holding_alert_context`), then the coin's link and the caveat."""
     tier = event["tier"]
     if event["kind"] == "pair_halted":
         return "🔴 " + _headline(event)
@@ -488,12 +490,19 @@ def format_message(event: dict[str, Any], *, escalation: bool = False) -> str:
         html.escape(size),
         "",
         f"<pre>{html.escape(table)}</pre>",
+    ]
+    if context_lines:
+        lines += [""] + ["• " + html.escape(line) for line in context_lines]
+    if event.get("transition") and event["kind"] != "stop_hit":
+        lines.append(
+            "<i>"
+            + html.escape(f"Sends again only when {event['symbol']}'s state changes.")
+            + "</i>"
+        )
+    lines += [
         "",
-        "<blockquote expandable><b>Why this alert</b>\n"
-        + "\n".join("• " + html.escape(reason) for reason in explain(event))
-        + "</blockquote>",
-        "",
-        f'<a href="{html.escape(hb.app_url())}">Open the Portfolio page →</a>',
+        f'<a href="{html.escape(alert_context.focus_url(event["symbol"]))}">'
+        f"Open {html.escape(event['symbol'])} on the Portfolio page →</a>",
         "<i>Sell-level formula, not proven to predict. Alert only: no orders placed.</i>",
     ]
     return "\n".join(lines)
@@ -593,13 +602,14 @@ def at_cap(store, urgent, now):
     return used >= (max_urgent_per_hour() if urgent else max_minor_per_day())
 
 
-def deliver(events, *, store, sender, now):
+def deliver(events, *, store, sender, now, market=None):
     results = []
     with store.delivery_lock:
         writable = flush(store, sender)
         recent = store.recent_dispatches
         while recent and recent[0][1] < now - 86400:
             recent.popleft()
+        queue = []
         for event in events:
             symbol, kind = event["symbol"], event["kind"]
             signal = event.get("episode_signal")
@@ -611,15 +621,53 @@ def deliver(events, *, store, sender, now):
                         last = dict(ts=t, severity=prior["severity"])
                     break
             if not signal and last and now - last["ts"] < cooldown_seconds():
-                if event["severity"] < last["severity"] * ESCALATION_FACTOR:
+                # A state change re-entering the same state soon after is chop.
+                if (
+                    event.get("transition")
+                    or event["severity"] < last["severity"] * ESCALATION_FACTOR
+                ):
                     continue
                 escalation = True
-            text = format_message(event, escalation=escalation)
-            receipt = None
-            bundle = optional(
-                "shock grouping", lambda: context.bundle(store, sender, event, now)
+            if kind not in alert_context.NEVER_SNOOZED and optional(
+                "snooze read", lambda: alert_context.snoozed_until(store, symbol, now)
+            ):
+                item = (event, now, "SNOOZED", None, None, escalation, "")
+                recent.append(item)
+                store.pending_alerts.append(item)
+                results.append(dict(symbol=symbol, kind=kind, delivery="SNOOZED"))
+                continue
+            queue.append((event, escalation))
+        held, digest_id = optional(
+            "dip digest",
+            lambda: digest.route(store, [e for e, _ in queue], now),
+            (set(), None),
+        )
+        for index, (event, escalation) in enumerate(queue):
+            symbol, kind = event["symbol"], event["kind"]
+            held_back = index in held
+            text = format_message(
+                event,
+                escalation=escalation,
+                context_lines=(
+                    None
+                    if held_back
+                    else optional(
+                        "alert context",
+                        lambda: alert_context.lines(store, event, market, now),
+                    )
+                ),
             )
-            if bundle:
+            receipt = None
+            bundle = (
+                digest_id
+                if index in held
+                else optional(
+                    "shock grouping", lambda: context.bundle(store, sender, event, now)
+                )
+            )
+            if index in held:
+                delivery = "DIGEST_BUNDLED"
+            elif bundle:
                 delivery = "SHOCK_BUNDLED"
             elif not sender.configured():
                 delivery = "skipped:not_configured"
@@ -638,10 +686,18 @@ def deliver(events, *, store, sender, now):
                         topic = (
                             "STOPS"
                             if kind
-                            in ("pair_halted", "stop_hit", "near_stop", "sharp_drop")
+                            in (
+                                "pair_halted",
+                                "stop_hit",
+                                "near_stop",
+                                "support_broken",
+                                "sharp_drop",
+                            )
                             else "TRIMS"
                         )
-                        ok, detail = sender.dispatch(text, topic)
+                        ok, detail = sender.dispatch(
+                            text, topic, markup=alert_context.buttons(event)
+                        )
                         receipt = sender.local.receipt
                     else:
                         ok, detail = sender.send_html(text)
@@ -660,6 +716,13 @@ def deliver(events, *, store, sender, now):
             if writable:
                 writable = flush(store, sender)
             results.append(dict(symbol=symbol, kind=kind, delivery=delivery))
+        if writable and store.pending_alerts:
+            flush(store, sender)  # snoozed alerts recorded above
+        sent = optional(
+            "dip digest send", lambda: digest.publish(store, sender, now, market)
+        )
+        if sent:
+            results.append(dict(symbol="PORTFOLIO", kind="dip_digest", delivery=sent))
     return results
 
 
@@ -668,6 +731,8 @@ class HoldingsWatcher:
 
     def __init__(self) -> None:
         self.tape = PriceTape()
+        # BTC and ETH for the dip digest's market read; an hour plus slack.
+        self.market = PriceTape(keep_seconds=3900)
 
     def tick(
         self,
@@ -680,6 +745,7 @@ class HoldingsWatcher:
         volume_ratios: dict[str, float] | None = None,
     ) -> dict[str, Any]:
 
+        raw_prices = dict(prices or {})
         latest = store.latest()
         if not latest or not latest["entries"]:
             return {
@@ -697,6 +763,9 @@ class HoldingsWatcher:
         ):
             return {"skipped": "prices_stale"}
         volume_ratios = dict(volume_ratios or {})
+        for symbol in digest.MARKET_SYMBOLS:
+            if raw_prices.get(symbol):
+                self.market.add(symbol, prices_ts or now, raw_prices[symbol])
         for entry in entries:
             price = prices.get(entry["symbol"])
             if price:
@@ -716,6 +785,7 @@ class HoldingsWatcher:
             ),
             (entries, volume_ratios),
         )
+        observations: list[dict[str, Any]] = []
         events = evaluate(
             entries,
             prices,
@@ -723,8 +793,22 @@ class HoldingsWatcher:
             now=now,
             total_usd=(latest.get("meta") or {}).get("portfolio_total_usd"),
             volume_ratios=volume_ratios,
+            observations=observations,
         )
-        sent = deliver(events, store=store, sender=sender, now=now)
+        if observations:
+            moves = optional(
+                "proximity state",
+                lambda: proximity.update(store, observations, now),
+                [],
+            )
+            events = sort_events(events + transition_events(moves, observations))
+        sent = deliver(
+            events,
+            store=store,
+            sender=sender,
+            now=now,
+            market=digest.market_context(self.market, now),
+        )
         return {"events": len(events), "recorded": sent}
 
 

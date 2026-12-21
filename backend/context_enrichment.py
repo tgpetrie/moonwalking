@@ -308,6 +308,10 @@ def enrich(store, sender, event, now, key, text, receipt):
         or event["kind"] not in ("sharp_drop", "sharp_rise", "volume_spike", "stop_hit")
     ):
         return
+    import holding_alert_context
+
+    # An edit without the keyboard would remove the Open/Snooze buttons.
+    markup = holding_alert_context.buttons(event)
     with closing(store._connect()) as db, db:
         eligible = db.execute(
             """SELECT affected_symbols_json,headline,source_urls_json
@@ -318,7 +322,9 @@ def enrich(store, sender, event, now, key, text, receipt):
         for row in eligible:
             if s in json.loads(row[0]):
                 why = "Related report: " + row[1] + " " + json.loads(row[2])[0]
-                if sender.dispatch(text + "\nWhy: " + html.escape(why), "", receipt)[0]:
+                if sender.dispatch(
+                    text + "\nWhy: " + html.escape(why), "", receipt, markup
+                )[0]:
                     db.execute(
                         """UPDATE unified_alerts SET why_context=?,why_status='ENRICHED',
                         source_urls_json=?,edited_at_ms=? WHERE alert_id=?""",
@@ -347,7 +353,7 @@ def enrich(store, sender, event, now, key, text, receipt):
         return
     if not wire_coverage():
         return
-    if sender.dispatch(text + "\nWhy: " + EMPTY, "", receipt)[0]:
+    if sender.dispatch(text + "\nWhy: " + EMPTY, "", receipt, markup)[0]:
         with closing(store._connect()) as db, db:
             db.execute(
                 "UPDATE unified_alerts SET why_context=?,why_status='NO_CATALYST',edited_at_ms=? WHERE alert_id=?",

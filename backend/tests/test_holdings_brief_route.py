@@ -223,6 +223,7 @@ def test_watch_tick_never_raises(monkeypatch):
 def test_watch_and_owner_route_share_live_bands(api, monkeypatch):
     import holdings_watch as watch
 
+    monkeypatch.setenv("MW_WATCH_PROXIMITY_MODE", "legacy")
     _sign_in(monkeypatch, owner=True)
     now = int(time.time())
     monkeypatch.setenv("MW_WATCH_SENSITIVITY", "2")
@@ -247,6 +248,50 @@ def test_watch_and_owner_route_share_live_bands(api, monkeypatch):
     assert row["tier"] == event["tier"] == "large"
     assert row["near_stop"] and event["kind"] == "near_stop"
     assert row["stop_distance_pct"] == -event["stop_dist"] == -4
+
+
+def test_watch_and_owner_route_share_state_lines(api, monkeypatch):
+    import holdings_watch as watch
+
+    monkeypatch.setenv("MW_WATCH_PROXIMITY_MODE", "state")
+    _sign_in(monkeypatch, owner=True)
+    now = int(time.time())
+    monkeypatch.setenv("MW_WATCH_SENSITIVITY", "2")
+    monkeypatch.setattr(
+        backend_app, "last_current_prices", dict(timestamp=now, data={"SOL-USD": 100})
+    )
+    entry = dict(
+        symbol="SOL",
+        quantity=60,
+        price=119,
+        stop_trigger=96,
+        first_trim=125,
+        atr_pct=2.0,
+        available=True,
+        tier="small",
+    )
+    api.store.record([entry], [], now=now - 900, meta={"portfolio_total_usd": 100000})
+    payload = api.get("/api/holdings-brief").get_json()
+    row = payload["snapshot"]["entries"][0]
+    observations = []
+    events = watch.evaluate(
+        [entry],
+        {"SOL": 100},
+        tape=watch.PriceTape(),
+        now=now,
+        total_usd=100000,
+        observations=observations,
+    )
+    assert events == []  # the state tracker, not the tick, sends level alerts
+    (obs,) = observations
+    assert obs["tier"] == row["tier"] == "large"
+    # no zone above the stop: large near-stop line = stop + 1.5 ATR x sensitivity
+    assert obs["lines"]["near_stop"] == pytest.approx(96 + 1.5 * 2.0 * 2)
+    assert row["proximity_lines"]["near_stop"] == pytest.approx(
+        obs["lines"]["near_stop"]
+    )
+    assert row["near_stop"] and row["proximity_raw"] == "NEAR_STOP"
+    assert payload["thresholds"]["proximity_mode"] == "state"
 
 
 @pytest.mark.parametrize(
