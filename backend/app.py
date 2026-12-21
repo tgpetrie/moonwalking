@@ -1468,7 +1468,9 @@ def portfolio_with_intel():
     stages = {}
     try:
         service = get_portfolio_service()
-        snapshot = service.snapshot(force=True) if force else service.snapshot_for_page()
+        snapshot = (
+            service.snapshot(force=True) if force else service.snapshot_for_page()
+        )
     except PortfolioModeError as exc:
         return jsonify({"error": str(exc)}), 503
     stages["snapshot"] = time.monotonic() - started

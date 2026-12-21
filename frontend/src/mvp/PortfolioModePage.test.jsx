@@ -85,6 +85,34 @@ describe("PortfolioModePage", () => {
     expect(screen.queryByText("Loading Coinbase portfolio")).not.toBeInTheDocument();
   });
 
+  it("keeps re-reading while the server still answers from the background", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const base = {
+      status: "live",
+      updated_at: "2026-07-18T01:00:00Z",
+      summary: { total_value_usd: 300, cash_value_usd: 0, open_order_count: 0 },
+      holdings: [],
+      open_orders: [],
+    };
+    fetchPortfolioIntel
+      .mockResolvedValueOnce({ ...base, cache: "background" })
+      .mockResolvedValueOnce({ ...base, cache: "background" })
+      .mockResolvedValue({ ...base, cache: "fresh" });
+    try {
+      render(<PortfolioModePage />);
+      expect(await screen.findByText(/refreshing in the background/)).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(20000);
+      await waitFor(() => expect(fetchPortfolioIntel).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(20000);
+      await waitFor(() => expect(fetchPortfolioIntel).toHaveBeenCalledTimes(3));
+      await waitFor(() => expect(screen.queryByText(/refreshing in the background/)).not.toBeInTheDocument());
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(fetchPortfolioIntel).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("renders portfolio truth and live BHABIT holding state", async () => {
     fetchPortfolioIntel.mockResolvedValue({
       status: "live",

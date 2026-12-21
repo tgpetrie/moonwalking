@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CoinPositioning from "../components/CoinPositioning.jsx";
 import HoldingsBriefPanel from "./HoldingsBriefPanel.jsx";
 import {
@@ -25,6 +25,10 @@ import {
 } from "./portfolioRisk.js";
 import PortfolioDeepDiveDrawer from "./PortfolioDeepDiveDrawer.jsx";
 import { AddZoneReadout, CleanZoneRadar, RecentAlertsControls } from "./PortfolioCockpitExtensions.jsx";
+
+const BACKGROUND_RETRY_MS = 20000;
+const BACKGROUND_RETRY_LIMIT = 6;
+
 
 const moneyFormatter = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -696,14 +700,23 @@ export default function PortfolioModePage() {
 
   useEffect(() => { load(); }, [load]);
 
-  // The server answered with its last load and is refreshing behind it; pick
-  // up the newer copy once, shortly after.
+  // The server answered with its last load and is refreshing behind it. Read
+  // again until a newer copy arrives, a bounded number of times (a slow
+  // refresh can outlast one 20 s wait).
   const servedFromBackground = portfolio?.cache === "background";
+  const backgroundRetries = useRef(0);
   useEffect(() => {
-    if (!servedFromBackground) return undefined;
-    const timer = window.setTimeout(() => load(), 20000);
+    if (!servedFromBackground) {
+      backgroundRetries.current = 0;
+      return undefined;
+    }
+    if (backgroundRetries.current >= BACKGROUND_RETRY_LIMIT) return undefined;
+    const timer = window.setTimeout(() => {
+      backgroundRetries.current += 1;
+      load();
+    }, BACKGROUND_RETRY_MS);
     return () => window.clearTimeout(timer);
-  }, [servedFromBackground, load]);
+  }, [portfolio, servedFromBackground, load]);
 
   const rankings = useMemo(() => indexLiveRankings(marketContext), [marketContext]);
   const holdings = Array.isArray(portfolio?.holdings) ? portfolio.holdings : [];

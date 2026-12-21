@@ -185,8 +185,16 @@ class BatchPriceClient(FakeCoinbaseClient):
     def list_products(self, product_ids):
         self.batch_calls.append(list(product_ids))
         if self.batch_fails:
-            raise portfolio_module.CoinbaseRequestError("Coinbase portfolio data is temporarily unavailable.")
-        return {"BTC-USD": {"product_id": "BTC-USD", "price": "150", "price_percentage_change_24h": "3.2"}}
+            raise portfolio_module.CoinbaseRequestError(
+                "Coinbase portfolio data is temporarily unavailable."
+            )
+        return {
+            "BTC-USD": {
+                "product_id": "BTC-USD",
+                "price": "150",
+                "price_percentage_change_24h": "3.2",
+            }
+        }
 
     def get_product(self, product_id):
         self.single_calls.append(product_id)
@@ -218,7 +226,12 @@ def test_list_products_sends_ids_in_chunks_of_100():
     class Recording(portfolio_module.CoinbaseAdvancedTradeClient):
         def get(self, path, *, params=None):
             calls.append((path, list(params["product_ids"]), params["limit"]))
-            return {"products": [{"product_id": pid, "price": "1"} for pid in params["product_ids"][:1]]}
+            return {
+                "products": [
+                    {"product_id": pid, "price": "1"}
+                    for pid in params["product_ids"][:1]
+                ]
+            }
 
     client = Recording("k", "s")
     ids = [f"C{i}-USD" for i in range(150)]

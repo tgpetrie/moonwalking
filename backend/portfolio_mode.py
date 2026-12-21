@@ -687,7 +687,10 @@ class PortfolioService:
                 target=run, name="portfolio-page-refresh", daemon=True
             )
             self._background_refresh = thread
-        thread.start()
+            # Started under _lock so no caller can see it published but not
+            # yet alive and start a second load. start() does not wait for
+            # run(), which takes _lock only from the new thread.
+            thread.start()
 
     def held_symbols(self, *, fetch: bool = False) -> set[str]:
         """Non-cash currencies currently held, as base symbols (e.g. {"BTC"}).
@@ -1269,7 +1272,9 @@ def portfolio_snapshot():
     force = str(request.args.get("refresh") or "").lower() in {"1", "true", "yes"}
     try:
         service = get_portfolio_service()
-        snapshot = service.snapshot(force=True) if force else service.snapshot_for_page()
+        snapshot = (
+            service.snapshot(force=True) if force else service.snapshot_for_page()
+        )
     except PortfolioModeError as error:
         return _error_payload(error)
 
