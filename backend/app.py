@@ -1445,7 +1445,13 @@ def _gather_levels_for_symbols(
 _PORTFOLIO_INTEL_CACHE: dict = {}
 _PORTFOLIO_INTEL_LOCK = threading.Lock()
 _PORTFOLIO_INTEL_BUILDING: dict = {}
+# Bumped by cost-basis edits: a build that started before the edit must not
+# publish its now-wrong P&L afterwards.
+_PORTFOLIO_INTEL_GENERATION: dict = {}
 _PORTFOLIO_INTEL_REBUILD_AFTER_S = 45.0
+# A build made from holdings the snapshot was still refreshing is redone as
+# soon as that Coinbase refresh (5-7 s) has had time to land.
+_PORTFOLIO_INTEL_STALE_SNAPSHOT_REBUILD_S = 10.0
 _PORTFOLIO_INTEL_MAX_AGE_S = 900.0
 
 
@@ -1456,6 +1462,8 @@ def _build_portfolio_intel(user, *, force=False):
 
     started = time.monotonic()
     stages = {}
+    with _PORTFOLIO_INTEL_LOCK:
+        generation = _PORTFOLIO_INTEL_GENERATION.get(user["id"], 0)
 
     def lap(name, mark):
         now = time.monotonic()
@@ -1548,9 +1556,26 @@ def _build_portfolio_intel(user, *, force=False):
         ", ".join(f"{name} {secs:.1f}s" for name, secs in stages.items()),
         snapshot.get("cache") or ("forced" if force else "loaded"),
     )
+    snapshot_cache = "background" if snapshot.get("cache") == "background" else ""
     with _PORTFOLIO_INTEL_LOCK:
-        _PORTFOLIO_INTEL_CACHE[user["id"]] = (time.monotonic(), enriched)
+        if _PORTFOLIO_INTEL_GENERATION.get(user["id"], 0) == generation:
+            _PORTFOLIO_INTEL_CACHE[user["id"]] = (
+                time.monotonic(),
+                enriched,
+                snapshot_cache,
+            )
+    enriched = dict(enriched)
+    enriched["_snapshot_cache"] = snapshot_cache
     return enriched
+
+
+def _forget_portfolio_intel(user_id):
+    """Drop the cached answer and stop running builds from publishing."""
+    with _PORTFOLIO_INTEL_LOCK:
+        _PORTFOLIO_INTEL_CACHE.pop(user_id, None)
+        _PORTFOLIO_INTEL_GENERATION[user_id] = (
+            _PORTFOLIO_INTEL_GENERATION.get(user_id, 0) + 1
+        )
 
 
 def _start_portfolio_intel_rebuild(user):
@@ -1607,15 +1632,20 @@ def portfolio_with_intel():
         with _PORTFOLIO_INTEL_LOCK:
             cached = _PORTFOLIO_INTEL_CACHE.get(user["id"])
         if cached is not None:
-            built_at, payload = cached
+            built_at, payload, snapshot_cache = cached
             age = time.monotonic() - built_at
             if age < _PORTFOLIO_INTEL_MAX_AGE_S:
-                if age >= _PORTFOLIO_INTEL_REBUILD_AFTER_S:
+                stale_holdings = snapshot_cache == "background"
+                if age >= _PORTFOLIO_INTEL_REBUILD_AFTER_S or (
+                    stale_holdings and age >= _PORTFOLIO_INTEL_STALE_SNAPSHOT_REBUILD_S
+                ):
                     _start_portfolio_intel_rebuild(user)
                 answer = dict(payload)
                 rebuilding = _portfolio_intel_rebuilding(user["id"])
                 # The page re-reads while this says "background".
-                answer["cache"] = "background" if rebuilding else "fresh"
+                answer["cache"] = (
+                    "background" if rebuilding or stale_holdings else "fresh"
+                )
                 answer["age_seconds"] = int(age)
                 logging.info(
                     "[Portfolio] intel served from a %.0fs-old build%s",
@@ -1629,7 +1659,11 @@ def portfolio_with_intel():
     except PortfolioModeError as exc:
         return jsonify({"error": str(exc)}), 503
     answer = dict(enriched)
-    answer["cache"] = "forced" if force else "fresh"
+    snapshot_cache = answer.pop("_snapshot_cache", "")
+    if force:
+        answer["cache"] = "forced"
+    else:
+        answer["cache"] = "background" if snapshot_cache == "background" else "fresh"
     answer["age_seconds"] = 0
     return jsonify(answer)
 
@@ -1716,8 +1750,7 @@ def portfolio_set_cost_basis():
     note = payload.get("note") or ""
 
     record = set_manual_cost_basis(user["id"], symbol, average_price, note)
-    with _PORTFOLIO_INTEL_LOCK:
-        _PORTFOLIO_INTEL_CACHE.pop(user["id"], None)
+    _forget_portfolio_intel(user["id"])
     if record is None:
         return (
             jsonify({"error": "A symbol and a positive average_price are required."}),
@@ -1736,8 +1769,7 @@ def portfolio_delete_cost_basis(symbol):
     from watchlist import delete_manual_cost_basis
 
     removed = delete_manual_cost_basis(user["id"], symbol)
-    with _PORTFOLIO_INTEL_LOCK:
-        _PORTFOLIO_INTEL_CACHE.pop(user["id"], None)
+    _forget_portfolio_intel(user["id"])
     return jsonify({"status": "deleted" if removed else "not_found", "symbol": symbol})
 
 

@@ -29,7 +29,13 @@ def intel(monkeypatch):
     monkeypatch.setattr(watchlist, "get_authenticated_user", lambda: dict(OWNER))
     monkeypatch.setattr(backend_app, "_PORTFOLIO_INTEL_CACHE", {})
     monkeypatch.setattr(backend_app, "_PORTFOLIO_INTEL_BUILDING", {})
-    state = {"builds": [], "release": threading.Event(), "block": False}
+    monkeypatch.setattr(backend_app, "_PORTFOLIO_INTEL_GENERATION", {})
+    state = {
+        "builds": [],
+        "release": threading.Event(),
+        "block": False,
+        "snapshot_cache": "",
+    }
     state["release"].set()
 
     def fake_build(user, *, force=False):
@@ -38,8 +44,12 @@ def intel(monkeypatch):
             assert state["release"].wait(5), "test never released the build"
         payload = {"holdings": [], "build": len(state["builds"])}
         with backend_app._PORTFOLIO_INTEL_LOCK:
-            backend_app._PORTFOLIO_INTEL_CACHE[user["id"]] = (clock(), payload)
-        return payload
+            backend_app._PORTFOLIO_INTEL_CACHE[user["id"]] = (
+                clock(),
+                payload,
+                state["snapshot_cache"],
+            )
+        return {**payload, "_snapshot_cache": state["snapshot_cache"]}
 
     monkeypatch.setattr(backend_app, "_build_portfolio_intel", fake_build)
     state["clock"] = clock
@@ -102,3 +112,54 @@ def test_other_members_never_get_the_owners_answer(intel, monkeypatch):
         lambda: {"id": 8, "email": "b@example.test"},
     )
     assert intel["client"].get("/api/portfolio/intel").status_code == 403
+
+
+def test_an_answer_built_on_refreshing_holdings_is_marked_and_redone(intel):
+    intel["snapshot_cache"] = "background"
+    first = _get(intel)
+    assert first["cache"] == "background"  # the page keeps re-reading
+    assert "_snapshot_cache" not in first
+    intel["snapshot_cache"] = ""
+    intel["clock"].now += backend_app._PORTFOLIO_INTEL_STALE_SNAPSHOT_REBUILD_S
+    _get(intel)
+    backend_app._PORTFOLIO_INTEL_BUILDING[OWNER["id"]].join(5)
+    newer = _get(intel)
+    assert newer["build"] == 2 and newer["cache"] == "fresh"
+
+
+def test_a_build_started_before_a_cost_basis_edit_never_publishes(monkeypatch):
+    import portfolio_mode
+
+    monkeypatch.setattr(backend_app, "_PORTFOLIO_INTEL_CACHE", {})
+    monkeypatch.setattr(backend_app, "_PORTFOLIO_INTEL_GENERATION", {})
+
+    class EditDuringBuild:
+        def snapshot_for_page(self):
+            # The owner saves a cost basis while this build is running.
+            backend_app._forget_portfolio_intel(OWNER["id"])
+            return {"holdings": [{"symbol": "BTC", "price_usd": 1.0}]}
+
+    monkeypatch.setattr(portfolio_mode, "get_portfolio_service", EditDuringBuild)
+    monkeypatch.setattr(watchlist, "get_manual_cost_basis", lambda _uid: {})
+    monkeypatch.setattr(watchlist, "sync_portfolio_to_watchlist", lambda *_a: None)
+    for name in (
+        "_gather_board_data_for_symbols",
+        "_gather_levels_for_symbols",
+        "_gather_positioning_for_symbols",
+    ):
+        monkeypatch.setattr(backend_app, name, lambda *_a, **_k: {})
+    monkeypatch.setattr(backend_app, "build_event_evolution", lambda _e: [])
+    monkeypatch.setattr(backend_app, "enrich_portfolio", lambda snap, **_k: dict(snap))
+
+    built = backend_app._build_portfolio_intel(dict(OWNER))
+    assert built["holdings"][0]["symbol"] == "BTC"  # the caller still gets it
+    assert OWNER["id"] not in backend_app._PORTFOLIO_INTEL_CACHE  # but it is not kept
+
+    class NoEdit:
+        def snapshot_for_page(self):
+            return {"holdings": [{"symbol": "ETH", "price_usd": 2.0}]}
+
+    monkeypatch.setattr(portfolio_mode, "get_portfolio_service", NoEdit)
+    backend_app._build_portfolio_intel(dict(OWNER))  # a build after the edit
+    _, kept, _ = backend_app._PORTFOLIO_INTEL_CACHE[OWNER["id"]]
+    assert kept["holdings"][0]["symbol"] == "ETH"
