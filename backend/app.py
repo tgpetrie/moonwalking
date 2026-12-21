@@ -1438,14 +1438,178 @@ def _gather_levels_for_symbols(
     return levels
 
 
+# The enriched answer costs ~55 s of CPU on the Mac (levels, positioning,
+# board and signal work for ~90 coins, competing with the live board), so a
+# page visit gets the last finished answer at once and one rebuild runs
+# behind it. Only ?refresh=1 or a cold cache waits.
+_PORTFOLIO_INTEL_CACHE: dict = {}
+_PORTFOLIO_INTEL_LOCK = threading.Lock()
+_PORTFOLIO_INTEL_BUILDING: dict = {}
+# Bumped by cost-basis edits: a build that started before the edit must not
+# publish its now-wrong P&L afterwards.
+_PORTFOLIO_INTEL_GENERATION: dict = {}
+_PORTFOLIO_INTEL_REBUILD_AFTER_S = 45.0
+# A build made from holdings the snapshot was still refreshing is redone as
+# soon as that Coinbase refresh (5-7 s) has had time to land.
+_PORTFOLIO_INTEL_STALE_SNAPSHOT_REBUILD_S = 10.0
+_PORTFOLIO_INTEL_MAX_AGE_S = 900.0
+
+
+def _build_portfolio_intel(user, *, force=False):
+    """Compute the enriched portfolio for ``user``. Raises PortfolioModeError."""
+    from portfolio_mode import get_portfolio_service
+    from watchlist import sync_portfolio_to_watchlist
+
+    started = time.monotonic()
+    stages = {}
+    with _PORTFOLIO_INTEL_LOCK:
+        generation = _PORTFOLIO_INTEL_GENERATION.get(user["id"], 0)
+
+    def lap(name, mark):
+        now = time.monotonic()
+        stages[name] = now - mark
+        return now
+
+    service = get_portfolio_service()
+    snapshot = service.snapshot(force=True) if force else service.snapshot_for_page()
+    mark = lap("snapshot", started)
+
+    # Overlay user-entered cost basis so holdings without Advanced Trade fills
+    # (transferred-in coins) still show P&L. Verified fills always win.
+    try:
+        from portfolio_mode import apply_manual_cost_basis
+        from watchlist import get_manual_cost_basis
+
+        manual_map = get_manual_cost_basis(user["id"])
+        if manual_map:
+            apply_manual_cost_basis(snapshot, manual_map)
+    except Exception:
+        logging.debug("[Portfolio] manual cost-basis overlay skipped", exc_info=True)
+    mark = lap("cost_basis", mark)
+
+    held_symbols = {
+        str(h.get("symbol") or h.get("currency") or "").upper()
+        for h in snapshot.get("holdings") or []
+        if not h.get("is_cash") and h.get("symbol")
+    }
+
+    try:
+        sync_result = sync_portfolio_to_watchlist(user["id"], held_symbols)
+    except Exception:
+        sync_result = None
+    mark = lap("watchlist_sync", mark)
+
+    board_data = _gather_board_data_for_symbols(held_symbols)
+    mark = lap("board", mark)
+
+    price_by_symbol = {
+        str(h.get("symbol") or "").upper(): h.get("price_usd")
+        for h in snapshot.get("holdings") or []
+        if not h.get("is_cash") and h.get("symbol")
+    }
+    try:
+        levels_data = _gather_levels_for_symbols(held_symbols, price_by_symbol)
+    except Exception:
+        logging.debug("[Portfolio] levels gather skipped", exc_info=True)
+        levels_data = {}
+    mark = lap("levels", mark)
+
+    change_by_symbol = {
+        str(h.get("symbol") or "").upper(): h.get("price_change_24h_pct")
+        for h in snapshot.get("holdings") or []
+        if not h.get("is_cash") and h.get("symbol")
+    }
+    try:
+        positioning_data = _gather_positioning_for_symbols(
+            held_symbols, change_by_symbol
+        )
+    except Exception:
+        logging.debug("[Portfolio] positioning gather skipped", exc_info=True)
+        positioning_data = {}
+    mark = lap("positioning", mark)
+
+    event_source = [
+        _ensure_alert_contract(dict(item))
+        for item in list(alerts_log_main)
+        if isinstance(item, dict)
+    ]
+    signals = build_event_evolution(event_source)
+    active_alerts = [
+        dict(item) for item in list(alerts_log_main) if isinstance(item, dict)
+    ]
+    mark = lap("signals", mark)
+
+    enriched = enrich_portfolio(
+        snapshot,
+        signals=signals,
+        active_alerts=active_alerts,
+        board_data=board_data,
+        levels_data=levels_data,
+        positioning_data=positioning_data,
+    )
+    lap("enrich", mark)
+    if sync_result:
+        enriched["watchlist_sync"] = sync_result
+    logging.info(
+        "[Portfolio] intel built in %.1fs (%s; snapshot cache=%s)",
+        time.monotonic() - started,
+        ", ".join(f"{name} {secs:.1f}s" for name, secs in stages.items()),
+        snapshot.get("cache") or ("forced" if force else "loaded"),
+    )
+    snapshot_cache = "background" if snapshot.get("cache") == "background" else ""
+    with _PORTFOLIO_INTEL_LOCK:
+        if _PORTFOLIO_INTEL_GENERATION.get(user["id"], 0) == generation:
+            _PORTFOLIO_INTEL_CACHE[user["id"]] = (
+                time.monotonic(),
+                enriched,
+                snapshot_cache,
+            )
+    enriched = dict(enriched)
+    enriched["_snapshot_cache"] = snapshot_cache
+    return enriched
+
+
+def _forget_portfolio_intel(user_id):
+    """Drop the cached answer and stop running builds from publishing."""
+    with _PORTFOLIO_INTEL_LOCK:
+        _PORTFOLIO_INTEL_CACHE.pop(user_id, None)
+        _PORTFOLIO_INTEL_GENERATION[user_id] = (
+            _PORTFOLIO_INTEL_GENERATION.get(user_id, 0) + 1
+        )
+
+
+def _start_portfolio_intel_rebuild(user):
+    """Start one background rebuild for this user unless one is running."""
+    with _PORTFOLIO_INTEL_LOCK:
+        running = _PORTFOLIO_INTEL_BUILDING.get(user["id"])
+        if running is not None and running.is_alive():
+            return
+
+        def run():
+            try:
+                _build_portfolio_intel(dict(user))
+            except Exception:
+                logging.warning("[Portfolio] background intel rebuild failed")
+
+        thread = threading.Thread(target=run, name="portfolio-intel", daemon=True)
+        _PORTFOLIO_INTEL_BUILDING[user["id"]] = thread
+        thread.start()
+
+
+def _portfolio_intel_rebuilding(user_id):
+    with _PORTFOLIO_INTEL_LOCK:
+        running = _PORTFOLIO_INTEL_BUILDING.get(user_id)
+        return running is not None and running.is_alive()
+
+
 @app.route("/api/portfolio/intel", methods=["GET"])
 def portfolio_with_intel():
     """Portfolio snapshot enriched with signal intelligence and order analysis."""
     if enrich_portfolio is None:
         return jsonify({"error": "Position intelligence module not available"}), 503
 
-    from portfolio_mode import get_portfolio_service, PortfolioModeError
-    from watchlist import get_authenticated_user, sync_portfolio_to_watchlist
+    from portfolio_mode import PortfolioModeError
+    from watchlist import get_authenticated_user
 
     user = get_authenticated_user()
     if not user:
@@ -1464,97 +1628,44 @@ def portfolio_with_intel():
         return jsonify({"error": "Portfolio access denied"}), 403
 
     force = str(request.args.get("refresh") or "").lower() in {"1", "true", "yes"}
-    started = time.monotonic()
-    stages = {}
+    if not force:
+        with _PORTFOLIO_INTEL_LOCK:
+            cached = _PORTFOLIO_INTEL_CACHE.get(user["id"])
+        if cached is not None:
+            built_at, payload, snapshot_cache = cached
+            age = time.monotonic() - built_at
+            if age < _PORTFOLIO_INTEL_MAX_AGE_S:
+                stale_holdings = snapshot_cache == "background"
+                if age >= _PORTFOLIO_INTEL_REBUILD_AFTER_S or (
+                    stale_holdings and age >= _PORTFOLIO_INTEL_STALE_SNAPSHOT_REBUILD_S
+                ):
+                    _start_portfolio_intel_rebuild(user)
+                answer = dict(payload)
+                rebuilding = _portfolio_intel_rebuilding(user["id"])
+                # The page re-reads while this says "background".
+                answer["cache"] = (
+                    "background" if rebuilding or stale_holdings else "fresh"
+                )
+                answer["age_seconds"] = int(age)
+                logging.info(
+                    "[Portfolio] intel served from a %.0fs-old build%s",
+                    age,
+                    " (rebuilding)" if rebuilding else "",
+                )
+                return jsonify(answer)
+
     try:
-        service = get_portfolio_service()
-        snapshot = (
-            service.snapshot(force=True) if force else service.snapshot_for_page()
-        )
+        enriched = _build_portfolio_intel(user, force=force)
     except PortfolioModeError as exc:
         return jsonify({"error": str(exc)}), 503
-    stages["snapshot"] = time.monotonic() - started
-
-    # Overlay user-entered cost basis so holdings without Advanced Trade fills
-    # (transferred-in coins) still show P&L. Verified fills always win.
-    try:
-        from portfolio_mode import apply_manual_cost_basis
-        from watchlist import get_manual_cost_basis
-
-        manual_map = get_manual_cost_basis(user["id"])
-        if manual_map:
-            apply_manual_cost_basis(snapshot, manual_map)
-    except Exception:
-        logging.debug("[Portfolio] manual cost-basis overlay skipped", exc_info=True)
-
-    held_symbols = {
-        str(h.get("symbol") or h.get("currency") or "").upper()
-        for h in snapshot.get("holdings") or []
-        if not h.get("is_cash") and h.get("symbol")
-    }
-
-    try:
-        sync_result = sync_portfolio_to_watchlist(user["id"], held_symbols)
-    except Exception:
-        sync_result = None
-
-    board_data = _gather_board_data_for_symbols(held_symbols)
-
-    price_by_symbol = {
-        str(h.get("symbol") or "").upper(): h.get("price_usd")
-        for h in snapshot.get("holdings") or []
-        if not h.get("is_cash") and h.get("symbol")
-    }
-    mark = time.monotonic()
-    try:
-        levels_data = _gather_levels_for_symbols(held_symbols, price_by_symbol)
-    except Exception:
-        logging.debug("[Portfolio] levels gather skipped", exc_info=True)
-        levels_data = {}
-    stages["levels"] = time.monotonic() - mark
-
-    change_by_symbol = {
-        str(h.get("symbol") or "").upper(): h.get("price_change_24h_pct")
-        for h in snapshot.get("holdings") or []
-        if not h.get("is_cash") and h.get("symbol")
-    }
-    mark = time.monotonic()
-    try:
-        positioning_data = _gather_positioning_for_symbols(
-            held_symbols, change_by_symbol
-        )
-    except Exception:
-        logging.debug("[Portfolio] positioning gather skipped", exc_info=True)
-        positioning_data = {}
-    stages["positioning"] = time.monotonic() - mark
-
-    event_source = [
-        _ensure_alert_contract(dict(item))
-        for item in list(alerts_log_main)
-        if isinstance(item, dict)
-    ]
-    signals = build_event_evolution(event_source)
-    active_alerts = [
-        dict(item) for item in list(alerts_log_main) if isinstance(item, dict)
-    ]
-
-    enriched = enrich_portfolio(
-        snapshot,
-        signals=signals,
-        active_alerts=active_alerts,
-        board_data=board_data,
-        levels_data=levels_data,
-        positioning_data=positioning_data,
-    )
-    if sync_result:
-        enriched["watchlist_sync"] = sync_result
-    logging.info(
-        "[Portfolio] intel served in %.1fs (%s; cache=%s)",
-        time.monotonic() - started,
-        ", ".join(f"{name} {secs:.1f}s" for name, secs in stages.items()),
-        snapshot.get("cache") or ("forced" if force else "loaded"),
-    )
-    return jsonify(enriched)
+    answer = dict(enriched)
+    snapshot_cache = answer.pop("_snapshot_cache", "")
+    if force:
+        answer["cache"] = "forced"
+    else:
+        answer["cache"] = "background" if snapshot_cache == "background" else "fresh"
+    answer["age_seconds"] = 0
+    return jsonify(answer)
 
 
 _LOCAL_DESK_OWNER_ID = -1  # Reserved for local paper state; account IDs are positive.
@@ -1639,6 +1750,7 @@ def portfolio_set_cost_basis():
     note = payload.get("note") or ""
 
     record = set_manual_cost_basis(user["id"], symbol, average_price, note)
+    _forget_portfolio_intel(user["id"])
     if record is None:
         return (
             jsonify({"error": "A symbol and a positive average_price are required."}),
@@ -1657,6 +1769,7 @@ def portfolio_delete_cost_basis(symbol):
     from watchlist import delete_manual_cost_basis
 
     removed = delete_manual_cost_basis(user["id"], symbol)
+    _forget_portfolio_intel(user["id"])
     return jsonify({"status": "deleted" if removed else "not_found", "symbol": symbol})
 
 

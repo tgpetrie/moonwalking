@@ -1,5 +1,18 @@
 # Moonwalking / BHABIT Handoff
 
+## Portfolio intel: last answer at once, rebuilt behind it — 2026-12-21
+
+Branch `claude/portfolio-intel-cache`. After PR 78 the Coinbase part took
+0.0 s, yet the owner's visit still took 55.3 s: levels 6.1 s, positioning
+7.4 s, and ~42 s in steps that were not timed (cost basis, watchlist sync,
+board, signals, enrich). `/api/portfolio/intel` now keeps the last enriched
+answer per user in memory; a visit gets it at once (`cache: "background"`
+while one rebuild runs, `age_seconds`), a rebuild starts when it is over 45 s
+old, answers over 15 min are never shown, and `?refresh=1` or a cold cache
+still waits. Cost-basis edits drop the cached answer. Each build logs
+`[Portfolio] intel built in …` with every step timed, so the slow step can be
+found and cut next.
+
 ## Portfolio page: last load at once, prices in one request — 2026-12-21
 
 Branch `claude/portfolio-fast-load`. The page waited ~94 s on the Mac: the
