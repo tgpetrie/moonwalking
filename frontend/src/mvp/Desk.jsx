@@ -38,7 +38,9 @@ export function Telemetry({ market, snapshot, brief, controls, onChange }) {
   }, [snapshot]);
   const ts = asOf || brief?.snapshot?.created_ts * 1000;
   const age = ts ? Math.max(0, Math.floor((now - ts) / 1000)) : null;
-  const cached = snapshot?.age_seconds != null || snapshot?.status === "stale" || brief?.freshness?.stale;
+  // Every /api/portfolio/intel answer carries age_seconds (0 when just
+  // built); "background" is the server saying it answered from a saved copy.
+  const cached = snapshot?.cache === "background" || snapshot?.status === "stale" || brief?.freshness?.stale;
   const live = !cached && age != null && (snapshot?.status === "live" || brief?.freshness?.stale === false);
   const paused = controls?.until > now;
   return <div className="desk-strip" aria-label="Market telemetry">
