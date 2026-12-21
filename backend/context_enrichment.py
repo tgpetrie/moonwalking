@@ -32,12 +32,18 @@ def links(urls):
     )[:5]
 
 
+def _cap_since(since_ts):
+    from holdings_brief import cap_since
+
+    return cap_since(since_ts)
+
+
 def external_urgent(store, now):
     with closing(store._connect()) as db:
         return db.execute(
             """SELECT count(*) FROM unified_alerts WHERE stream_type!='HOLDING'
             AND urgency='URGENT' AND sent_at_ms>?""",
-            (int((now - 3600) * 1000),),
+            (int(_cap_since(now - 3600) * 1000),),
         ).fetchone()[0]
 
 
@@ -99,7 +105,12 @@ def publish(
                     if score >= 80
                     else "stream_type!='HOLDING' AND urgency='MINOR'"
                 ),
-                (t - (3600000 if score >= 80 else 86400000),),
+                (
+                    int(
+                        _cap_since((t - (3600000 if score >= 80 else 86400000)) / 1000)
+                        * 1000
+                    ),
+                ),
             ).fetchone()[0]
             if count >= (12 if score >= 80 else 8):
                 reason = "HOURLY_URGENT_CAP" if score >= 80 else "DAILY_CAP"

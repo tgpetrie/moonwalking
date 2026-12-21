@@ -372,3 +372,36 @@ def test_old_database_gains_the_meta_column(tmp_path):
     conn.close()
     store = hb.HoldingsBriefStore(path)
     assert store.latest()["meta"] == {}
+
+
+def test_cap_reset_restarts_the_daily_count_without_removing_the_cap(
+    store, monkeypatch
+):
+    monkeypatch.setenv("MW_HOLDINGS_BRIEF_MAX_PER_DAY", "1")
+    sender = FakeSender()
+
+    def cycle(now, stop):
+        return hb.run_cycle(
+            store=store,
+            rows=[_row("SOL", 100, stop, 112, qty=60)],
+            sender=sender,
+            now=now,
+            total_usd=10_000,
+        )
+
+    cycle(1, 90)  # first sight: quiet baseline
+    assert cycle(2, 85)["delivery"] == "sent"
+    assert cycle(3, 80)["delivery"] == "skipped:daily_cap"
+    monkeypatch.setenv("MW_ALERT_CAP_RESET_TS", "4")
+    assert cycle(5, 75)["delivery"] == "sent"
+    assert cycle(6, 70)["delivery"] == "skipped:daily_cap"  # still capped
+    assert len(sender.sent) == 2
+    # The old rows are still there.
+    assert store.brief_sent_since(0) == 2
+
+
+def test_cap_since_ignores_a_bad_or_old_reset(monkeypatch):
+    monkeypatch.setenv("MW_ALERT_CAP_RESET_TS", "soon")
+    assert hb.cap_since(500) == 500
+    monkeypatch.setenv("MW_ALERT_CAP_RESET_TS", "100")
+    assert hb.cap_since(500) == 500 and hb.cap_since(50) == 100
