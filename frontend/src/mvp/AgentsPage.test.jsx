@@ -120,9 +120,10 @@ describe("AgentsPage", () => {
     render(<AgentsPage />);
     expect(await screen.findByText("No agent has run on this machine yet")).toBeInTheDocument();
     expect(screen.getByText("python scripts/run_local_agents.py")).toBeInTheDocument();
-    const card = screen.getByRole("article", { name: "Data Quality agent" });
-    expect(within(card).getByText("Never run")).toBeInTheDocument();
-    expect(within(card).getByText("Hasn't run on this machine yet")).toBeInTheDocument();
+    // Agents that never ran fold into one line instead of a row of empty cards.
+    expect(screen.queryByRole("article", { name: "Data Quality agent" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Not run on this machine yet: Data Quality, Audit Triage\./)).toBeInTheDocument();
+    expect(screen.getByText("0 of 2")).toBeInTheDocument();
   });
 
   it("shows each agent's state, and a failed run's error", async () => {
@@ -172,6 +173,8 @@ describe("AgentsPage", () => {
     ]);
     render(<AgentsPage />);
     const findings = await screen.findByRole("region", { name: "Findings" });
+    expect(within(findings).queryByText("Board snapshot is stale.")).not.toBeInTheDocument();
+    fireEvent.click(within(findings).getByRole("checkbox", { name: /include system checks/i }));
     expect(within(findings).queryByText("Old expired note.")).not.toBeInTheDocument();
 
     fireEvent.click(within(findings).getByRole("button", { name: "Warning" }));
@@ -179,8 +182,37 @@ describe("AgentsPage", () => {
     expect(within(findings).queryByText("gainers_1m is empty right now.")).not.toBeInTheDocument();
 
     fireEvent.click(within(findings).getByRole("button", { name: "All" }));
-    fireEvent.click(within(findings).getByRole("checkbox", { name: /show expired/i }));
+    fireEvent.click(within(findings).getByRole("checkbox", { name: /show older and expired/i }));
     expect(within(findings).getByText("Old expired note.")).toBeInTheDocument();
+  });
+
+  it("counts only coin cues as needing you, with a link to act on each", async () => {
+    mockApi(statusPayload([summary("portfolio_watch", "Portfolio Watch", "idle"), summary("data_quality", "Data Quality", "idle")]), [
+      obs(1, "portfolio_watch", "warning", "AMP is near its stop.", { kind: "holding_protection_watch", symbol: "AMP" }),
+      obs(2, "portfolio_watch", "info", "Some symbols do not have enough data for a risk plan yet.", { kind: "risk_plan_unavailable" }),
+      obs(3, "data_quality", "warning", "gainers_1m has rows without a usable current price."),
+      obs(4, "portfolio_watch", "warning", "AMP is near its stop.", { kind: "holding_protection_watch", symbol: "AMP", created_ts: NOW - 900 }),
+      obs(5, "portfolio_watch", "critical", "LINK broke support.", { kind: "holding_protection_watch", symbol: "LINK", created_ts: NOW - 27 * 86400 }),
+      obs(6, "cycle_strategist", "warning", "Trim ETH 25%.", { kind: "trade_proposal_trim", symbol: "ETH" }),
+    ]);
+    render(<AgentsPage />);
+    const needs = await screen.findByRole("region", { name: "Needs you" });
+    // The repeat of AMP collapses to one row; the 27-day-old LINK row and the
+    // app's own data checks do not count.
+    expect(within(needs).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(needs).getByRole("link", { name: "Open AMP in Portfolio" })).toHaveAttribute("href", "/app/portfolio?focus=AMP");
+    const stats = screen.getByRole("region", { name: "Agent summary" });
+    expect(within(stats).getByText("Needs you").nextSibling).toHaveTextContent("1");
+    expect(within(stats).getByText("System checks").nextSibling).toHaveTextContent("1");
+  });
+
+  it("says plainly when nothing needs you", async () => {
+    mockApi(statusPayload([summary("data_quality", "Data Quality", "idle")]), [
+      obs(1, "data_quality", "warning", "banner_1h_price has rows without a usable current price."),
+    ]);
+    render(<AgentsPage />);
+    const needs = await screen.findByRole("region", { name: "Needs you" });
+    expect(within(needs).getByText(/Nothing needs you right now/)).toBeInTheDocument();
   });
 
   it("groups audit findings and is explicit that they're identified, not tracked", async () => {
@@ -205,7 +237,7 @@ describe("AgentsPage", () => {
   it("still loads under StrictMode's double mount", async () => {
     mockApi(statusPayload(NEVER));
     render(<StrictMode><AgentsPage /></StrictMode>);
-    expect(await screen.findByRole("article", { name: "Data Quality agent" })).toBeInTheDocument();
+    expect(await screen.findByText(/Not run on this machine yet/)).toBeInTheDocument();
   });
 
   it("shows loading, not an empty ledger, before the first response", () => {
