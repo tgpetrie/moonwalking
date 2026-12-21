@@ -55,6 +55,22 @@ export function deriveProximityState(holding) {
   return hasZone || stop !== null || trim !== null ? "ABOVE_SUPPORT" : "UNAVAILABLE";
 }
 
+// A saved state can lag the price it is shown next to (the watch confirms
+// states over several readings; the portfolio price can be minutes old).
+// Never claim a level was hit when the displayed price says it was not.
+export function consistentProximityState(state, holding) {
+  if (!state) return undefined;
+  const upper = String(state).toUpperCase();
+  const { price, stop, trim } = normalizeRiskLevels(holding);
+  if (upper === "STOP_HIT" && (price === null || stop === null || price > stop)) {
+    return deriveProximityState(holding);
+  }
+  if (upper === "TRIM_HIT" && (price === null || trim === null || price < trim)) {
+    return deriveProximityState(holding);
+  }
+  return upper;
+}
+
 export function urgencyFor(holding) {
   const state = holding?.proximity_state || deriveProximityState(holding);
   const index = PROXIMITY_ORDER.indexOf(state);

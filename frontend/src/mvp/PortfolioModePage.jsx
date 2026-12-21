@@ -20,6 +20,7 @@ import {
   indexLiveRankings,
 } from "./portfolioSignals.js";
 import {
+  consistentProximityState,
   deriveProximityState,
   normalizeRiskLevels,
   portfolioRiskSummary,
@@ -178,7 +179,10 @@ function PortfolioRiskTable({ holdings, onOpen, focusedSymbol }) {
             <th scope="row"><div className="desk-asset"><CoinMark symbol={h.symbol} src={icons.get(h.symbol)} />
               <div>{h.symbol}<small>{h.allocation_pct != null ? percent(h.allocation_pct) : money(h.market_value_usd)}</small></div></div></th>
             <td>{unitPrice(levels.price)}<small className={signClass(h.price_change_24h_pct)}>{percent(h.price_change_24h_pct, { signed: true })}</small></td>
-            <td>{levels.stop == null ? "—" : unitPrice(levels.stop)}</td>
+            <td>{levels.stop == null ? "—" : unitPrice(levels.stop)}
+              {h.levels_stale_as_of !== undefined && levels.stop != null && <small className="desk-stale-levels"
+                title="These levels could not be recalculated this cycle and are carried over">
+                levels from {h.levels_stale_as_of ? dateTime(h.levels_stale_as_of * 1000) : "an earlier brief"}</small>}</td>
             <td>{levels.supportLow == null ? "—" : <>{unitPrice(levels.supportLow)}<small>– {unitPrice(levels.supportHigh)}</small></>}</td>
             <td>{levels.trim == null ? "—" : unitPrice(levels.trim)}</td>
             <td><RiskRangeGauge holding={h} /></td>
@@ -765,13 +769,17 @@ export default function PortfolioModePage({ owner }) {
     const row = brief?.snapshot?.entries?.find(entry => entry.symbol === holding.symbol);
     const quote = market?.quotes?.[holding.symbol] ?? market?.latest_by_symbol?.[holding.symbol];
     const levels = holding.risk_levels ?? holding.levels ?? {};
-    return {
+    // The brief carries the live feed price its status was judged against;
+    // show that one so the price and the status always agree.
+    const livePrice = row?.feed_state === "LIVE" ? finiteOrNull(row.price) : null;
+    const merged = {
       ...holding,
+      ...(livePrice !== null && { price_usd: livePrice }),
       volume_24h_usd: holding.volume_24h_usd ?? quote?.volume_24h_usd,
       volume_24h: holding.volume_24h ?? quote?.volume_24h,
       briefEntry: row, tier: row?.tier ?? holding.tier,
       ...(plan && { armed_plan: plan }),
-      proximity_state: (row?.proximity_state ?? holding.proximity_state)?.toUpperCase(),
+      levels_stale_as_of: row?.available && row?.stale ? row.as_of ?? null : undefined,
       risk_levels: row?.available ? {
         ...levels,
         stop: row.stop_trigger ?? levels.stop, trim: row.first_trim ?? levels.trim,
@@ -779,6 +787,8 @@ export default function PortfolioModePage({ owner }) {
         hourly_atr: row.atr ?? levels.hourly_atr, support_touches: row.support_touches ?? levels.support_touches,
       } : levels,
     };
+    merged.proximity_state = consistentProximityState(row?.proximity_state ?? holding.proximity_state, merged);
+    return merged;
   });
   const focusedHolding = displayedHoldings.find((holding) => String(holding.symbol || "").toUpperCase() === focusedSymbol) || null;
 

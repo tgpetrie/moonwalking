@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import PortfolioModePage from "./PortfolioModePage.jsx";
 import {
+  fetchHoldingsBrief,
   fetchPortfolioIntel,
   fetchPortfolioMarketContext,
   fetchCoinbaseOAuthStatus,
@@ -19,7 +20,7 @@ vi.mock("./portfolioApi.js", () => {
   return {
   PortfolioApiError,
   // The holdings brief is owner-only; these page tests run as a non-owner.
-  fetchHoldingsBrief: vi.fn(() => Promise.reject(new PortfolioApiError("forbidden", 403))),
+  fetchHoldingsBrief: vi.fn(),
   sendHoldingsBriefTest: vi.fn(),
   fetchPortfolioChart: vi.fn().mockResolvedValue({}),
   fetchCoinIntel: vi.fn().mockResolvedValue({}),
@@ -37,6 +38,7 @@ vi.mock("./portfolioApi.js", () => {
 describe("PortfolioModePage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    fetchHoldingsBrief.mockRejectedValue(Object.assign(new Error("forbidden"), { status: 403 }));
     fetchPortfolioMarketContext.mockResolvedValue({ live_rankings: [] });
     fetchCoinbaseOAuthStatus.mockResolvedValue({ connected: false });
   });
@@ -435,6 +437,106 @@ describe("PortfolioModePage", () => {
 
     expect(await screen.findByText(/positive average price/i)).toBeInTheDocument();
     expect(saveManualCostBasis).not.toHaveBeenCalled();
+  });
+});
+
+describe("PortfolioModePage owner table against the holdings brief", () => {
+  const solHolding = {
+    account_id: "sol-account",
+    symbol: "SOL",
+    name: "SOL Wallet",
+    quantity: 10,
+    market_value_usd: 1040,
+    allocation_pct: 100,
+    price_usd: 104,
+    is_cash: false,
+    cost_basis: { status: "complete", average_price: 80 },
+  };
+  const briefWith = (entry) => ({
+    status: "ok",
+    snapshot: { created_ts: 1_800_000_000, entries: [{ symbol: "SOL", available: true, tier: "large", ...entry }] },
+    freshness: { stale: false },
+    recent_changes: [],
+    recent_alerts: [],
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fetchPortfolioMarketContext.mockResolvedValue({ live_rankings: [] });
+    fetchCoinbaseOAuthStatus.mockResolvedValue({ connected: false });
+    fetchPortfolioIntel.mockResolvedValue({
+      status: "live",
+      updated_at: "2026-07-18T01:00:00Z",
+      summary: { total_value_usd: 1040, cash_value_usd: 0, open_order_count: 0 },
+      holdings: [solHolding],
+      open_orders: [],
+    });
+  });
+
+  const solRow = async () => (await screen.findByRole("button", { name: "Focus SOL" })).closest("tr");
+
+  it("marks carried-over levels with when they were last calculated", async () => {
+    fetchHoldingsBrief.mockResolvedValue(briefWith({
+      stale: true,
+      as_of: 1_800_000_000,
+      price: 104,
+      feed_state: "LIVE",
+      stop_trigger: 90,
+      first_trim: 120,
+      support_low: 95,
+      support_high: 98,
+    }));
+    render(<PortfolioModePage />);
+    const row = await solRow();
+    await waitFor(() => expect(row.textContent).toMatch(/levels from/i));
+    expect(row.querySelector(".desk-stale-levels")).not.toBeNull();
+  });
+
+  it("shows no stale note when the levels were recalculated this cycle", async () => {
+    fetchHoldingsBrief.mockResolvedValue(briefWith({
+      as_of: 1_800_000_000, price: 104, feed_state: "LIVE", stop_trigger: 90, first_trim: 120,
+    }));
+    render(<PortfolioModePage />);
+    const row = await solRow();
+    await waitFor(() => expect(row.textContent).toContain("$90"));
+    expect(row.textContent).not.toMatch(/levels from/i);
+  });
+
+  it("never shows Stop Hit next to a price still above the stop", async () => {
+    // The watch's saved state still says STOP_HIT, but the price has recovered.
+    fetchHoldingsBrief.mockResolvedValue(briefWith({
+      proximity_state: "STOP_HIT", price: 104, feed_state: "LIVE",
+      stop_trigger: 100, first_trim: 130, support_low: 101, support_high: 102,
+    }));
+    render(<PortfolioModePage />);
+    const row = await solRow();
+    await waitFor(() => expect(row.textContent).toContain("$100"));
+    expect(row.textContent).not.toMatch(/stop hit/i);
+  });
+
+  it("shows the brief's live price that its Stop Hit was judged against", async () => {
+    // The portfolio snapshot still has an older $104; the live feed is at $95, below the $100 stop.
+    fetchHoldingsBrief.mockResolvedValue(briefWith({
+      proximity_state: "STOP_HIT", price: 95, feed_state: "LIVE",
+      stop_trigger: 100, first_trim: 130, support_low: 101, support_high: 102,
+    }));
+    render(<PortfolioModePage />);
+    const row = await solRow();
+    await waitFor(() => expect(row.textContent).toMatch(/stop hit/i));
+    expect(row.textContent).toContain("$95");
+    expect(row.textContent).not.toContain("$104");
+  });
+
+  it("keeps the portfolio price when the brief's feed is stale", async () => {
+    fetchHoldingsBrief.mockResolvedValue(briefWith({
+      proximity_state: "STOP_HIT", price: 95, feed_state: "STALE_FEED",
+      stop_trigger: 100, first_trim: 130, support_low: 101, support_high: 102,
+    }));
+    render(<PortfolioModePage />);
+    const row = await solRow();
+    await waitFor(() => expect(row.textContent).toContain("$100"));
+    expect(row.textContent).toContain("$104");
+    expect(row.textContent).not.toMatch(/stop hit/i);
   });
 });
 

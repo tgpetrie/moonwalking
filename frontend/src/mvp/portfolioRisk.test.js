@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  consistentProximityState,
   deriveProximityState,
   dollarValueAtRisk,
   portfolioRiskSummary,
@@ -42,4 +43,28 @@ describe("portfolio risk view helpers", () => {
 
 it("keeps a narrow AMP support break reachable before near stop", () => {
   expect(deriveProximityState({ price_usd: 0.0004456, risk_levels: { stop: 0.000445, support_low: 0.000446, hourly_atr: 0.0000044 } })).toBe("BROKE_SUPPORT");
+});
+
+describe("consistentProximityState", () => {
+  const levels = { risk_levels: { stop: 90, trim: 120, support_low: 95, support_high: 98, hourly_atr: 1 } };
+
+  it("drops a saved STOP_HIT when the shown price is still above the stop", () => {
+    const state = consistentProximityState("stop_hit", { ...levels, price_usd: 104 });
+    expect(state).not.toBe("STOP_HIT");
+    expect(state).toBe("ABOVE_SUPPORT");
+  });
+
+  it("keeps STOP_HIT when the shown price is at or below the stop", () => {
+    expect(consistentProximityState("STOP_HIT", { ...levels, price_usd: 89 })).toBe("STOP_HIT");
+  });
+
+  it("does not claim a hit with no price to show", () => {
+    expect(consistentProximityState("STOP_HIT", { ...levels })).toBe("UNAVAILABLE");
+    expect(consistentProximityState("TRIM_HIT", { ...levels, price_usd: 110 })).toBe("ABOVE_SUPPORT");
+  });
+
+  it("passes other saved states through upper-cased", () => {
+    expect(consistentProximityState("near_stop", { ...levels, price_usd: 104 })).toBe("NEAR_STOP");
+    expect(consistentProximityState(null, { ...levels, price_usd: 104 })).toBeUndefined();
+  });
 });
