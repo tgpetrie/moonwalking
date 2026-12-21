@@ -1,5 +1,39 @@
 # Moonwalking / BHABIT Handoff
 
+## Holdings alerts, 3-layer plan: Slice 1 structural states — 2026-12-21
+
+Branch `Allen/bhabit-3-layer-alerts-026ce0`. Stop and trim alerts now come
+from a per-coin state (Above support, Testing support, Broke support, Near
+stop, Stop hit, Near trim, Trim hit) in `backend/holding_proximity.py`. A
+message goes out only on a state change, with ATR lines capped by the
+support-to-stop gap. See "Stop and trim alerts" in
+[docs/HOLDINGS_BRIEF.md](docs/HOLDINGS_BRIEF.md). Reason: on the Mac, AMP sent
+`near_stop` 33 times between 07:57 and 01:48 every 30 min at the same distance,
+and all coins together sent 98 `near_stop` in 48 h. There were no true duplicate
+sends: the extra rows are unsent v2 shadow observations.
+`MW_WATCH_PROXIMITY_MODE=legacy` reverts. Not deployed to the Mac.
+
+Slices 2 and 3 are on the same branch (PR 71), to deploy together with Codex's
+frontend PR once CI is green:
+
+- Slice 2, `backend/holding_digest.py`: the third holding to enter a downside
+  warning inside 15 min opens one PORTFOLIO DIP message with BTC/ETH 15m and 1h;
+  later dips edit it; stop hits still go out alone.
+- Slice 3, `backend/holding_alert_context.py`: alerts carry support-touch,
+  trend-vs-BTC and catalyst lines instead of the FAQ, link to
+  `/app/portfolio?focus=SYM`, and have Open / Snooze 1h / Snooze 4h buttons.
+  Presses are polled from Telegram (`getUpdates`, callback queries only) and
+  count only from the owner in `MW_TELEGRAM_CHAT_ID`. Only one server may poll
+  the bot: set `MW_TELEGRAM_BUTTONS=0` on the PC backend if it shares the token.
+
+Remaining slices, agreed with the user:
+4. Portfolio overview: pulse bar, urgency-sorted rows, Stop–Support–Price–Entry–Trim gauge.
+5. Coin drawer: chart with level lines, "why these levels", Intraday/Swing ATR toggle.
+6. Drawer context: trend, BTC/ETH correlation, social/catalysts, dollar impact.
+7. "Agree, Size & Arm", preview and saved armed plan only. Read the fee tier from
+   Coinbase `transaction_summary` or make it configurable; do not hardcode 0.15/0.30%.
+8. Live order placement behind a flag, only with the user's explicit sign-off.
+
 ## Slow long-only spot rules tested: none pass — 2026-12-17
 
 Three fixed rules (200-day trend, 55/20-day breakout, 4h pullback in a daily

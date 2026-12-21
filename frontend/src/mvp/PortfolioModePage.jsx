@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { formatPrice } from "../utils/format.js";
 import CoinPositioning from "../components/CoinPositioning.jsx";
+import HoldingsBriefPanel from "./HoldingsBriefPanel.jsx";
 import {
   fetchPortfolioIntel,
   fetchPortfolioMarketContext,
@@ -646,6 +647,8 @@ export default function PortfolioModePage() {
       </section>
 
       {state.error ? <p className="mw-auth-feedback mw-auth-feedback--error">{state.error.error}</p> : null}
+
+      <HoldingsBriefPanel />
 
       <section className="mw-portfolio-summary" aria-label="Portfolio summary">
         <article className="mw-panel mw-portfolio-stat is-primary"><span>Total portfolio</span><strong>{money(summary.total_value_usd)}</strong><small>{cryptoHoldings.length} crypto holdings</small></article>

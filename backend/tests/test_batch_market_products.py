@@ -194,6 +194,43 @@ def test_batch_can_be_switched_off(wire, monkeypatch):
     assert sorted(session.ticker_calls) == sorted(UNIVERSE)
 
 
+def test_held_coins_are_always_in_the_price_universe(wire, monkeypatch):
+    alts = [f"A{i:02d}-USD" for i in range(60)]
+    universe = ["BTC-USD", "ETH-USD"] + alts
+    session = _Session(batch_rows=[_batch_row(p, 1.0) for p in universe])
+    wire(session)
+    monkeypatch.setitem(backend_app.CONFIG, "PRICE_UNIVERSE_SAMPLE_SIZE", 30)
+    monkeypatch.setattr(
+        backend_app,
+        "_held_price_product_ids",
+        lambda: ["A57-USD", "A58-USD", "GONE-USD"],
+    )
+
+    for minute in range(5):  # whatever the rotation picks this minute
+        monkeypatch.setattr(backend_app, "_PRICE_LAST_SEEN_TS", {})
+        monkeypatch.setattr(backend_app.time, "time", lambda m=minute: 1e9 + 60 * m)
+        prices = backend_app.get_coinbase_prices()
+        assert {"A57", "A58"} <= set(prices)
+        assert "GONE" not in prices  # not an online USD product
+        assert len(prices) == 30
+
+
+def test_held_coins_are_never_trimmed_by_the_sample_limit(wire, monkeypatch):
+    held = [f"H{i:02d}-USD" for i in range(40)]
+    universe = ["BTC-USD", "ETH-USD"] + held + [f"X{i:02d}-USD" for i in range(20)]
+    session = _Session(batch_rows=[_batch_row(p, 1.0) for p in universe])
+    wire(session)
+    monkeypatch.setitem(backend_app.CONFIG, "PRICE_UNIVERSE_SAMPLE_SIZE", 30)
+    monkeypatch.setattr(backend_app, "_held_price_product_ids", lambda: held)
+    monkeypatch.setattr(backend_app, "_PRICE_LAST_SEEN_TS", {})
+
+    prices = backend_app.get_coinbase_prices()
+
+    assert {p.split("-")[0] for p in held} <= set(prices)
+    assert {"BTC", "ETH"} <= set(prices)
+    assert not any(s.startswith("X") for s in prices)  # no room left to rotate
+
+
 def test_parser_keeps_only_online_tradable_rows_and_never_volume(monkeypatch):
     rows = [
         _batch_row("BTC-USD", 58000),
