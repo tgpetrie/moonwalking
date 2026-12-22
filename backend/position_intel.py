@@ -415,7 +415,8 @@ def enrich_portfolio(
         "total_holdings": holding_count,
         "signal_coverage_pct": round(held_with_signals / denom * 100, 1),
         "read_coverage_pct": round(held_with_read / denom * 100, 1),
-        "outcome_db_size": signal_outcome_store.status().get("complete", 0),
+        # Not status(): its other counts scan the whole outcome table.
+        "outcome_db_size": signal_outcome_store.complete_count(),
     }
 
     return snapshot

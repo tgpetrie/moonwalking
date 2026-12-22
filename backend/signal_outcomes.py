@@ -576,6 +576,24 @@ class SignalOutcomeStore:
             span = int(max(0, int(row[3]) - int(row[2])) / 86400)
         return rows, periods, span
 
+    def complete_count(self) -> int:
+        """Finished outcome rows, counted from the (complete, started_ts) index.
+
+        status() also counts interrupted and research-only rows, and those
+        filters read the whole table: 34 s on the Mac's 1.7 GB store, most of
+        every portfolio intel build. A caller that only shows how many
+        outcomes exist uses this instead (0.01 s there).
+        """
+        conn = self._connect()
+        try:
+            return int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM signal_outcomes WHERE complete = 1"
+                ).fetchone()[0]
+            )
+        finally:
+            conn.close()
+
     def status(self) -> dict[str, Any]:
         conn = self._connect()
         try:
