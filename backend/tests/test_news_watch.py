@@ -343,3 +343,104 @@ def test_news_sender_has_its_own_switch(monkeypatch):
     assert td.sender.configured() is True
     assert nw.news_sender.configured() is False
     assert "MW_NEWS_TELEGRAM_ENABLED" in nw.news_sender.status()["missing"]
+
+
+class FlakySender(FakeSender):
+    def __init__(self, fail_times):
+        super().__init__()
+        self.fail_times = fail_times
+
+    def send_html(self, text):
+        if self.fail_times:
+            self.fail_times -= 1
+            return False, "http429"
+        return super().send_html(text)
+
+
+def test_opposite_decisions_and_different_coins_are_different_stories():
+    t = nw.tokens
+    assert not nw.same_story(
+        t("SEC approves spot Bitcoin ETF application"),
+        t("SEC rejects spot Solana ETF application"),
+    )
+    assert not nw.same_story(
+        t("SEC approves spot Bitcoin ETF application today"),
+        t("SEC approves spot Solana ETF application today"),
+    )
+    assert nw.same_story(
+        t("SEC approves spot Solana ETF application"),
+        t("SEC approves first spot Solana ETF application in historic move"),
+    )
+
+
+def test_held_coin_matches_by_name():
+    verdict = nw.classify("Solana exchange hacked", ["SOL"])
+    assert verdict["held"] == ["SOL"]
+
+
+def test_failed_delivery_is_retried(tmp_path):
+    net, watcher, store, _ = make(tmp_path)
+    sender = FlakySender(fail_times=1)
+    prime(net, watcher, store, sender)
+    net.set(FED, [("Federal Reserve issues FOMC statement", NOW + 100)])
+    first = watcher.tick(store=store, sender=sender, now=NOW + 120)
+    assert first["news"][0]["delivery"] == "failed:http429" and sender.sent == []
+    second = watcher.tick(store=store, sender=sender, now=NOW + 200)
+    assert second["news"][0]["delivery"] == "sent" and len(sender.sent) == 1
+    watcher.tick(store=store, sender=sender, now=NOW + 300)
+    assert len(sender.sent) == 1
+
+
+def test_restart_still_sends_the_urgent_follow_up(tmp_path):
+    net, watcher, store, sender = make(tmp_path)
+    store.record(
+        now=NOW - 600,
+        kind="news",
+        category="war",
+        urgent=False,
+        score=3.2,
+        title="Russia invades Moldova in overnight assault",
+        outlets=["BBC World"],
+        url=None,
+        delivery="sent",
+    )
+    prime(net, watcher, store, sender)
+    net.set(BBC, [("Russia invades Moldova in overnight assault", NOW + 100)])
+    net.set(
+        CNBC,
+        [("Russia invades Moldova in overnight assault, markets slide", NOW + 110)],
+    )
+    net.set(
+        CRYPTO,
+        [("Bitcoin falls as Russia invades Moldova in overnight assault", NOW + 120)],
+    )
+    result = watcher.tick(store=store, sender=sender, now=NOW + 200)
+    assert [r["delivery"] for r in result["news"]] == ["sent"]
+    assert "update" in sender.sent[0] and "URGENT" in sender.sent[0]
+
+
+def test_story_out_at_startup_stays_quiet_when_other_outlets_copy_it(tmp_path):
+    net, watcher, store, sender = make(tmp_path)
+    net.set(FED, [("Federal Reserve issues FOMC statement", NOW - 300)])
+    watcher.tick(store=store, sender=sender, now=NOW)
+    net.set(CNBC, [("Federal Reserve issues FOMC statement", NOW + 100)])
+    watcher.tick(store=store, sender=sender, now=NOW + 200)
+    assert sender.sent == []
+
+
+def test_expired_reports_do_not_corroborate_a_fresh_copy(tmp_path):
+    wg = nw.Source(
+        "watcherguru", "Watcher.Guru", "rss", "https://wg.test/feed", 1.2, 60
+    )
+    net, watcher, store, sender = make(tmp_path, sources=(wg, CNBC))
+    prime(net, watcher, store, sender)
+    later = NOW + 2 * 3600
+    title = "Houthis strike Saudi gas plant near Jeddah port"
+    assert (
+        nw.classify(title)["points"] * 1.2 + 0.8 >= nw.alert_line()
+    )  # would alert if fresh
+    net.set(wg, [("Houthis strike Saudi gas plant near Jeddah port", NOW + 100)])
+    watcher.tick(store=store, sender=sender, now=NOW + 120)
+    net.set(CNBC, [("Houthis strike Saudi gas plant near Jeddah port", later)])
+    result = watcher.tick(store=store, sender=sender, now=later + 30)
+    assert result["news"] == [] and sender.sent == []

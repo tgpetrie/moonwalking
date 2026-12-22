@@ -51,7 +51,8 @@ import threading
 import time
 from collections import deque
 from contextlib import contextmanager
-from dataclasses import dataclass
+from functools import lru_cache
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -384,6 +385,11 @@ INTENSITY = (
 COINBASE_RE = re.compile(r"\bcoinbase\b", re.I)
 
 
+@lru_cache(maxsize=32)
+def _held_universe(held: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
+    return cs.build_universe(held)
+
+
 def classify(title: str, held_symbols: Iterable[str] = ()) -> dict[str, Any] | None:
     """Best category and raw points for a headline, or ``None``."""
     text = title or ""
@@ -399,12 +405,15 @@ def classify(title: str, held_symbols: Iterable[str] = ()) -> dict[str, Any] | N
         return None
     category, points = best
     boost = sum(pts for regex, pts in INTENSITY if regex.search(text))
+    held_set = {str(s).upper() for s in held_symbols if s}
     held = [
         s
-        for s in held_symbols
-        if s
-        and re.search(r"(?<![A-Za-z0-9])\$?" + re.escape(s) + r"(?![A-Za-z0-9])", text)
+        for s in held_set
+        if re.search(r"(?<![A-Za-z0-9])\$?" + re.escape(s) + r"(?![A-Za-z0-9])", text)
     ]
+    if held_set:  # names too: "Solana exchange hacked" is about SOL
+        named = cs.match_symbols(text, _held_universe(tuple(sorted(held_set))))
+        held = sorted(set(held) | (named & held_set))
     if COINBASE_RE.search(text):
         boost += 0.8
     if held:
@@ -431,8 +440,55 @@ def tokens(title: str) -> frozenset[str]:
 def same_story(a: frozenset[str], b: frozenset[str]) -> bool:
     if not a or not b:
         return False
+    if _conflict(a, b):
+        return False
     shared = len(a & b)
-    return shared >= 4 or shared / len(a | b) >= 0.45
+    jaccard = shared / len(a | b)
+    return (shared >= 4 and jaccard >= 0.3) or jaccard >= 0.45
+
+
+# Opposite decisions, and different coins, are different stories even when the
+# rest of the headline matches ("SEC approves ... ETF" vs "SEC rejects ... ETF").
+_ACTIONS = (
+    {"approves", "approved", "approve", "approval"},
+    {"rejects", "rejected", "reject", "denies", "denied"},
+    {"cuts", "cut", "lowers", "lowered"},
+    {"hikes", "hike", "raises", "raised"},
+    {"holds", "keeps", "leaves", "pauses"},
+)
+_COINS = frozenset(
+    "bitcoin btc ether ethereum eth solana sol xrp cardano ada dogecoin doge litecoin ltc "
+    "avalanche avax chainlink link polkadot dot tron trx toncoin ton sui aptos".split()
+)
+_COIN_GROUPS = (
+    {"bitcoin", "btc"},
+    {"ether", "ethereum", "eth"},
+    {"solana", "sol"},
+    {"cardano", "ada"},
+    {"dogecoin", "doge"},
+    {"litecoin", "ltc"},
+    {"avalanche", "avax"},
+    {"chainlink", "link"},
+    {"polkadot", "dot"},
+    {"tron", "trx"},
+    {"toncoin", "ton"},
+)
+
+
+def _groups(words: frozenset[str], groups) -> set[int]:
+    return {i for i, group in enumerate(groups) if words & group}
+
+
+def _conflict(a: frozenset[str], b: frozenset[str]) -> bool:
+    for groups in (_ACTIONS, _COIN_GROUPS):
+        ga, gb = _groups(a, groups), _groups(b, groups)
+        if ga and gb and not (ga & gb):
+            return True
+    ca, cb = a & _COINS, b & _COINS
+    singles = {w for g in _COIN_GROUPS for w in g}
+    if ca - singles and cb - singles and not (ca & cb):
+        return True
+    return False
 
 
 @dataclass
@@ -451,12 +507,26 @@ class Story:
     alerted_urgent: bool = False
     followed_up: bool = False
     authority: str | None = None
+    seen_at: dict[str, float] = field(default_factory=dict)  # source key -> newest ts
+    failures: int = 0
 
-    def score(self) -> float:
-        weights = sorted(self.outlets.values(), reverse=True)
-        top = weights[0] if weights else 1.0
+    def fresh_outlets(self, now: float | None = None) -> dict[str, float]:
+        """Outlets whose report is still inside the freshness window."""
+        if now is None or not self.seen_at:
+            return dict(self.outlets)
+        limit = max_age_seconds()
+        return {
+            k: w
+            for k, w in self.outlets.items()
+            if now - self.seen_at.get(k, self.last_ts) <= limit
+        }
+
+    def score(self, now: float | None = None) -> float:
+        weights = sorted(self.fresh_outlets(now).values(), reverse=True)
+        if not weights:
+            return 0.0
         extra = min(len(weights) - 1, 3) * 0.8
-        return round(self.points * top + extra, 2)
+        return round(self.points * weights[0] + extra, 2)
 
 
 TOPICS: dict[str, str] = {
@@ -608,13 +678,17 @@ class NewsAlertStore:
             for row in rows
         ]
 
-    def recent_titles(self, since_ts: float) -> list[str]:
+    def recent_sent(self, since_ts: float) -> list[dict[str, Any]]:
+        """Delivered story alerts, for deduplication after a restart."""
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT title FROM news_alerts WHERE ts >= ? AND kind IN ('news', 'follow_up')",
+                "SELECT title, kind, urgent FROM news_alerts WHERE ts >= ? AND delivered = 1"
+                " AND kind IN ('news', 'follow_up')",
                 (int(since_ts),),
             ).fetchall()
-        return [row[0] for row in rows]
+        return [
+            {"title": row[0], "kind": row[1], "urgent": bool(row[2])} for row in rows
+        ]
 
 
 _STORE: NewsAlertStore | None = None
@@ -791,18 +865,22 @@ class NewsWatcher:
         first_time = source.key not in self.primed
         self.primed.add(source.key)
         for item in items:
-            item_id = f"{source.key}:{item.get('id') or item.get('title')}"
+            title = str(item.get("title") or "").strip()
+            base_id = f"{source.key}:{item.get('id') or title}"
+            # A revised headline at the same URL is classified again, but
+            # counted once for topic bursts.
+            item_id = f"{base_id}:{hash(title)}"
             if item_id in self.seen_ids:
                 continue
             self.seen_ids.add(item_id)
-            title = str(item.get("title") or "").strip()
+            new_item = base_id not in self.seen_ids
+            self.seen_ids.add(base_id)
             ts = float(item.get("ts") or now)
             fresh = now - ts <= max_age_seconds()
             if not title or not fresh:
                 continue
-            self._count_topics(title, source.key, ts)
-            if first_time:
-                continue  # only learn what is already out
+            if new_item:
+                self._count_topics(title, source.key, ts)
             verdict = classify(title, held)
             if not verdict:
                 continue
@@ -814,7 +892,13 @@ class NewsWatcher:
                 verdict["points"] = max(
                     verdict["points"], urgent_line() / source.weight + 0.01
                 )
-            self._merge(source, item, title, ts, verdict)
+            story = self._merge(source, item, title, ts, verdict)
+            if first_time and story.alerted_score is None:
+                # Only learn what is already out: later copies of this story
+                # from other outlets stay quiet too.
+                story.alerted_score = story.score(now)
+                story.alerted_urgent = True
+                story.followed_up = True
 
     def _merge(
         self,
@@ -823,20 +907,24 @@ class NewsWatcher:
         title: str,
         ts: float,
         verdict: dict[str, Any],
-    ) -> None:
+    ) -> "Story":
         words = tokens(title)
         for story in self.stories:
             if same_story(story.words, words):
+                if story.first_ts < ts - max_age_seconds():
+                    # the old report expired: lead with the fresh one
+                    story.title, story.url, story.first_ts = title, item.get("url"), ts
                 story.outlets[source.key] = max(
                     story.outlets.get(source.key, 0.0), source.weight
                 )
+                story.seen_at[source.key] = max(story.seen_at.get(source.key, 0.0), ts)
                 story.last_ts = max(story.last_ts, ts)
                 if verdict["points"] > story.points:
                     story.points = verdict["points"]
                     story.category = verdict["category"]
                 story.held = sorted(set(story.held) | set(verdict["held"]))
                 story.authority = story.authority or source.authority
-                return
+                return story
         self.stories.append(
             Story(
                 key=item.get("id") or title,
@@ -850,8 +938,10 @@ class NewsWatcher:
                 outlets={source.key: source.weight},
                 held=list(verdict["held"]),
                 authority=source.authority,
+                seen_at={source.key: ts},
             )
         )
+        return self.stories[-1]
 
     def _count_topics(self, title: str, source_key: str, ts: float) -> None:
         for name, pattern in {**TOPICS, **_extra_topics()}.items():
@@ -921,17 +1011,23 @@ class NewsWatcher:
         self, store: NewsAlertStore, sender: Any, now: float, dry_run: bool
     ) -> list[dict[str, Any]]:
         out = []
-        recent_sent = [tokens(t) for t in store.recent_titles(now - 86_400)]
-        for story in sorted(self.stories, key=lambda s: -s.score()):
-            score = story.score()
+        recent_sent = [
+            (tokens(row["title"]), row) for row in store.recent_sent(now - 86_400)
+        ]
+        for story in sorted(self.stories, key=lambda s: -s.score(now)):
+            score = story.score(now)
             urgent = score >= urgent_line()
             if story.alerted_score is None:
                 if score < alert_line():
                     continue
-                if any(same_story(story.words, words) for words in recent_sent):
-                    story.alerted_score = score  # sent before a restart
-                    story.alerted_urgent = urgent
-                    continue
+                prior = [
+                    row for words, row in recent_sent if same_story(story.words, words)
+                ]
+                if prior:  # sent before a restart: carry what was already delivered
+                    story.alerted_score = score
+                    story.alerted_urgent = any(row["urgent"] for row in prior)
+                    story.followed_up = any(row["kind"] == "follow_up" for row in prior)
+            if story.alerted_score is None:
                 kind, follow_up = "news", False
             elif urgent and not story.alerted_urgent and not story.followed_up:
                 kind, follow_up = "follow_up", True
@@ -971,6 +1067,20 @@ class NewsWatcher:
                     ),
                     dry_run=dry_run,
                 )
+            if delivery.startswith(("failed", "not_configured")):
+                # Nothing reached the chat: try again next poll, a few times,
+                # while the story is fresh.
+                story.failures += 1
+                if story.failures < 3:
+                    out.append(
+                        {
+                            "title": story.title,
+                            "score": score,
+                            "urgent": urgent,
+                            "delivery": delivery,
+                        }
+                    )
+                    continue
             story.alerted_score = score
             story.alerted_urgent = story.alerted_urgent or urgent
             story.followed_up = story.followed_up or follow_up
