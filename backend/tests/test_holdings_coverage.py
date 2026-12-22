@@ -206,3 +206,55 @@ def test_failed_coins_queue_behind_coins_with_data(monkeypatch):
 
     backend_app._gather_levels_for_symbols(symbols, prices, fetch_cap=2)
     assert sorted(fetched) == ["NEW", "OLD"]  # the failed coin waits its turn
+
+
+def _hourly_candles(newest_start, count=50, price=1.0):
+    """Coinbase order, newest first: [time, low, high, open, close, volume]."""
+    return [
+        [newest_start - i * 3600, price * 0.98, price * 1.02, price, price, 10.0]
+        for i in range(count)
+    ]
+
+
+def test_unpriced_holdings_get_no_levels_from_cached_candles(monkeypatch):
+    # The portfolio intel passes every held coin, priced or not. A delisted
+    # coin's last close must never stand in for its missing price.
+    now = backend_app.time.time()
+    candles = _hourly_candles(now - 7200)
+    monkeypatch.setattr(
+        backend_app,
+        "_LEVELS_CANDLE_CACHE",
+        {
+            "SOL-USD": {"candles": candles, "ts": now},
+            "OMNI-USD": {"candles": candles, "ts": now},
+            "EOS-USD": {"candles": candles, "ts": now},
+        },
+    )
+    fetched = _fetch_recorder(monkeypatch, {"SOL", "OMNI", "EOS"})
+
+    levels = backend_app._gather_levels_for_symbols(
+        {"SOL", "OMNI", "EOS"}, {"SOL": 1.0, "OMNI": None, "EOS": 0}
+    )
+
+    assert set(levels) == {"SOL"}
+    assert fetched == []
+
+
+def test_months_old_candles_give_no_levels(monkeypatch):
+    # Coinbase keeps serving a delisted product's last candles.
+    now = backend_app.time.time()
+    monkeypatch.setattr(
+        backend_app,
+        "_LEVELS_CANDLE_CACHE",
+        {
+            "OLD-USD": {"candles": _hourly_candles(now - 120 * 86400), "ts": now},
+            "NEW-USD": {"candles": _hourly_candles(now - 7200), "ts": now},
+        },
+    )
+    _fetch_recorder(monkeypatch, {"OLD", "NEW"})
+
+    levels = backend_app._gather_levels_for_symbols(
+        {"OLD", "NEW"}, {"OLD": 1.0, "NEW": 1.0}
+    )
+
+    assert set(levels) == {"NEW"}
