@@ -555,7 +555,7 @@ function HoldingCard({ holding, liveRow, onCostBasisChange }) {
     <article className="mw-panel mw-holding-card">
       <div className="mw-holding-card__topline">
         <div>
-          <span className="mw-holding-card__symbol">{holding.symbol}</span>
+          <span className="mw-holding-card__symbol"><CoinOpen symbol={holding.symbol} source="portfolio">{holding.symbol}</CoinOpen></span>
           <span className="mw-holding-card__name">{holding.name}</span>
         </div>
         <span className={`mw-holding-read is-${read.tone}`}>

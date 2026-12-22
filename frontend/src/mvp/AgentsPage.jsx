@@ -177,7 +177,7 @@ function FindingRow({ observation, label, expired }) {
       <div className="mw-finding__line">
         <SeverityChip severity={observation.severity} />
         <span className="mw-finding__agent">{label}</span>
-        {observation.symbol ? <span className="mw-finding__symbol">{observation.symbol}</span> : null}
+        {observation.symbol ? <span className="mw-finding__symbol"><CoinOpen symbol={observation.symbol} source="agents">{observation.symbol}</CoinOpen></span> : null}
         <span className="mw-finding__time" title={new Date(observation.created_ts * 1000).toLocaleString()}>
           {ago(observation.created_ts)}{expired ? " · expired" : ""}
         </span>
