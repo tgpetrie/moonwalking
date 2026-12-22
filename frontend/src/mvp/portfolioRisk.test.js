@@ -5,6 +5,7 @@ import {
   dollarValueAtRisk,
   portfolioRiskSummary,
   sortHoldingsByUrgency,
+  selectionTotal,
 } from "./portfolioRisk.js";
 
 const holding = (overrides = {}) => ({
@@ -66,5 +67,26 @@ describe("consistentProximityState", () => {
   it("passes other saved states through upper-cased", () => {
     expect(consistentProximityState("near_stop", { ...levels, price_usd: 104 })).toBe("NEAR_STOP");
     expect(consistentProximityState(null, { ...levels, price_usd: 104 })).toBeUndefined();
+  });
+});
+
+describe("selectionTotal", () => {
+  const rows = [
+    { symbol: "ZEC", market_value_usd: 100 },
+    { symbol: "ETH", market_value_usd: null },
+    { symbol: "SOL", market_value_usd: "25.5" },
+    { symbol: "XYZ", market_value_usd: "" },
+  ];
+
+  it("totals priced rows and counts unpriced ones instead of adding $0", () => {
+    expect(selectionTotal(rows, () => true)).toEqual({ count: 4, priced: 2, unpriced: 2, total: 125.5 });
+  });
+
+  it("gives no total when every selected row is unpriced", () => {
+    expect(selectionTotal(rows, (row) => row.symbol === "ETH")).toEqual({ count: 1, priced: 0, unpriced: 1, total: null });
+  });
+
+  it("is empty with nothing selected", () => {
+    expect(selectionTotal(rows, () => false)).toEqual({ count: 0, priced: 0, unpriced: 0, total: null });
   });
 });

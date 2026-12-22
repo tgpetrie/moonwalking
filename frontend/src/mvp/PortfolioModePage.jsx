@@ -24,6 +24,7 @@ import {
   deriveProximityState,
   normalizeRiskLevels,
   portfolioRiskSummary,
+  selectionTotal,
   sortHoldingsByUrgency,
 } from "./portfolioRisk.js";
 import PortfolioDeepDiveDrawer from "./PortfolioDeepDiveDrawer.jsx";
@@ -153,49 +154,52 @@ function PortfolioRiskTable({ holdings, onOpen, focusedSymbol }) {
     items.forEach(item => checked ? next.add(key(item)) : next.delete(key(item)));
     return next;
   });
-  const count = rows.filter(h => selected.has(key(h))).length;
+  const selection = selectionTotal(rows, h => selected.has(key(h)));
+  const count = selection.count;
   return (
     <section className="desk-book" aria-label="Holdings urgency table">
-      <table>
+      <table role="table" aria-label="Holdings by urgency">
         <colgroup><col style={{ width: 36 }} /><col style={{ width: "15%" }} />
           <col /><col /><col style={{ width: "14%" }} /><col /><col style={{ width: "17%" }} />
           <col style={{ width: "15%" }} /><col style={{ width: 72 }} /></colgroup>
-        <thead><tr>
-          <th><input type="checkbox" aria-label="Select visible holdings" disabled={!rows.length}
+        <thead role="rowgroup"><tr role="row">
+          <th role="columnheader"><label className="desk-select-all"><input type="checkbox" aria-label="Select visible holdings" disabled={!rows.length}
             ref={node => { if (node) node.indeterminate = count > 0 && count < rows.length; }}
-            checked={!!count && count === rows.length} onChange={e => select(rows, e.target.checked)} /></th>
-          <th>Asset</th><th>Price / 24h</th><th>Stop</th><th>Support zone</th><th>Trim</th>
-          <th>Stop → Support → Price → Trim</th><th>Status</th><th>Action</th>
+            checked={!!count && count === rows.length} onChange={e => select(rows, e.target.checked)} />
+            <span aria-hidden="true">Select all</span></label></th>
+          {["Asset", "Price / 24h", "Stop", "Support zone", "Trim", "Stop → Support → Price → Trim", "Status", "Action"]
+            .map(label => <th role="columnheader" key={label}>{label}</th>)}
         </tr></thead>
-        <tbody>{rows.map(h => {
+        <tbody role="rowgroup">{rows.map(h => {
           const state = h.proximity_state || deriveProximityState(h);
           const levels = normalizeRiskLevels(h);
           const label = state === "BROKE_SUPPORT" ? "Do Not Add" : state.toLowerCase().replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase());
           const checked = selected.has(key(h));
-          return <tr key={key(h)} aria-current={focusedSymbol === h.symbol.toUpperCase() || undefined}
+          return <tr role="row" key={key(h)} aria-current={focusedSymbol === h.symbol.toUpperCase() || undefined}
             data-checked={checked} onClick={() => onOpen(h.symbol)}>
-            <td onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${h.symbol}`}
+            <td role="cell" onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${h.symbol}`}
               checked={checked} onChange={e => select([h], e.target.checked)} /></td>
-            <th scope="row"><div className="desk-asset"><CoinMark symbol={h.symbol} src={icons.get(h.symbol)} />
+            <th role="rowheader" scope="row"><div className="desk-asset"><CoinMark symbol={h.symbol} src={icons.get(h.symbol)} />
               <div>{h.symbol}<small>{h.allocation_pct != null ? percent(h.allocation_pct) : money(h.market_value_usd)}</small></div></div></th>
-            <td>{unitPrice(levels.price)}<small className={signClass(h.price_change_24h_pct)}>{percent(h.price_change_24h_pct, { signed: true })}</small></td>
-            <td>{levels.stop == null ? "—" : unitPrice(levels.stop)}
+            <td role="cell">{unitPrice(levels.price)}<small className={signClass(h.price_change_24h_pct)}>{percent(h.price_change_24h_pct, { signed: true })}</small></td>
+            <td role="cell">{levels.stop == null ? "—" : unitPrice(levels.stop)}
               {h.levels_stale_as_of !== undefined && levels.stop != null && <small className="desk-stale-levels"
                 title="These levels could not be recalculated this cycle and are carried over">
                 levels from {h.levels_stale_as_of ? dateTime(h.levels_stale_as_of * 1000) : "an earlier brief"}</small>}</td>
-            <td>{levels.supportLow == null ? "—" : <>{unitPrice(levels.supportLow)}<small>– {unitPrice(levels.supportHigh)}</small></>}</td>
-            <td>{levels.trim == null ? "—" : unitPrice(levels.trim)}</td>
-            <td><RiskRangeGauge holding={h} /></td>
-            <td><span className={`mw-risk-state is-${state.toLowerCase()}`}>{label}{h.tier === "large" && ["NEAR_STOP", "STOP_HIT"].includes(state) ? " · Large" : ""}</span>
+            <td role="cell">{levels.supportLow == null ? "—" : <>{unitPrice(levels.supportLow)}<small>– {unitPrice(levels.supportHigh)}</small></>}</td>
+            <td role="cell">{levels.trim == null ? "—" : unitPrice(levels.trim)}</td>
+            <td role="cell"><RiskRangeGauge holding={h} /></td>
+            <td role="cell"><span className={`mw-risk-state is-${state.toLowerCase()}`}>{label}{h.tier === "large" && ["NEAR_STOP", "STOP_HIT"].includes(state) ? " · Large" : ""}</span>
               {levels.armed && <small>Paper armed</small>}</td>
-            <td><button className="desk-focus" aria-label={`Focus ${h.symbol}`} type="button"
+            <td role="cell"><button className="desk-focus" aria-label={`Focus ${h.symbol}`} type="button"
               onClick={e => { e.stopPropagation(); onOpen(h.symbol); }}>FOCUS</button></td>
           </tr>;
         })}</tbody>
       </table>
       {!rows.length && <p>No material holdings</p>}
       {(dust > 0 || count > 0) && <footer>{dust > 0 && <button onClick={() => setShowDust(!showDust)}>{showDust ? "Hide" : "Show"} dust ({dust})</button>}
-        {count > 0 && <span>{count} selected · {money(rows.reduce((sum,h) => selected.has(key(h)) ? sum + Number(h.market_value_usd || 0) : sum, 0))}</span>}</footer>}
+        {count > 0 && <span>{count} selected · {selection.total == null ? "—" : money(selection.total)}
+          {selection.unpriced > 0 && ` · ${selection.unpriced} unpriced excluded`}</span>}</footer>}
     </section>
   );
 }
@@ -838,7 +842,8 @@ export default function PortfolioModePage({ owner }) {
 
   return (
     <div className={`desk mw-portfolio-mode${focusedHolding ? " has-focus" : ""}`}>
-      <Telemetry controls={controls} onChange={setControls} market={marketContext} brief={brief} snapshot={portfolio} />
+      <Telemetry controls={controls} onChange={setControls} market={marketContext} brief={brief} snapshot={portfolio}
+        failing={Boolean(state.error && portfolio)} />
       <section className="desk-title">
         <div><h1>Portfolio Cockpit</h1>
           <span>{money(summary.total_value_usd)} total · {cryptoHoldings.length} assets · View only</span>

@@ -104,3 +104,22 @@ export function portfolioRiskSummary(holdings) {
     { risk: 0, byState: {} }
   );
 }
+
+// Total of the selected rows, counting only rows with a real market value.
+// An unpriced holding is not worth $0: it is left out and counted, and a
+// selection of unpriced holdings only has no total at all.
+export function selectionTotal(rows, isSelected) {
+  let count = 0;
+  let priced = 0;
+  let total = 0;
+  for (const row of rows || []) {
+    if (!isSelected(row)) continue;
+    count += 1;
+    const value = Number(row?.market_value_usd);
+    if (row?.market_value_usd != null && row.market_value_usd !== "" && Number.isFinite(value)) {
+      priced += 1;
+      total += value;
+    }
+  }
+  return { count, priced, unpriced: count - priced, total: priced ? total : null };
+}
