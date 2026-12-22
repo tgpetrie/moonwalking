@@ -14363,6 +14363,70 @@ def post_holdings_brief_test():
     return jsonify({"ok": ok, "detail": detail}), (200 if ok else 502)
 
 
+@app.get("/api/news-alerts")
+def get_news_alerts():
+    """News, macro and buzz alert status for the owner: sources, caps, recent alerts."""
+    import news_watch
+
+    _user, error = _holdings_brief_owner_or_error()
+    if error:
+        return error
+    store = news_watch.get_store()
+    now = time.time()
+    response = jsonify(
+        {
+            "enabled": os.environ.get("MW_NEWS_WATCH_ENABLED", "0") == "1",
+            "last_tick_ts": _NEWS_WATCH_STATE.get("last_tick_ts"),
+            "watch": news_watch.watcher.status(now),
+            "delivery": {
+                **news_watch.news_sender.status(),
+                "sent_last_24h": store.sent_since(now - 86_400, urgent=False),
+                "urgent_sent_last_hour": store.sent_since(now - 3600, urgent=True),
+                "buzz_sent_last_24h": store.sent_since(now - 86_400, kind="buzz"),
+            },
+            "recent_alerts": store.recent(30),
+            "methodology": {
+                "outcome_validated": False,
+                "note": "Keyword rules over public headlines; a filter, not a forecast. Alerts are messages only.",
+            },
+        }
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@app.post("/api/news-alerts/test")
+def post_news_alerts_test():
+    """Send one news-alert test message to the configured Telegram chat."""
+    import news_watch
+
+    _user, error = _holdings_brief_owner_or_error()
+    if error:
+        return error
+    if not request.is_json:
+        return jsonify({"ok": False, "detail": "json_required"}), 400
+    sender = news_watch.news_sender
+    if not sender.configured():
+        return jsonify({"ok": False, "detail": "not_configured"}), 409
+    store = news_watch.get_store()
+    now = time.time()
+    if store.sent_since(now - 3600, kind="test") >= 3:
+        return jsonify({"ok": False, "detail": "hourly_test_cap"}), 429
+    ok, detail = sender.send_test()
+    store.record(
+        now=now,
+        kind="test",
+        category="test",
+        urgent=False,
+        score=0,
+        title="test message",
+        outlets=[],
+        url=None,
+        delivery="sent" if ok else f"failed:{detail}",
+    )
+    return jsonify({"ok": ok, "detail": detail}), (200 if ok else 502)
+
+
 # EXISTING ENDPOINTS (Updated root to show new individual endpoints)
 
 
@@ -18610,6 +18674,83 @@ def _start_holdings_buttons():
 atexit.register(_HOLDINGS_BRIEF_STOP.set)
 
 
+# News, macro and buzz alerts: separate from the holdings watch, same bot.
+_NEWS_WATCH_THREAD = None
+_NEWS_WATCH_LOCK = threading.Lock()
+_NEWS_WATCH_STOP = threading.Event()
+_NEWS_WATCH_STATE = {"last_tick_ts": None, "last_result": None}
+
+
+def _news_watch_held_symbols():
+    """Base symbols of the owner's current holdings, to flag headlines about them."""
+    try:
+        import holdings_brief
+
+        latest = holdings_brief.get_store().latest()
+    except Exception:
+        return []
+    out = []
+    for entry in (latest or {}).get("entries") or []:
+        symbol = str(entry.get("symbol") or "").upper().split("-")[0]
+        if 2 <= len(symbol) <= 10:
+            out.append(symbol)
+    return out
+
+
+def _news_watch_tick(now=None):
+    """One poll of news, macro and buzz sources. Never raises."""
+    import news_watch
+
+    try:
+        result = news_watch.watcher.tick(
+            store=news_watch.get_store(),
+            sender=news_watch.news_sender,
+            held_symbols=_news_watch_held_symbols(),
+            now=now,
+        )
+    except Exception as exc:
+        logging.exception("News watch tick failed")
+        result = {"error": type(exc).__name__}
+    _NEWS_WATCH_STATE.update(last_tick_ts=int(time.time()), last_result=result)
+    sent = [r for r in (result.get("news") or []) + (result.get("buzz") or [])]
+    if sent:
+        logging.info("News watch: %s", sent)
+    return result
+
+
+def _news_watch_loop(stop_event):
+    import news_watch
+
+    if stop_event.wait(60):
+        return
+    every = news_watch.env_float("MW_NEWS_WATCH_INTERVAL_SECONDS", 60.0, 20.0, 1800.0)
+    while not stop_event.is_set():
+        _news_watch_tick()
+        stop_event.wait(every)
+
+
+def _maybe_start_news_watch():
+    global _NEWS_WATCH_THREAD
+    if os.environ.get("MW_NEWS_WATCH_ENABLED", "0") != "1":
+        return
+    with _NEWS_WATCH_LOCK:
+        if _NEWS_WATCH_THREAD is not None and _NEWS_WATCH_THREAD.is_alive():
+            return
+        try:
+            _NEWS_WATCH_STOP.clear()
+            t = threading.Thread(
+                target=_news_watch_loop, args=(_NEWS_WATCH_STOP,), name="mw-news-watch"
+            )
+            t.daemon = True
+            t.start()
+            _NEWS_WATCH_THREAD = t
+        except Exception as e:
+            logging.warning(f"Failed to start news watch: {e}")
+
+
+atexit.register(_NEWS_WATCH_STOP.set)
+
+
 # =============================================================================
 # BACKGROUND STARTUP (for `flask run`)
 # =============================================================================
@@ -18653,6 +18794,7 @@ def _mw_ensure_background_started():
     _maybe_start_alert_rules_scanner()
     _maybe_start_owner_portfolio_refresher()
     _maybe_start_holdings_brief()
+    _maybe_start_news_watch()
     _maybe_start_paper_loop_feed()
 
     with _MW_BG_LOCK:

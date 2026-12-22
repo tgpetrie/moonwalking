@@ -1,5 +1,17 @@
 # Moonwalking / BHABIT Handoff
 
+## News, macro and buzz Telegram alerts — 2026-12-20
+
+`claude/project-thread-gdti4k` adds `backend/news_watch.py`: Fed press feed,
+Watcher.Guru / Wu Blockchain Telegram previews, CNBC, BBC World, NPR Politics
+and three crypto outlets, scored by keyword category and merged across outlets,
+plus buzz (topic bursts, CoinGecko trending, Fear & Greed extremes). Same bot
+and chat as the holdings alerts, separate switch (`MW_NEWS_TELEGRAM_ENABLED`),
+caps and SQLite file. Owner endpoints `GET /api/news-alerts` and
+`POST /api/news-alerts/test`. Details, source freshness check and settings:
+[docs/NEWS_ALERTS.md](docs/NEWS_ALERTS.md). Full backend suite: 1753 passed,
+33 skipped. Not deployed to the Mac.
+
 ## Codex cockpit triage integrated onto main — 2026-12-21
 
 Merged `codex/bhabit-cockpit-triage` (4e30061e: Portfolio cockpit redesign,
