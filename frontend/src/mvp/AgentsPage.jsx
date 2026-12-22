@@ -326,7 +326,7 @@ export default function AgentsPage() {
 
   return (
     <div className="desk mw-agents">
-      <Telemetry controls={controls} onChange={setControls} market={market} snapshot={status} />
+      <Telemetry controls={controls} onChange={setControls} market={market} snapshot={status} failing={!!error} />
       <header className="desk-title">
         <div><p className="mw-eyebrow">Workspace / Agents</p><h1>Agents</h1>
           <span role="status">{needsYou.length} actionable · {error ? error + " Showing the last snapshot." : loading ? "Refreshing…" : "Updated " + ago(status.generated_ts)}</span>

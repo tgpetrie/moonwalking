@@ -8,7 +8,7 @@ import {
 import { DataProvider, useData } from "../context/DataContext.jsx";
 import { getBackendBase } from "../config/api.js";
 import { useCoinIconMap } from "../utils/coinIcons.js";
-import { DeskProvider } from "./Desk.jsx";
+import { DeskProvider, StatusChip, feedStatus } from "./Desk.jsx";
 import PortfolioModePage from "./PortfolioModePage.jsx";
 import PortfolioRiskBoard, { clearRiskBoardSnapshots } from "../components/PortfolioRiskBoard.jsx";
 import AgentsPage from "./AgentsPage.jsx";
@@ -19,6 +19,8 @@ import bhabitRabbitStencil from "../assets/brand/moon-rabbit-silhouette.svg";
 import PasswordField from "./PasswordField.jsx";
 import { Activity, Bot, ClipboardCheck, LayoutDashboard, ListChecks, LogOut, Pin, PinOff, Settings, ShieldAlert, UserRound, Wallet } from "lucide-react";
 import "../styles/mvp-shell.css";
+// Cockpit design layer for every member route; last so it wins the cascade.
+import "../styles/cockpit.css";
 
 const APP_DASHBOARD_PATH = "/app/dashboard";
 const APP_WATCHLISTS_PATH = "/app/watchlists";
@@ -421,21 +423,11 @@ function AssetLogo({ symbol, stock, iconUrl }) {
         `https://cdn.jsdelivr.net/gh/vadimmalykhin/binance-icons@master/crypto/${encodeURIComponent(symbol.toLowerCase())}.svg`,
         `https://cdn.jsdelivr.net/gh/spothq/cryptocurrency-icons@master/128/color/${encodeURIComponent(symbol.toLowerCase())}.png`,
       ];
-  return <div className="mw-coin-avatar" style={coinAccent(symbol)}>
+  return <div className="mw-coin-avatar">
     {attempt < sources.length ? <img src={sources[attempt]} alt={`${symbol} logo`} loading="lazy" onError={() => setAttempt((value) => value + 1)} /> : <span title="Logo unavailable">{symbol.slice(0, 2)}</span>}
   </div>;
 }
 
-
-function coinAccent(symbol) {
-  let hash = 0;
-  for (const char of String(symbol || "")) {
-    hash = (hash * 31 + char.charCodeAt(0)) % 360;
-  }
-  return {
-    background: `linear-gradient(135deg, hsl(${hash} 82% 62%), hsl(${(hash + 42) % 360} 78% 48%))`,
-  };
-}
 
 function formatRelativeTime(value) {
   if (!value) return "Just now";
@@ -1605,8 +1597,16 @@ export function WatchlistsPage({
           </div>
 
           <div className="mw-watchlist-marketbar">
-            <span>{marketStatus === "ready" ? "Live Coinbase ticks" : marketStatus === "loading" ? "Loading live ticks" : "Live ticks unavailable"}</span>
-            <strong>{visibleItems.filter((item) => marketBySymbol.has(normalizeMarketSymbol(item.itemKey))).length}/{visibleItems.length} matched</strong>
+            {(() => {
+              const matched = visibleItems.filter((item) => marketBySymbol.has(normalizeMarketSymbol(item.itemKey))).length;
+              return <>
+                <span>Coinbase ticks {marketStatus === "loading" && !matched
+                  ? "loading…"
+                  : <StatusChip status={feedStatus({ hasData: matched > 0, failing: marketStatus === "error" })}
+                    title={marketStatus === "error" ? "The tick feed is not updating; prices may be old" : undefined} />}</span>
+                <strong>{matched}/{visibleItems.length} matched</strong>
+              </>;
+            })()}
           </div>
 
           <div className="mw-watchlist-windows" role="group" aria-label="Price change period">

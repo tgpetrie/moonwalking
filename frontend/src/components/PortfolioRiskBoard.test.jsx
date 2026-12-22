@@ -76,17 +76,28 @@ describe("Portfolio Risk Board", () => {
     render(<PortfolioRiskBoard />);
     await screen.findByRole("article", { name: "BTC risk levels" });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/it may be stale/));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/levels from .*may be stale/));
+    // A failing refresh with older levels on screen is degraded, never live.
+    expect(screen.getByRole("status")).toHaveTextContent("DEGRADED");
+    expect(screen.getByRole("status")).not.toHaveTextContent("LIVE");
     expect(screen.getByRole("article", { name: "BTC risk levels" })).toBeInTheDocument();
     expect(board.mock.calls[1][0]).toContain("refresh=1");
   });
 
   it("shows the last snapshot from this tab at once while the new read loads", async () => {
-    sessionStorage.setItem("mw_risk_board_snapshot:guest", JSON.stringify(payload()));
+    sessionStorage.setItem("mw_risk_board_snapshot:guest", JSON.stringify(payload({ updated_at: Date.now() / 1000 - 120 })));
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     render(<PortfolioRiskBoard />);
     expect(screen.getByRole("article", { name: "BTC risk levels" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(/Updating/);
+    expect(screen.getByRole("status")).toHaveTextContent(/Showing levels from .*Updating/);
+    expect(screen.getByRole("status")).toHaveTextContent("CACHED 2m");
+  });
+
+  it("calls a saved snapshot past fifteen minutes stale", () => {
+    sessionStorage.setItem("mw_risk_board_snapshot:guest", JSON.stringify(payload({ updated_at: Date.now() / 1000 - 3600 })));
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<PortfolioRiskBoard />);
+    expect(screen.getByRole("status")).toHaveTextContent("STALE 1h");
   });
 
   it("never shows another account's snapshot", () => {

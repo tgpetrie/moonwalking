@@ -1,0 +1,212 @@
+/* ===== Cockpit design layer =====
+   One obsidian/amber system for every member route (Watchlists, Portfolio,
+   Risk Board, Scorecard, Agents, Settings) and the auth views. Loaded after
+   mvp-shell.css and desk.css. Amber is the interface accent; violet stays
+   only where it means "price down" (--signal-negative). */
+
+.mw-app {
+  /* Surface and elevation tiers, darkest to lightest. */
+  --cp-canvas: var(--surface-void, #050308);
+  --cp-rail: var(--mw-bg, #050308);
+  --cp-surface: color-mix(in srgb, var(--text-primary, #fff) 3.5%, var(--cp-canvas));
+  --cp-elevated: color-mix(in srgb, var(--text-primary, #fff) 6.5%, var(--cp-canvas));
+  --cp-drawer: var(--mw-bg-deep, #09050d);
+  --cp-hairline: var(--mw-line);
+  --cp-hairline-strong: color-mix(in srgb, var(--text-primary, #fff) 22%, transparent);
+  --cp-wash: color-mix(in srgb, var(--mw-signal) 9%, transparent);
+  --cp-accent-line: color-mix(in srgb, var(--mw-signal) 45%, transparent);
+  --cp-rail-w: 56px;
+  --cp-rail-open: 228px;
+  --cp-gutter: 36px;
+}
+
+/* ---- Shell: canvas, accent, numerals ---- */
+.mw-app .mw-member-shell {
+  --mw-accent: var(--mw-signal);
+  background: radial-gradient(ellipse 65% 500px at 12% 0, var(--cp-wash), transparent), var(--cp-canvas);
+  font-variant-numeric: tabular-nums;
+}
+.mw-app:has(.mw-member-shell) .mw-background-layer { background: var(--cp-canvas); }
+.mw-member-shell .mw-workspace > * { min-width: 0; }
+.mw-member-shell .mw-workspace { overflow-wrap: break-word; }
+
+/* ---- Navigation rail ----
+   A fixed 56px rail at every width. Hover or keyboard focus opens it to
+   228px over the page; the page keeps its column, so nothing reflows.
+   Pinning (wide screens only) gives the open sidebar its own column. */
+@media (min-width: 921px) {
+  .mw-app .mw-member-shell.is-rail { grid-template-columns: var(--cp-rail-w) minmax(0, 1fr); }
+}
+@media (max-width: 920px) {
+  .mw-app .mw-member-shell { grid-template-columns: var(--cp-rail-w) minmax(0, 1fr); }
+  .mw-member-shell > .mw-workspace { grid-column: 2; }
+  .mw-member-shell .mw-sidebar__pin { display: none; }
+}
+.mw-member-shell .mw-sidebar {
+  background: var(--cp-rail);
+  border-right: 1px solid var(--cp-hairline);
+  border-bottom: 0;
+}
+@media (min-width: 921px) {
+  .mw-member-shell.is-rail .mw-sidebar { width: var(--cp-rail-w); padding: 14px 6px; }
+  .mw-member-shell.is-rail .mw-sidebar:is(:hover, :focus-within) { width: var(--cp-rail-open); background: var(--cp-rail); }
+}
+@media (max-width: 920px) {
+  .mw-member-shell .mw-sidebar {
+    position: fixed; inset: 0 auto 0 0; z-index: 40; box-sizing: border-box;
+    width: var(--cp-rail-w); padding: 14px 6px; gap: 10px;
+    overflow: hidden auto; transition: width .16s ease, box-shadow .16s ease;
+  }
+  .mw-member-shell .mw-sidebar:is(:hover, :focus-within) {
+    width: min(var(--cp-rail-open), calc(100vw - 24px)); box-shadow: 18px 0 40px #00000073;
+  }
+  .mw-member-shell .mw-sidebar:not(:hover):not(:focus-within) :is(.mw-sidebar__label, .bh-brand__lockup, .mw-sidebar__meta) { display: none; }
+  .mw-member-shell .mw-sidebar:not(:hover):not(:focus-within) .mw-avatar { width: 40px; height: 40px; font-size: .8rem; box-shadow: none; }
+  .mw-member-shell .mw-sidebar__link { padding: 10px 11px; box-sizing: border-box; }
+  .mw-member-shell .mw-sidebar .mw-sidebar__brand img,
+  .mw-member-shell .mw-sidebar .mw-sidebar__brand svg { max-width: 40px; }
+}
+@media (prefers-reduced-motion: reduce) { .mw-member-shell .mw-sidebar { transition: none; } }
+@media (max-width: 720px) {
+  .mw-member-shell .mw-workspace { padding: 16px 12px 32px; }
+}
+
+/* ---- Surfaces: hairline borders, no glass or glow ---- */
+.mw-member-shell :is(.mw-panel, .mw-surface, .mw-hero-stat) {
+  background: var(--cp-surface);
+  border: 1px solid var(--cp-hairline);
+  border-radius: var(--r-3);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.mw-member-shell :is(.mw-panel, .mw-surface) :is(.mw-panel, .mw-watchlist-chip, .mw-featured-card, .mw-action-card, .mw-session-item, .mw-watchlist-asset),
+.mw-member-shell :is(.mw-watchlist-chip, .mw-featured-card, .mw-action-card) {
+  background: var(--cp-elevated);
+  border: 1px solid var(--cp-hairline);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.mw-member-shell .mw-member-header { backdrop-filter: none; }
+.mw-member-shell :is(.mw-portfolio-command, .mw-panel--hero) { background: var(--cp-surface); }
+.mw-member-shell .mw-deep-dive,
+.mw-member-shell [role="dialog"] {
+  max-width: 100vw;
+  background: var(--cp-drawer);
+  border-left: 1px solid var(--cp-hairline);
+  box-sizing: border-box;
+}
+
+/* ---- Interface accents: amber, not violet ---- */
+.mw-member-shell :is(.mw-eyebrow, .mw-surface__eyebrow, .prb-eyebrow) { color: var(--mw-muted); }
+.mw-member-shell .mw-status-chip {
+  color: var(--mw-muted); background: transparent; border-color: var(--cp-hairline);
+}
+.mw-member-shell :is(.mw-status-chip--accent, .mw-pill.is-active, .mw-toggle.is-active, .mw-featured-card.is-active, .mw-watchlist-chip.is-active) {
+  color: var(--mw-signal); border-color: var(--cp-accent-line); background: var(--cp-wash);
+}
+.mw-member-shell .mw-watchlist-windows button[aria-pressed="true"] {
+  color: var(--mw-signal); background: var(--cp-wash); border-color: var(--mw-signal);
+}
+.mw-member-shell .mw-watchlist-windows button:focus-visible { outline-color: var(--mw-signal); }
+.mw-app :is(.mw-field input, .mw-field textarea, .mw-table input, .mw-notes-area):focus {
+  border-color: var(--cp-accent-line);
+  box-shadow: 0 0 0 3px var(--cp-wash);
+}
+.mw-member-shell :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--mw-signal); color-scheme: dark; }
+.mw-member-shell .mw-avatar { background: var(--cp-wash); color: var(--mw-signal); box-shadow: none; }
+.mw-member-shell .prb-fallback { border-left-color: var(--mw-signal); background: var(--cp-wash); }
+
+/* ---- Frameless asset marks: the logo itself, no chip or gradient ---- */
+.mw-app .mw-coin-avatar { background: var(--cp-wash); color: var(--mw-signal); box-shadow: none; }
+.mw-app .mw-coin-avatar:has(img),
+.mw-app .desk-coin:has(img) { background: transparent !important; border-radius: 0; }
+.mw-app .desk-coin { background: transparent; border-radius: 0; }
+.mw-app .prb-card__icon { border-radius: 0; }
+
+/* ---- Selection gutters: 36px for every row checkbox ---- */
+.mw-member-shell .mw-watchlist-grid--list {
+  --mw-list-cols: var(--cp-gutter) 26px minmax(90px, 1.1fr) minmax(96px, 1fr) repeat(4, minmax(62px, .6fr)) minmax(0, 1.3fr) 20px;
+}
+.mw-member-shell .mw-watchlist-grid--list input.mw-watchlist-select { justify-self: center; }
+.desk-book .desk-select-all { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.desk-book .desk-select-all span { display: none; }
+
+/* ---- Honest status labels ---- */
+.cp-status {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 8px; border: 1px solid currentColor; border-radius: 999px;
+  font-size: 11px; font-weight: 800; letter-spacing: .08em; line-height: 1.5;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.cp-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.cp-status[data-status="live"] { color: var(--status-ok); }
+.cp-status[data-status="cached"] { color: var(--mw-muted); }
+.cp-status[data-status="stale"] { color: var(--mw-signal); }
+.cp-status[data-status="degraded"] { color: var(--caution, #ffd166); }
+.cp-status[data-status="unavailable"] { color: var(--mw-danger); }
+.cp-status[data-status="unavailable"]::before { background: transparent; border: 1px solid currentColor; box-sizing: border-box; }
+.desk-strip > .cp-status { flex: none; }
+.prb-update { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+/* ---- Settings rows: title over description, control on the right ---- */
+.mw-member-shell .mw-switch-row {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; cursor: pointer;
+}
+.mw-member-shell .mw-switch-row > div { min-width: 0; }
+.mw-member-shell .mw-switch-row > div > :is(strong, span) { display: block; }
+.mw-member-shell .mw-switch-row > div > span { margin-top: 3px; color: var(--mw-muted); font-size: 13px; }
+.mw-member-shell .mw-switch-row input { flex: none; margin-top: 3px; }
+
+/* ---- Overflow contracts: disclosures, drawers and tables never widen the page ---- */
+.mw-member-shell details,
+.mw-member-shell details > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.mw-member-shell :is(pre, code) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.mw-member-shell :is(img, svg, canvas, video) { max-width: 100%; }
+/* Grid and flex children may shrink below their content; form controls
+   (a select sizes to its longest option) and their labels follow. */
+.mw-member-shell .mw-workspace :is([class*="-grid"], [class*="-layout"]) > * { min-width: 0; }
+.mw-member-shell .mw-panel__header { flex-wrap: wrap; }
+.mw-member-shell :is(select, input:not([type="checkbox"]):not([type="radio"]), textarea) { max-width: 100%; min-width: 0; box-sizing: border-box; }
+.mw-member-shell label { max-width: 100%; min-width: 0; }
+.mw-member-shell label:has(> select) { flex-wrap: wrap; }
+/* Auto-fit grids keep their column minimum only while it fits. */
+.mw-member-shell .scr-headline { grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
+.mw-member-shell .scr-keyvals { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
+.mw-member-shell .scr-detail__grid { grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); }
+.mw-member-shell .mw-watchlist-grid--cards { grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); }
+@media (max-width: 640px) {
+  .mw-member-shell .scr-barrow { grid-template-columns: minmax(0, 1fr) auto; }
+  .mw-member-shell :is(.mw-hero-card, .mw-portfolio-hero) { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  /* Wide data tables scroll inside their own box instead of the page. */
+  .mw-member-shell .mw-workspace table:not([role="table"]) { display: block; max-width: 100%; overflow-x: auto; }
+}
+
+/* ---- Holdings table on narrow screens ----
+   The rows become cards, but the header row stays for assistive tech and
+   keeps the select-all control on screen. */
+@media (max-width: 920px) {
+  .desk-book thead { display: block; border-bottom: 1px solid var(--cp-hairline); }
+  .desk-book thead tr { display: flex; align-items: center; min-height: 40px; }
+  .desk-book thead th:first-child { display: flex; align-items: center; padding: 8px 10px; border: 0; background: none; }
+  .desk-book thead th:not(:first-child) {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
+  .desk-book .desk-select-all span { display: inline; color: var(--mw-muted); font-size: 12px; font-weight: 650; }
+  .desk-book tbody tr { grid-template-columns: var(--cp-gutter) repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .desk-book tbody tr { grid-template-columns: var(--cp-gutter) repeat(2, minmax(0, 1fr)); }
+  /* The checkbox cell holds the gutter for the whole card, so every other
+     cell flows into the two value columns beside it. */
+  .desk-book tbody tr > :first-child { grid-row: 1 / span 8; align-self: start; }
+  .desk-book tbody tr > :is(td, th):nth-child(n+2) { grid-column: auto; }
+  .desk-book tbody tr > td:nth-child(7) { grid-column: 2 / -1; }
+  .desk .desk-strip { justify-content: flex-start; flex-wrap: wrap; }
+}
+
+/* ---- Auth views ---- */
+.mw-public-shell :is(.mw-auth-card, .mw-auth-layout) { font-variant-numeric: tabular-nums; }
+.mw-public-shell .mw-auth-feedback { border-color: var(--cp-hairline); }

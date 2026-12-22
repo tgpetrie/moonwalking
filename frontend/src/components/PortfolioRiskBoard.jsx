@@ -7,6 +7,7 @@ import { tokenIconUrl } from "../utils/tokenIcon.js";
 import { useCoinIconMap } from "../utils/coinIcons.js";
 import RiskLevelsChart from "./RiskLevelsChart.jsx";
 import ManualRefreshButton from "./ManualRefreshButton.jsx";
+import { StatusChip, feedStatus } from "../mvp/Desk.jsx";
 import "../styles/sentiment-popup-advanced.css";
 import "../styles/portfolio-risk-board.css";
 
@@ -58,10 +59,20 @@ function useElapsedSeconds(running) {
   return seconds;
 }
 
+// The board's own answer is built fresh per request; what can be old is the
+// copy this tab saved, shown while a new read loads or after one fails.
+export function riskBoardStatus({ error, data, fromStorage, nowSeconds = Date.now() / 1000 }) {
+  const age = data?.updated_at ? Math.max(0, Math.floor(nowSeconds - data.updated_at)) : null;
+  return {
+    age,
+    status: feedStatus({ hasData: Boolean(data), ageSeconds: age, cached: fromStorage, failing: Boolean(error && data) }),
+  };
+}
+
 function statusLine({ error, loading, data, elapsed }) {
   const updated = data?.updated_at ? new Date(data.updated_at * 1000).toLocaleTimeString() : null;
-  if (error) return `${error}${data ? ` Showing the snapshot from ${updated}; it may be stale.` : ""}`;
-  if (loading && data) return `Showing ${updated}. Updating… ${elapsed}s`;
+  if (error) return `${error}${data ? ` Showing levels from ${updated}; they may be stale.` : ""}`;
+  if (loading && data) return `Showing levels from ${updated}. Updating… ${elapsed}s`;
   if (loading) return `Reading your positions and price history… ${elapsed}s${elapsed >= 8 ? " · the first load can take up to a minute" : ""}`;
   return updated ? `Updated ${updated}` : "";
 }
@@ -156,6 +167,7 @@ export function RiskLevelCard({ row, source, iconUrl }) {
 
 export default function PortfolioRiskBoard({ owner = "guest" }) {
   const [data, setData] = useState(() => readSnapshot(owner));
+  const [fromStorage, setFromStorage] = useState(() => Boolean(readSnapshot(owner)));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const refresh = useRef(() => {});
@@ -175,7 +187,7 @@ export default function PortfolioRiskBoard({ owner = "guest" }) {
         if (!response.ok) throw new Error(`Could not refresh risk levels (HTTP ${response.status}).`);
         const payload = await response.json();
         if (!Array.isArray(payload.rows) || !payload.summary || !["portfolio", "watchlist"].includes(payload.source)) throw new Error("The risk board response is unavailable.");
-        if (!disposed) { setData(payload); setError(""); saveSnapshot(owner, payload); }
+        if (!disposed) { setData(payload); setFromStorage(false); setError(""); saveSnapshot(owner, payload); }
       } catch (cause) {
         if (!disposed) setError(cause.name === "AbortError" ? "Refresh timed out. Try again." : cause.message);
       } finally {
@@ -205,7 +217,9 @@ export default function PortfolioRiskBoard({ owner = "guest" }) {
         <div><span className="prb-eyebrow">Your risk map</span><h1>Portfolio Risk Board</h1><p>Review support, resistance, stop distances, and entry conditions across your coins.</p></div>
         <fieldset disabled={loading} className="prb-refresh"><ManualRefreshButton onAfterRefresh={() => refresh.current()} /></fieldset>
       </header>
-      <div role="status" className={`prb-update${loading ? " prb-update--busy" : ""}`}>{statusLine({ error, loading, data, elapsed })}</div>
+      <div role="status" className={`prb-update${loading ? " prb-update--busy" : ""}`}>
+        {(data || error) && (() => { const { status, age } = riskBoardStatus({ error, data, fromStorage }); return <StatusChip status={status} age={age} />; })()}
+        <span>{statusLine({ error, loading, data, elapsed })}</span></div>
       {!data && loading && <div className="prb-grid prb-grid--skeleton" aria-hidden="true">{Array.from({ length: 6 }, (_, index) => <div key={index} className="mw-panel prb-card prb-card--skeleton"><span /><span /><span /></div>)}</div>}
       {data?.fallback_reason && <p className="prb-fallback">{data.fallback_reason}</p>}
       {data && <>

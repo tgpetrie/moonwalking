@@ -240,6 +240,28 @@ describe("AgentsPage", () => {
   // React's dev double-mount once aborted the first load and the in-flight
   // guard skipped the second, so the page showed "0 agents" as if the ledger
   // were genuinely empty.
+  it("drops the strip off LIVE when a later refresh fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let failing = false;
+      vi.stubGlobal("fetch", vi.fn((url) => {
+        if (failing && String(url).includes("/api/agents/")) return Promise.reject(new Error("backend down"));
+        const body = String(url).includes("/api/agents/status") ? statusPayload(NEVER) : { status: "live", observations: [] };
+        return Promise.resolve({ ok: true, status: 200, json: async () => body });
+      }));
+      render(<AgentsPage />);
+      const chip = () => document.querySelector(".desk-strip .cp-status");
+      await waitFor(() => expect(chip()).toHaveAttribute("data-status", "live"));
+      failing = true;
+      await vi.advanceTimersByTimeAsync(30000);
+      await waitFor(() => expect(chip()).toHaveAttribute("data-status", "degraded"));
+      // The last good ledger stays on screen; only the label changes.
+      expect(screen.getByText(/Not run on this machine yet/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("still loads under StrictMode's double mount", async () => {
     mockApi(statusPayload(NEVER));
     render(<StrictMode><AgentsPage /></StrictMode>);

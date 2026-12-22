@@ -1,4 +1,4 @@
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import PortfolioModePage from "./PortfolioModePage.jsx";
@@ -618,11 +618,50 @@ it("shows cached age, folds only priced dust and keeps selection separate from f
     ],
   });
   render(<PortfolioModePage owner="alpha" />);
-  expect(await screen.findByText("Cached 2m")).toBeInTheDocument();
+  expect(await screen.findByText("CACHED 2m")).toBeInTheDocument();
   expect(screen.queryByLabelText("Select AMP")).toBeNull();
   fireEvent.click(screen.getByLabelText("Select visible holdings"));
   expect(screen.getByLabelText("Select ETH")).toBeChecked();
+  // ETH has no market price: it is left out of the total, not added as $0.
+  expect(screen.getByText(/2 selected · \$100\.00 · 1 unpriced excluded/)).toBeInTheDocument();
   expect(screen.queryByRole("complementary")).toBeNull();
   fireEvent.click(screen.getByText("Show dust (1)"));
   expect(screen.getByLabelText("Select AMP")).not.toBeChecked();
+});
+
+it("gives a selection of unpriced holdings no total instead of $0.00", async () => {
+  fetchPortfolioIntel.mockResolvedValue({
+    status: "live", cache: "fresh", age_seconds: 0,
+    holdings: [{ symbol: "ETH", market_value_usd: null }, { symbol: "ZEC", market_value_usd: 100 }],
+  });
+  render(<PortfolioModePage owner="alpha" />);
+  fireEvent.click(await screen.findByLabelText("Select ETH"));
+  const footer = screen.getByText(/1 selected/);
+  expect(footer).toHaveTextContent("1 selected · — · 1 unpriced excluded");
+  expect(footer).not.toHaveTextContent("$0.00");
+});
+
+it("keeps every column header and the select-all control in the accessibility tree", async () => {
+  fetchPortfolioIntel.mockResolvedValue({
+    status: "live", cache: "fresh", age_seconds: 0,
+    holdings: [{ symbol: "ZEC", market_value_usd: 100 }],
+  });
+  render(<PortfolioModePage owner="alpha" />);
+  const table = await screen.findByRole("table", { name: "Holdings by urgency" });
+  const headers = within(table).getAllByRole("columnheader").map(th => th.textContent);
+  expect(headers).toEqual(expect.arrayContaining(["Asset", "Price / 24h", "Stop", "Support zone", "Trim", "Status", "Action"]));
+  expect(within(table).getByRole("checkbox", { name: "Select visible holdings" })).toBeEnabled();
+  expect(within(table).getByRole("rowheader", { name: /ZEC/ })).toBeInTheDocument();
+});
+
+it("marks the strip degraded, not live, when a refresh fails over a loaded portfolio", async () => {
+  fetchPortfolioIntel
+    .mockResolvedValueOnce({ status: "live", cache: "fresh", age_seconds: 0, holdings: [{ symbol: "ZEC", market_value_usd: 100 }] })
+    .mockRejectedValueOnce(new Error("network down"));
+  render(<PortfolioModePage owner="alpha" />);
+  const chip = () => document.querySelector(".desk-strip .cp-status");
+  await waitFor(() => expect(chip()).toHaveAttribute("data-status", "live"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Coinbase" }));
+  await waitFor(() => expect(chip()).toHaveAttribute("data-status", "degraded"));
+  expect(chip()).toHaveTextContent(/^DEGRADED/);
 });
