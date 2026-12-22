@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import PortfolioModePage from "./PortfolioModePage.jsx";
 import {
+  fetchHoldingsBrief,
   fetchPortfolioIntel,
   fetchPortfolioMarketContext,
   fetchCoinbaseOAuthStatus,
@@ -19,8 +20,10 @@ vi.mock("./portfolioApi.js", () => {
   return {
   PortfolioApiError,
   // The holdings brief is owner-only; these page tests run as a non-owner.
-  fetchHoldingsBrief: vi.fn(() => Promise.reject(new PortfolioApiError("forbidden", 403))),
+  fetchHoldingsBrief: vi.fn(),
   sendHoldingsBriefTest: vi.fn(),
+  fetchPortfolioChart: vi.fn().mockResolvedValue({}),
+  fetchCoinIntel: vi.fn().mockResolvedValue({}),
   fetchPortfolio: vi.fn(),
   fetchPortfolioIntel: vi.fn(),
   fetchPortfolioMarketContext: vi.fn(),
@@ -35,6 +38,7 @@ vi.mock("./portfolioApi.js", () => {
 describe("PortfolioModePage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    fetchHoldingsBrief.mockRejectedValue(Object.assign(new Error("forbidden"), { status: 403 }));
     fetchPortfolioMarketContext.mockResolvedValue({ live_rankings: [] });
     fetchCoinbaseOAuthStatus.mockResolvedValue({ connected: false });
   });
@@ -54,6 +58,61 @@ describe("PortfolioModePage", () => {
     });
     expect(screen.getByRole("button", { name: /connect coinbase oauth/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /buy|sell|trade|transfer/i })).not.toBeInTheDocument();
+  });
+
+  it("shows holdings without waiting for the market board, and says a refresh is running", async () => {
+    fetchPortfolioMarketContext.mockReturnValue(new Promise(() => {}));
+    fetchPortfolioIntel.mockResolvedValue({
+      status: "live",
+      cache: "background",
+      age_seconds: 90,
+      updated_at: "2026-07-18T01:00:00Z",
+      summary: { total_value_usd: 300, cash_value_usd: 0, open_order_count: 0 },
+      holdings: [
+        {
+          account_id: "btc-account",
+          symbol: "BTC",
+          name: "BTC Wallet",
+          quantity: 2,
+          market_value_usd: 300,
+          allocation_pct: 100,
+          is_cash: false,
+          cost_basis: { status: "complete", average_price: 101 },
+        },
+      ],
+      open_orders: [],
+    });
+    render(<PortfolioModePage />);
+    expect(await screen.findByText(/refreshing in the background/)).toBeInTheDocument();
+    expect(screen.queryByText("Loading Coinbase portfolio")).not.toBeInTheDocument();
+  });
+
+  it("keeps re-reading while the server still answers from the background", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const base = {
+      status: "live",
+      updated_at: "2026-07-18T01:00:00Z",
+      summary: { total_value_usd: 300, cash_value_usd: 0, open_order_count: 0 },
+      holdings: [],
+      open_orders: [],
+    };
+    fetchPortfolioIntel
+      .mockResolvedValueOnce({ ...base, cache: "background" })
+      .mockResolvedValueOnce({ ...base, cache: "background" })
+      .mockResolvedValue({ ...base, cache: "fresh" });
+    try {
+      render(<PortfolioModePage />);
+      expect(await screen.findByText(/refreshing in the background/)).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(20000);
+      await waitFor(() => expect(fetchPortfolioIntel).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(20000);
+      await waitFor(() => expect(fetchPortfolioIntel).toHaveBeenCalledTimes(3));
+      await waitFor(() => expect(screen.queryByText(/refreshing in the background/)).not.toBeInTheDocument());
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(fetchPortfolioIntel).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("renders portfolio truth and live BHABIT holding state", async () => {
@@ -381,6 +440,106 @@ describe("PortfolioModePage", () => {
   });
 });
 
+describe("PortfolioModePage owner table against the holdings brief", () => {
+  const solHolding = {
+    account_id: "sol-account",
+    symbol: "SOL",
+    name: "SOL Wallet",
+    quantity: 10,
+    market_value_usd: 1040,
+    allocation_pct: 100,
+    price_usd: 104,
+    is_cash: false,
+    cost_basis: { status: "complete", average_price: 80 },
+  };
+  const briefWith = (entry) => ({
+    status: "ok",
+    snapshot: { created_ts: 1_800_000_000, entries: [{ symbol: "SOL", available: true, tier: "large", ...entry }] },
+    freshness: { stale: false },
+    recent_changes: [],
+    recent_alerts: [],
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fetchPortfolioMarketContext.mockResolvedValue({ live_rankings: [] });
+    fetchCoinbaseOAuthStatus.mockResolvedValue({ connected: false });
+    fetchPortfolioIntel.mockResolvedValue({
+      status: "live",
+      updated_at: "2026-07-18T01:00:00Z",
+      summary: { total_value_usd: 1040, cash_value_usd: 0, open_order_count: 0 },
+      holdings: [solHolding],
+      open_orders: [],
+    });
+  });
+
+  const solRow = async () => (await screen.findByRole("button", { name: "Focus SOL" })).closest("tr");
+
+  it("marks carried-over levels with when they were last calculated", async () => {
+    fetchHoldingsBrief.mockResolvedValue(briefWith({
+      stale: true,
+      as_of: 1_800_000_000,
+      price: 104,
+      feed_state: "LIVE",
+      stop_trigger: 90,
+      first_trim: 120,
+      support_low: 95,
+      support_high: 98,
+    }));
+    render(<PortfolioModePage />);
+    const row = await solRow();
+    await waitFor(() => expect(row.textContent).toMatch(/levels from/i));
+    expect(row.querySelector(".desk-stale-levels")).not.toBeNull();
+  });
+
+  it("shows no stale note when the levels were recalculated this cycle", async () => {
+    fetchHoldingsBrief.mockResolvedValue(briefWith({
+      as_of: 1_800_000_000, price: 104, feed_state: "LIVE", stop_trigger: 90, first_trim: 120,
+    }));
+    render(<PortfolioModePage />);
+    const row = await solRow();
+    await waitFor(() => expect(row.textContent).toContain("$90"));
+    expect(row.textContent).not.toMatch(/levels from/i);
+  });
+
+  it("never shows Stop Hit next to a price still above the stop", async () => {
+    // The watch's saved state still says STOP_HIT, but the price has recovered.
+    fetchHoldingsBrief.mockResolvedValue(briefWith({
+      proximity_state: "STOP_HIT", price: 104, feed_state: "LIVE",
+      stop_trigger: 100, first_trim: 130, support_low: 101, support_high: 102,
+    }));
+    render(<PortfolioModePage />);
+    const row = await solRow();
+    await waitFor(() => expect(row.textContent).toContain("$100"));
+    expect(row.textContent).not.toMatch(/stop hit/i);
+  });
+
+  it("shows the brief's live price that its Stop Hit was judged against", async () => {
+    // The portfolio snapshot still has an older $104; the live feed is at $95, below the $100 stop.
+    fetchHoldingsBrief.mockResolvedValue(briefWith({
+      proximity_state: "STOP_HIT", price: 95, feed_state: "LIVE",
+      stop_trigger: 100, first_trim: 130, support_low: 101, support_high: 102,
+    }));
+    render(<PortfolioModePage />);
+    const row = await solRow();
+    await waitFor(() => expect(row.textContent).toMatch(/stop hit/i));
+    expect(row.textContent).toContain("$95");
+    expect(row.textContent).not.toContain("$104");
+  });
+
+  it("keeps the portfolio price when the brief's feed is stale", async () => {
+    fetchHoldingsBrief.mockResolvedValue(briefWith({
+      proximity_state: "STOP_HIT", price: 95, feed_state: "STALE_FEED",
+      stop_trigger: 100, first_trim: 130, support_low: 101, support_high: 102,
+    }));
+    render(<PortfolioModePage />);
+    const row = await solRow();
+    await waitFor(() => expect(row.textContent).toContain("$100"));
+    expect(row.textContent).toContain("$104");
+    expect(row.textContent).not.toMatch(/stop hit/i);
+  });
+});
+
 describe("PortfolioModePage sub-cent prices", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -422,9 +581,48 @@ describe("PortfolioModePage sub-cent prices", () => {
     render(<PortfolioModePage />);
 
     await waitFor(() => {
-      expect(screen.getByText(/0\.0004281/)).toBeInTheDocument();
+      expect(screen.getAllByText(/0\.0004281/).length).toBeGreaterThan(0);
     });
     // The aggregate keeps grouped, cents-accurate formatting.
     expect(screen.getAllByText("$715.52").length).toBeGreaterThan(0);
   });
+});
+
+it("opens a mixed-case deep link and preserves unrelated URL state through close and row click", async () => {
+  window.history.replaceState({}, "", "/app/portfolio?tab=all&focus=aMp#board");
+  fetchPortfolioIntel.mockResolvedValue({ holdings: [{ symbol: "AMP", quantity: 1, price_usd: 0.00044658, average_entry_price: 0.0002, risk_levels: { stop: 0.00045, trim: 0.0006 } }] });
+  try {
+    render(<PortfolioModePage />);
+    await screen.findByRole("complementary", { name: "AMP coin deep dive" });
+    const row = screen.getByTitle("Live $0.00044658").closest("tr");
+    expect(row).toHaveAttribute("aria-current", "true");
+    expect(screen.queryByTitle("Avg entry $0.0002")).not.toBeInTheDocument();
+    expect(screen.getByText("Avg Entry")).toHaveTextContent("$0.0002");
+    fireEvent.click(screen.getByRole("button", { name: "Close coin deep dive" }));
+    expect(window.location.search).toBe("?tab=all");
+    fireEvent.click(row);
+    expect(window.location.search).toBe("?tab=all&focus=AMP");
+    expect(window.location.hash).toBe("#board");
+  } finally {
+    window.history.replaceState({}, "", "/");
+  }
+});
+
+it("shows cached age, folds only priced dust and keeps selection separate from focus", async () => {
+  fetchPortfolioIntel.mockResolvedValue({
+    status: "live", cache: "background", age_seconds: 120,
+    holdings: [
+      { symbol: "AMP", market_value_usd: 0.25 },
+      { symbol: "ZEC", market_value_usd: 100 },
+      { symbol: "ETH", market_value_usd: null },
+    ],
+  });
+  render(<PortfolioModePage owner="alpha" />);
+  expect(await screen.findByText("Cached 2m")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Select AMP")).toBeNull();
+  fireEvent.click(screen.getByLabelText("Select visible holdings"));
+  expect(screen.getByLabelText("Select ETH")).toBeChecked();
+  expect(screen.queryByRole("complementary")).toBeNull();
+  fireEvent.click(screen.getByText("Show dust (1)"));
+  expect(screen.getByLabelText("Select AMP")).not.toBeChecked();
 });

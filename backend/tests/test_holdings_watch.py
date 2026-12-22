@@ -55,6 +55,9 @@ def _clean_env(monkeypatch):
         "MW_WATCH_MEDIUM_SHARE_PCT",
     ):
         monkeypatch.delenv(name, raising=False)
+    # These tests cover the flat-band per-tick path; the structural state
+    # engine has its own tests in test_holding_proximity.py.
+    monkeypatch.setenv("MW_WATCH_PROXIMITY_MODE", "legacy")
 
 
 def _kinds(events):
@@ -349,14 +352,79 @@ def test_tick_uses_latest_brief_and_total(store):
     assert len(sender.sent) == 1
 
 
-def test_alert_explains_why_in_a_folded_block():
+def test_tick_ignores_expired_carried_levels_but_keeps_moves(store, monkeypatch):
+    monkeypatch.setenv("MW_HOLDINGS_BRIEF_CARRY_MAX_SECONDS", "3600")
+    carried = dict(_entry(), stale=True, as_of=1_000)
+    store.record([carried], [], now=1_000, meta={"portfolio_total_usd": 50_000})
+    sender = FakeSender()
+
+    within = hw.HoldingsWatcher().tick(
+        store=store, sender=sender, prices={"SOL": 94.0}, prices_ts=4_590, now=4_600
+    )
+    assert within["recorded"][0]["kind"] == "stop_hit"
+
+    watcher = hw.HoldingsWatcher()
+    watcher.tape.add("SOL", 4_610, 100.0)
+    late = watcher.tick(
+        store=store, sender=sender, prices={"SOL": 80.0}, prices_ts=4_900, now=4_910
+    )
+    kinds = {r["kind"] for r in late["recorded"]}
+    assert "stop_hit" not in kinds and "near_stop" not in kinds
+    assert "sharp_drop" in kinds  # non-level alerts still fire
+
+
+def test_expire_carried_only_touches_old_carried_levels(monkeypatch):
+    monkeypatch.setenv("MW_HOLDINGS_BRIEF_CARRY_MAX_SECONDS", "3600")
+    fresh = dict(_entry("SOL"), as_of=1_000)
+    carried = dict(_entry("ETH"), stale=True, as_of=1_000)
+    recent = dict(_entry("BTC"), stale=True, as_of=4_000)
+    out = {e["symbol"]: e for e in hb.expire_carried([fresh, carried, recent], 5_000)}
+    assert out["SOL"] == fresh and out["BTC"] == recent
+    assert out["ETH"]["available"] is False and out["ETH"]["stop_trigger"] is None
+    assert out["ETH"]["quantity"] == carried["quantity"]
+    assert out["ETH"]["atr_pct"] == carried["atr_pct"]
+
+
+def test_alert_carries_context_lines_not_the_old_faq():
     events = hw.evaluate(
         [_entry()], {"SOL": 97.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
     )
-    reasons = hw.explain(events[0])
-    assert any("warn inside 3.0%" in r for r in reasons)
-    assert any("Large means at least $5,000" in r for r in reasons)
-    assert any("sell-level formula" in r for r in reasons)
-    text = hw.format_message(events[0])
-    assert "<blockquote expandable><b>Why this alert</b>" in text
-    assert text.count("<blockquote") == text.count("</blockquote>") == 1
+    text = hw.format_message(
+        events[0],
+        context_lines=["1h -2.0% vs BTC -0.1%: weaker than BTC."],
+    )
+    assert "Why this alert" not in text and "<blockquote" not in text
+    assert "• 1h -2.0% vs BTC -0.1%: weaker than BTC." in text
+    assert "/app/portfolio?focus=SOL" in text
+
+
+def test_cap_reset_reopens_the_daily_minor_cap(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_MAX_MINOR_PER_DAY", "1")
+    sender = FakeSender()
+
+    def minor(sym):
+        return hw.evaluate(
+            [_entry(sym, trim=101)],
+            {sym: 100.5},
+            tape=hw.PriceTape(),
+            now=1,
+            total_usd=50_000,
+        )
+
+    assert (
+        hw.deliver(minor("AAA"), store=store, sender=sender, now=10)[0]["delivery"]
+        == "sent"
+    )
+    assert (
+        hw.deliver(minor("BBB"), store=store, sender=sender, now=20)[0]["delivery"]
+        == "skipped:daily_cap"
+    )
+    monkeypatch.setenv("MW_ALERT_CAP_RESET_TS", "25")
+    assert (
+        hw.deliver(minor("CCC"), store=store, sender=sender, now=30)[0]["delivery"]
+        == "sent"
+    )
+    assert (
+        hw.deliver(minor("DDD"), store=store, sender=sender, now=40)[0]["delivery"]
+        == "skipped:daily_cap"
+    )

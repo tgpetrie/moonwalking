@@ -170,7 +170,9 @@ SOURCES: tuple[Source, ...] = (
         authority="fed",
     ),
     Source("watcherguru", "Watcher.Guru", "telegram", "WatcherGuru", 1.2, 90),
-    Source("wublockchain", "Wu Blockchain", "telegram", "wublockchainenglish", 0.85, 180),
+    Source(
+        "wublockchain", "Wu Blockchain", "telegram", "wublockchainenglish", 0.85, 180
+    ),
     Source(
         "cnbc",
         "CNBC",
@@ -179,11 +181,39 @@ SOURCES: tuple[Source, ...] = (
         1.0,
         180,
     ),
-    Source("bbc_world", "BBC World", "rss", "https://feeds.bbci.co.uk/news/world/rss.xml", 1.0, 240),
-    Source("npr_politics", "NPR Politics", "rss", "https://feeds.npr.org/1014/rss.xml", 0.9, 300),
-    Source("cointelegraph", "CoinTelegraph", "rss", "https://cointelegraph.com/rss", 0.85, 240),
+    Source(
+        "bbc_world",
+        "BBC World",
+        "rss",
+        "https://feeds.bbci.co.uk/news/world/rss.xml",
+        1.0,
+        240,
+    ),
+    Source(
+        "npr_politics",
+        "NPR Politics",
+        "rss",
+        "https://feeds.npr.org/1014/rss.xml",
+        0.9,
+        300,
+    ),
+    Source(
+        "cointelegraph",
+        "CoinTelegraph",
+        "rss",
+        "https://cointelegraph.com/rss",
+        0.85,
+        240,
+    ),
     Source("decrypt", "Decrypt", "rss", "https://decrypt.co/feed", 0.85, 300),
-    Source("coindesk", "CoinDesk", "rss", "https://www.coindesk.com/arc/outboundfeeds/rss/", 0.85, 300),
+    Source(
+        "coindesk",
+        "CoinDesk",
+        "rss",
+        "https://www.coindesk.com/arc/outboundfeeds/rss/",
+        0.85,
+        300,
+    ),
 )
 TRENDING_TTL = 600
 FEAR_GREED_TTL = 1800
@@ -206,14 +236,23 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
         "crypto_only": False,
         "why": "Rate moves shift the dollar and liquidity; crypto usually reacts within minutes.",
         "rules": (
-            (r"fomc statement|federal reserve issues fomc|discount rate (action|cut|increase|approved)|emergency (rate|meeting|cut)", 3.2),
+            (
+                r"fomc statement|federal reserve issues fomc|discount rate (action|cut|increase|approved)|emergency (rate|meeting|cut)",
+                3.2,
+            ),
             (
                 r"\b(fed|federal reserve|fomc|powell)\b.{0,50}\b(cuts?|raises?|hikes?|holds?|keeps?|leaves?|lowers?)\b"
                 r".{0,30}\b(rates?|interest|borrowing)",
                 3.0,
             ),
-            (r"\brate (cut|hike)s?\b.{0,30}\b(announced|delivered|approved|surprise)", 3.0),
-            (r"\b(fires?|ousts?|replaces?|removes?)\b.{0,30}\b(powell|fed chair)\b", 3.0),
+            (
+                r"\brate (cut|hike)s?\b.{0,30}\b(announced|delivered|approved|surprise)",
+                3.0,
+            ),
+            (
+                r"\b(fires?|ousts?|replaces?|removes?)\b.{0,30}\b(powell|fed chair)\b",
+                3.0,
+            ),
             (r"\bpowell\b|\bfomc\b|\bfed (chair|governor)s?\b|discount rate", 1.8),
             (r"\bthe fed\b|\bfederal reserve\b|\binterest rates?\b", 1.0),
         ),
@@ -229,8 +268,14 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
                 r"martial law|article 5|missiles? (hit|hits|strike|struck|launched at)|act of war",
                 3.2,
             ),
-            (r"ceasefire (collapses|ends|agreed|deal|signed)|peace (deal|agreement) (signed|reached)", 2.6),
-            (r"\b(air ?strikes?|strikes?|struck|attack(s|ed|ing)?|drone attacks?|shelling|troops|bomb(s|ing|ed)?)\b", 2.0),
+            (
+                r"ceasefire (collapses|ends|agreed|deal|signed)|peace (deal|agreement) (signed|reached)",
+                2.6,
+            ),
+            (
+                r"\b(air ?strikes?|strikes?|struck|attack(s|ed|ing)?|drone attacks?|shelling|troops|bomb(s|ing|ed)?)\b",
+                2.0,
+            ),
             (r"\b(war|military|missiles?|conflict)\b", 1.0),
         ),
     },
@@ -246,8 +291,14 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
                 r"tariffs? of \d+%|\d+% tariffs?|impeach",
                 2.8,
             ),
-            (r"\btrump\b.{0,40}\b(fires|threatens|orders|bans|declares|announces|signs|pauses|suspends)\b", 2.6),
-            (r"\b(tariffs?|sanctions?|executive order|supreme court (rules|strikes))\b", 1.8),
+            (
+                r"\btrump\b.{0,40}\b(fires|threatens|orders|bans|declares|announces|signs|pauses|suspends)\b",
+                2.6,
+            ),
+            (
+                r"\b(tariffs?|sanctions?|executive order|supreme court (rules|strikes))\b",
+                1.8,
+            ),
             (r"\b(trump|white house|congress|senate)\b", 0.8),
         ),
     },
@@ -265,7 +316,10 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
                 r"strategic bitcoin reserve|bans? (crypto|bitcoin)",
                 3.0,
             ),
-            (r"\b(sec|cftc|stablecoin bill|market structure|clarity act|genius act|crypto tax)\b", 1.8),
+            (
+                r"\b(sec|cftc|stablecoin bill|market structure|clarity act|genius act|crypto tax)\b",
+                1.8,
+            ),
         ),
     },
     "crypto_shock": {
@@ -297,20 +351,33 @@ CATEGORY_RULES: dict[str, dict[str, Any]] = {
                 r"(treasury )?yields? (spike|surge|soar)",
                 2.8,
             ),
-            (r"\$[\d.]+ trillion (wiped|erased|lost)|oil (prices? )?(spike|surge|soar|plunge)|dollar (surges|plunges|tumbles)", 2.0),
+            (
+                r"\$[\d.]+ trillion (wiped|erased|lost)|oil (prices? )?(spike|surge|soar|plunge)|dollar (surges|plunges|tumbles)",
+                2.0,
+            ),
             (r"\$[\d.]+ trillion added|\byields?\b|\boil prices?\b", 1.2),
         ),
     },
 }
 
 _COMPILED = {
-    category: tuple((re.compile(pattern, re.I), points) for pattern, points in spec["rules"])
+    category: tuple(
+        (re.compile(pattern, re.I), points) for pattern, points in spec["rules"]
+    )
     for category, spec in CATEGORY_RULES.items()
 }
 
 INTENSITY = (
-    (re.compile(r"\b(emergency|surprise|unexpected(ly)?|shock(s|ed|ing)?)\b", re.I), 0.8),
-    (re.compile(r"\b(crash\w*|plunge\w*|collapse\w*|soar\w*|wiped|freefall)\b", re.I), 0.5),
+    (
+        re.compile(r"\b(emergency|surprise|unexpected(ly)?|shock(s|ed|ing)?)\b", re.I),
+        0.8,
+    ),
+    (
+        re.compile(
+            r"\b(crash\w*|plunge\w*|collapse\w*|soar\w*|wiped|freefall)\b", re.I
+        ),
+        0.5,
+    ),
     (re.compile(r"\b(historic|record|largest|biggest|first[- ]ever)\b", re.I), 0.4),
     (re.compile(r"\bbreaking\b", re.I), 0.3),
 )
@@ -335,7 +402,8 @@ def classify(title: str, held_symbols: Iterable[str] = ()) -> dict[str, Any] | N
     held = [
         s
         for s in held_symbols
-        if s and re.search(r"(?<![A-Za-z0-9])\$?" + re.escape(s) + r"(?![A-Za-z0-9])", text)
+        if s
+        and re.search(r"(?<![A-Za-z0-9])\$?" + re.escape(s) + r"(?![A-Za-z0-9])", text)
     ]
     if COINBASE_RE.search(text):
         boost += 0.8
@@ -496,8 +564,16 @@ class NewsAlertStore:
                 ),
             )
 
-    def sent_since(self, since_ts: float, *, urgent: bool | None = None, kind: str | None = None) -> int:
+    def sent_since(
+        self, since_ts: float, *, urgent: bool | None = None, kind: str | None = None
+    ) -> int:
         sql = "SELECT COUNT(*) FROM news_alerts WHERE delivered = 1 AND ts >= ?"
+        try:  # MW_ALERT_CAP_RESET_TS restarts every Telegram cap, these included
+            from holdings_brief import cap_since
+
+            since_ts = cap_since(since_ts)
+        except Exception:
+            pass
         args: list[Any] = [int(since_ts)]
         if urgent is not None:
             sql += " AND urgent = ?"
@@ -524,7 +600,11 @@ class NewsAlertStore:
                 (int(limit),),
             ).fetchall()
         return [
-            {**dict(row), "urgent": bool(row["urgent"]), "outlets": json.loads(row["outlets"] or "[]")}
+            {
+                **dict(row),
+                "urgent": bool(row["urgent"]),
+                "outlets": json.loads(row["outlets"] or "[]"),
+            }
             for row in rows
         ]
 
@@ -565,13 +645,17 @@ def _source_name(key: str) -> str:
     return next((s.name for s in SOURCES if s.key == key), key)
 
 
-def format_story(story: Story, *, urgent: bool, now: float, follow_up: bool = False) -> str:
+def format_story(
+    story: Story, *, urgent: bool, now: float, follow_up: bool = False
+) -> str:
     spec = CATEGORY_RULES[story.category]
     level = "URGENT" if urgent else "Heads up"
     head = f"{spec['icon']} <b>{level} · {html.escape(spec['label'])}</b>"
     if follow_up:
         head += " · update"
-    names = [_source_name(k) for k in sorted(story.outlets, key=lambda k: -story.outlets[k])]
+    names = [
+        _source_name(k) for k in sorted(story.outlets, key=lambda k: -story.outlets[k])
+    ]
     where = html.escape(names[0]) + " · " + _ago(now - story.first_ts)
     if len(names) > 1:
         where += " · also " + html.escape(", ".join(names[1:4]))
@@ -580,7 +664,9 @@ def format_story(story: Story, *, urgent: bool, now: float, follow_up: bool = Fa
         lines.append("Mentions your holdings: " + html.escape(", ".join(story.held)))
     lines += ["", html.escape(spec["why"])]
     if story.url and story.url.startswith("https://"):
-        lines.append(f'<a href="{html.escape(story.url, quote=True)}">Read the source</a>')
+        lines.append(
+            f'<a href="{html.escape(story.url, quote=True)}">Read the source</a>'
+        )
     lines += ["", "<i>Headline alert, not advice. Check the source before acting.</i>"]
     return "\n".join(lines)
 
@@ -600,7 +686,9 @@ def _default_get(url: str) -> tuple[int | None, bytes]:
     import requests
 
     try:
-        response = requests.get(url, headers={"User-Agent": cs.USER_AGENT}, timeout=HTTP_TIMEOUT_S)
+        response = requests.get(
+            url, headers={"User-Agent": cs.USER_AGENT}, timeout=HTTP_TIMEOUT_S
+        )
         return response.status_code, response.content
     except Exception as exc:
         logger.debug("news fetch failed: %s", type(exc).__name__)
@@ -638,7 +726,15 @@ class NewsWatcher:
     def _due(self, key: str, now: float) -> bool:
         return now >= self._next_fetch.get(key, 0.0)
 
-    def _mark(self, key: str, now: float, ttl: int, ok: bool, detail: str, newest: float | None = None) -> None:
+    def _mark(
+        self,
+        key: str,
+        now: float,
+        ttl: int,
+        ok: bool,
+        detail: str,
+        newest: float | None = None,
+    ) -> None:
         h = self.health.setdefault(key, {"failures": 0})
         h["last_try_ts"] = int(now)
         h["detail"] = detail
@@ -660,9 +756,15 @@ class NewsWatcher:
             return None
         try:
             text = body.decode("utf-8-sig", errors="replace")
-            items = cs.parse_rss(text, source.key) if source.kind == "rss" else cs.parse_telegram_html(text, source.key)
+            items = (
+                cs.parse_rss(text, source.key)
+                if source.kind == "rss"
+                else cs.parse_telegram_html(text, source.key)
+            )
         except Exception as exc:
-            self._mark(source.key, now, source.ttl, False, f"parse:{type(exc).__name__}")
+            self._mark(
+                source.key, now, source.ttl, False, f"parse:{type(exc).__name__}"
+            )
             return None
         newest = max((i["ts"] for i in items if i.get("ts")), default=None)
         self._mark(source.key, now, source.ttl, True, f"{len(items)} items", newest)
@@ -683,7 +785,9 @@ class NewsWatcher:
 
     # -- headlines --------------------------------------------------------
 
-    def _ingest(self, source: Source, items: list[dict[str, Any]], now: float, held: list[str]) -> None:
+    def _ingest(
+        self, source: Source, items: list[dict[str, Any]], now: float, held: list[str]
+    ) -> None:
         first_time = source.key not in self.primed
         self.primed.add(source.key)
         for item in items:
@@ -702,15 +806,30 @@ class NewsWatcher:
             verdict = classify(title, held)
             if not verdict:
                 continue
-            if source.authority == "fed" and verdict["category"] == "fed" and verdict["points"] >= 3.0:
-                verdict["points"] = max(verdict["points"], urgent_line() / source.weight + 0.01)
+            if (
+                source.authority == "fed"
+                and verdict["category"] == "fed"
+                and verdict["points"] >= 3.0
+            ):
+                verdict["points"] = max(
+                    verdict["points"], urgent_line() / source.weight + 0.01
+                )
             self._merge(source, item, title, ts, verdict)
 
-    def _merge(self, source: Source, item: dict[str, Any], title: str, ts: float, verdict: dict[str, Any]) -> None:
+    def _merge(
+        self,
+        source: Source,
+        item: dict[str, Any],
+        title: str,
+        ts: float,
+        verdict: dict[str, Any],
+    ) -> None:
         words = tokens(title)
         for story in self.stories:
             if same_story(story.words, words):
-                story.outlets[source.key] = max(story.outlets.get(source.key, 0.0), source.weight)
+                story.outlets[source.key] = max(
+                    story.outlets.get(source.key, 0.0), source.weight
+                )
                 story.last_ts = max(story.last_ts, ts)
                 if verdict["points"] > story.points:
                     story.points = verdict["points"]
@@ -742,7 +861,9 @@ class NewsWatcher:
 
     # -- decisions --------------------------------------------------------
 
-    def _allowed(self, store: NewsAlertStore, *, urgent: bool, category: str, now: float) -> str | None:
+    def _allowed(
+        self, store: NewsAlertStore, *, urgent: bool, category: str, now: float
+    ) -> str | None:
         if urgent:
             if store.sent_since(now - 3600, urgent=True) >= max_urgent_per_hour():
                 return "held:urgent_hourly_cap"
@@ -796,7 +917,9 @@ class NewsWatcher:
         )
         return delivery
 
-    def _decide_stories(self, store: NewsAlertStore, sender: Any, now: float, dry_run: bool) -> list[dict[str, Any]]:
+    def _decide_stories(
+        self, store: NewsAlertStore, sender: Any, now: float, dry_run: bool
+    ) -> list[dict[str, Any]]:
         out = []
         recent_sent = [tokens(t) for t in store.recent_titles(now - 86_400)]
         for story in sorted(self.stories, key=lambda s: -s.score()):
@@ -814,7 +937,9 @@ class NewsWatcher:
                 kind, follow_up = "follow_up", True
             else:
                 continue
-            reason = self._allowed(store, urgent=urgent, category=story.category, now=now)
+            reason = self._allowed(
+                store, urgent=urgent, category=story.category, now=now
+            )
             outlets = [_source_name(k) for k in story.outlets]
             if reason:
                 delivery = reason
@@ -841,13 +966,22 @@ class NewsWatcher:
                     title=story.title,
                     outlets=outlets,
                     url=story.url,
-                    text=format_story(story, urgent=urgent, now=now, follow_up=follow_up),
+                    text=format_story(
+                        story, urgent=urgent, now=now, follow_up=follow_up
+                    ),
                     dry_run=dry_run,
                 )
             story.alerted_score = score
             story.alerted_urgent = story.alerted_urgent or urgent
             story.followed_up = story.followed_up or follow_up
-            out.append({"title": story.title, "score": score, "urgent": urgent, "delivery": delivery})
+            out.append(
+                {
+                    "title": story.title,
+                    "score": score,
+                    "urgent": urgent,
+                    "delivery": delivery,
+                }
+            )
         return out
 
     def _buzz_allowed(self, store: NewsAlertStore, now: float) -> str | None:
@@ -857,17 +991,36 @@ class NewsWatcher:
             return "held:buzz_daily_cap"
         return None
 
-    def _emit_buzz(self, store, sender, now, dry_run, *, category, title, lines, score) -> str:
+    def _emit_buzz(
+        self, store, sender, now, dry_run, *, category, title, lines, score
+    ) -> str:
         reason = self._buzz_allowed(store, now)
         if reason:
             store.record(
-                now=now, kind="buzz", category=category, urgent=False, score=score,
-                title=title, outlets=[], url=None, delivery=reason,
+                now=now,
+                kind="buzz",
+                category=category,
+                urgent=False,
+                score=score,
+                title=title,
+                outlets=[],
+                url=None,
+                delivery=reason,
             )
             return reason
         return self._send(
-            store, sender, now=now, kind="buzz", category=category, urgent=False, score=score,
-            title=title, outlets=[], url=None, text=format_buzz(title, lines), dry_run=dry_run,
+            store,
+            sender,
+            now=now,
+            kind="buzz",
+            category=category,
+            urgent=False,
+            score=score,
+            title=title,
+            outlets=[],
+            url=None,
+            text=format_buzz(title, lines),
+            dry_run=dry_run,
         )
 
     def _decide_topics(self, store, sender, now, dry_run) -> list[dict[str, Any]]:
@@ -891,7 +1044,9 @@ class NewsWatcher:
                 continue
             self.topic_alerted[name] = now
             title = f"everyone is talking about {name}"
-            lines = [f"{len(last_hour)} headlines from {len(outlets)} outlets in the last hour (normal: about {baseline:.0f} an hour)"]
+            lines = [
+                f"{len(last_hour)} headlines from {len(outlets)} outlets in the last hour (normal: about {baseline:.0f} an hour)"
+            ]
             seen: list[frozenset[str]] = []
             for _ts, _src, headline in sorted(last_hour, key=lambda h: -h[0]):
                 words = tokens(headline)
@@ -900,12 +1055,21 @@ class NewsWatcher:
                 seen.append(words)
                 lines.append(headline)
             delivery = self._emit_buzz(
-                store, sender, now, dry_run, category="buzz_topic", title=title, lines=lines, score=len(last_hour)
+                store,
+                sender,
+                now,
+                dry_run,
+                category="buzz_topic",
+                title=title,
+                lines=lines,
+                score=len(last_hour),
             )
             out.append({"title": title, "delivery": delivery})
         return out
 
-    def _decide_trending(self, store, sender, now, dry_run, rows) -> list[dict[str, Any]]:
+    def _decide_trending(
+        self, store, sender, now, dry_run, rows
+    ) -> list[dict[str, Any]]:
         out = []
         prev = self.trending_prev
         self.trending_prev = rows
@@ -924,15 +1088,29 @@ class NewsWatcher:
             title = f"{symbol} jumps to #{row['rank']} on CoinGecko trending"
             lines = [
                 f"{row.get('name') or symbol}: {change:+.1f}% in 24h",
-                "Rank by market cap: " + (str(row["market_cap_rank"]) if row.get("market_cap_rank") else "unranked"),
+                "Rank by market cap: "
+                + (
+                    str(row["market_cap_rank"])
+                    if row.get("market_cap_rank")
+                    else "unranked"
+                ),
             ]
             delivery = self._emit_buzz(
-                store, sender, now, dry_run, category="buzz_trending", title=title, lines=lines, score=abs(change)
+                store,
+                sender,
+                now,
+                dry_run,
+                category="buzz_trending",
+                title=title,
+                lines=lines,
+                score=abs(change),
             )
             out.append({"title": title, "delivery": delivery})
         return out
 
-    def _decide_fear_greed(self, store, sender, now, dry_run, reading) -> list[dict[str, Any]]:
+    def _decide_fear_greed(
+        self, store, sender, now, dry_run, reading
+    ) -> list[dict[str, Any]]:
         prev = self.fear_greed_prev
         if prev is None or (reading.get("ts") and prev.get("ts") == reading.get("ts")):
             self.fear_greed_prev = prev or reading
@@ -950,9 +1128,18 @@ class NewsWatcher:
             title = f"Fear & Greed swings {value - before:+d} to {value} ({reading.get('label')})"
         if not title:
             return []
-        lines = [f"Was {before} ({prev.get('label')}), now {value} ({reading.get('label')})"]
+        lines = [
+            f"Was {before} ({prev.get('label')}), now {value} ({reading.get('label')})"
+        ]
         delivery = self._emit_buzz(
-            store, sender, now, dry_run, category="buzz_fear_greed", title=title, lines=lines, score=abs(value - before)
+            store,
+            sender,
+            now,
+            dry_run,
+            category="buzz_fear_greed",
+            title=title,
+            lines=lines,
+            score=abs(value - before),
         )
         return [{"title": title, "delivery": delivery}]
 
@@ -980,7 +1167,9 @@ class NewsWatcher:
                 fetched.append(source.key)
                 if items:
                     self._ingest(source, items, now, held)
-            self.stories = [s for s in self.stories if now - s.last_ts <= STORY_KEEP_SECONDS]
+            self.stories = [
+                s for s in self.stories if now - s.last_ts <= STORY_KEEP_SECONDS
+            ]
             if len(self.seen_ids) > 20_000:
                 self.seen_ids = set(list(self.seen_ids)[-10_000:])
             result: dict[str, Any] = {"fetched": fetched}
@@ -988,14 +1177,26 @@ class NewsWatcher:
             buzz: list[dict[str, Any]] = []
             buzz += self._decide_topics(store, sender, now, dry_run)
             if self._due("coingecko_trending", now):
-                payload = self._fetch_json("coingecko_trending", cs.COINGECKO_TRENDING_URL, now, TRENDING_TTL)
+                payload = self._fetch_json(
+                    "coingecko_trending", cs.COINGECKO_TRENDING_URL, now, TRENDING_TTL
+                )
                 if payload is not None:
-                    buzz += self._decide_trending(store, sender, now, dry_run, cs.parse_coingecko_trending(payload))
+                    buzz += self._decide_trending(
+                        store,
+                        sender,
+                        now,
+                        dry_run,
+                        cs.parse_coingecko_trending(payload),
+                    )
             if self._due("fear_greed", now):
-                payload = self._fetch_json("fear_greed", cs.FEAR_GREED_URL, now, FEAR_GREED_TTL)
+                payload = self._fetch_json(
+                    "fear_greed", cs.FEAR_GREED_URL, now, FEAR_GREED_TTL
+                )
                 reading = cs.parse_fear_greed(payload) if payload is not None else None
                 if reading:
-                    buzz += self._decide_fear_greed(store, sender, now, dry_run, reading)
+                    buzz += self._decide_fear_greed(
+                        store, sender, now, dry_run, reading
+                    )
             result["buzz"] = buzz
             return result
 
@@ -1015,7 +1216,9 @@ class NewsWatcher:
                     "ok": bool(h.get("last_ok_ts")) and h.get("failures", 0) == 0,
                     "detail": h.get("detail"),
                     "last_ok_ts": h.get("last_ok_ts"),
-                    "newest_item_age_hours": round((now - newest) / 3600, 1) if newest else None,
+                    "newest_item_age_hours": (
+                        round((now - newest) / 3600, 1) if newest else None
+                    ),
                 }
             )
         return {
@@ -1048,7 +1251,9 @@ TEST_TEXT = (
 
 
 watcher = NewsWatcher()
-news_sender = TelegramSender(enabled_env="MW_NEWS_TELEGRAM_ENABLED", test_text=TEST_TEXT)
+news_sender = TelegramSender(
+    enabled_env="MW_NEWS_TELEGRAM_ENABLED", test_text=TEST_TEXT, topic="MACRO"
+)
 
 
 def _main() -> None:
@@ -1057,8 +1262,12 @@ def _main() -> None:
     import tempfile
 
     parser = argparse.ArgumentParser(description=_main.__doc__)
-    parser.add_argument("--hold", default="", help="comma list of held symbols, e.g. BTC,SOL")
-    parser.add_argument("--all", action="store_true", help="also list headlines under the alert line")
+    parser.add_argument(
+        "--hold", default="", help="comma list of held symbols, e.g. BTC,SOL"
+    )
+    parser.add_argument(
+        "--all", action="store_true", help="also list headlines under the alert line"
+    )
     args = parser.parse_args()
     held = [s.strip().upper() for s in args.hold.split(",") if s.strip()]
     probe = NewsWatcher()
@@ -1077,13 +1286,21 @@ def _main() -> None:
         score = story.score()
         if score < alert_line() and not args.all:
             continue
-        flag = "URGENT" if score >= urgent_line() else ("ALERT " if score >= alert_line() else "      ")
-        print(f"{flag} {score:4.1f} {story.category:13} {'+'.join(story.outlets):28} {story.title[:110]}")
+        flag = (
+            "URGENT"
+            if score >= urgent_line()
+            else ("ALERT " if score >= alert_line() else "      ")
+        )
+        print(
+            f"{flag} {score:4.1f} {story.category:13} {'+'.join(story.outlets):28} {story.title[:110]}"
+        )
     with tempfile.TemporaryDirectory() as tmp:
         store = NewsAlertStore(Path(tmp) / "dry.sqlite")
         probe.trending_prev = []
         probe.fear_greed_prev = None
-        result = probe.tick(store=store, sender=None, held_symbols=held, now=now + 1, dry_run=True)
+        result = probe.tick(
+            store=store, sender=None, held_symbols=held, now=now + 1, dry_run=True
+        )
         print("\nbuzz:", result.get("buzz"))
 
 

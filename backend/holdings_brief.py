@@ -25,6 +25,7 @@ import math
 import os
 import re
 import sqlite3
+from collections import deque
 import threading
 import time
 from pathlib import Path
@@ -35,6 +36,7 @@ DEFAULT_INTERVAL_SECONDS = 1800
 DEFAULT_NEAR_PCT = 2.0
 DEFAULT_MOVE_PCT = 1.0
 DEFAULT_MAX_PER_DAY = 6
+DEFAULT_CARRY_MAX_SECONDS = 7200
 MESSAGE_MAX_CHARS = 3500
 
 # Position tiers. A position is "large" if either its USD value or its share of
@@ -95,6 +97,25 @@ def move_pct() -> float:
 
 def max_per_day() -> int:
     return env_int("MW_HOLDINGS_BRIEF_MAX_PER_DAY", DEFAULT_MAX_PER_DAY, 0, 48)
+
+
+def cap_since(since_ts: float) -> float:
+    """Start of a cap's counting window. ``MW_ALERT_CAP_RESET_TS`` (epoch
+    seconds) restarts every Telegram cap from that moment without deleting
+    sent rows; the caps themselves stay on, and the setting stops mattering
+    once the window has moved past it."""
+    try:
+        floor = float(os.environ.get("MW_ALERT_CAP_RESET_TS") or 0)
+    except ValueError:
+        floor = 0.0
+    return max(float(since_ts), floor)
+
+
+def carry_max_seconds() -> int:
+    """How long a coin may keep its last published levels (default 2 h)."""
+    return env_int(
+        "MW_HOLDINGS_BRIEF_CARRY_MAX_SECONDS", DEFAULT_CARRY_MAX_SECONDS, 0, 86_400
+    )
 
 
 def interval_seconds() -> int:
@@ -245,7 +266,15 @@ def detect_changes(
     """Transitions between two snapshots. The first snapshot has none."""
     if previous is None:
         return []
-    near = near_pct() if near is None else near
+    from holdings_watch import position
+
+    def within(e, side):
+        if near is not None or not e.get("price"):
+            return (_near_stop if side == "stop" else _near_trim)(
+                e, near if near is not None else near_pct()
+            )
+        return position(e, e["price"], 1, 1, None)["near_" + side]
+
     move = move_pct() if move is None else move
     before = {e["symbol"]: e for e in previous}
     after = {e["symbol"]: e for e in current}
@@ -263,14 +292,14 @@ def detect_changes(
         both = bool(prior.get("available"))
         if _breached(entry) and not (both and _breached(prior)):
             changes.append({"kind": "stop_breached", "symbol": symbol, "entry": entry})
-        elif _near_stop(entry, near) and not (
-            both and (_near_stop(prior, near) or _breached(prior))
+        elif within(entry, "stop") and not (
+            both and (within(prior, "stop") or _breached(prior))
         ):
             changes.append({"kind": "near_stop", "symbol": symbol, "entry": entry})
         if _trim_reached(entry) and not (both and _trim_reached(prior)):
             changes.append({"kind": "trim_reached", "symbol": symbol, "entry": entry})
-        elif _near_trim(entry, near) and not (
-            both and (_near_trim(prior, near) or _trim_reached(prior))
+        elif within(entry, "trim") and not (
+            both and (within(prior, "trim") or _trim_reached(prior))
         ):
             changes.append({"kind": "near_trim", "symbol": symbol, "entry": entry})
         if both:
@@ -299,26 +328,40 @@ def detect_changes(
 
 
 def carry_forward(
-    previous: list[dict[str, Any]] | None, current: list[dict[str, Any]]
+    previous: list[dict[str, Any]] | None,
+    current: list[dict[str, Any]],
+    now: float | None = None,
 ) -> list[dict[str, Any]]:
     """Keep the last published levels when this cycle could not compute them.
 
     A candle or quote outage would otherwise blank a coin's levels and, when
     they came back, replay "near stop" as if it were new. The kept entry is
     marked ``stale``, keeps its original ``as_of`` and its levels, and takes
-    this cycle's position size.
+    this cycle's position size and price (distances are recomputed from it).
+    Levels older than ``carry_max_seconds()`` are dropped instead, so the
+    watch never alerts on stops computed hours ago.
     """
     if not previous:
         return current
     before = {e["symbol"]: e for e in previous}
+    oldest = None if now is None else now - carry_max_seconds()
     kept = []
     for entry in current:
         prior = before.get(entry["symbol"])
-        if not entry.get("available") and prior and prior.get("available"):
+        if (
+            not entry.get("available")
+            and prior
+            and prior.get("available")
+            and (oldest is None or (_number(prior.get("as_of")) or 0) >= oldest)
+        ):
+            price = _number(entry.get("price")) or _number(prior.get("price"))
             kept.append(
                 {
                     **prior,
                     "stale": True,
+                    "price": price,
+                    "stop_distance_pct": _pct_from(price, prior.get("stop_trigger")),
+                    "trim_distance_pct": _pct_from(price, prior.get("first_trim")),
                     "reason": entry.get("reason"),
                     "quantity": entry.get("quantity"),
                     "value_usd": entry.get("value_usd"),
@@ -329,6 +372,44 @@ def carry_forward(
             )
         else:
             kept.append(entry)
+    return kept
+
+
+LEVEL_FIELDS = (
+    "stop_trigger",
+    "stop_limit",
+    "stop_distance_pct",
+    "first_trim",
+    "trim_distance_pct",
+    "support_low",
+    "support_high",
+)
+
+
+def expire_carried(entries: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
+    """Carried levels past ``carry_max_seconds()`` lose their levels.
+
+    The watch reads the latest snapshot between briefs, and briefs can keep
+    skipping (for example while the portfolio is unavailable), so the age
+    limit is enforced here too. Size, price and ATR stay, so move and volume
+    alerts keep working.
+    """
+    oldest = now - carry_max_seconds()
+    kept = []
+    for entry in entries:
+        if (
+            entry.get("stale")
+            and entry.get("available")
+            and (_number(entry.get("as_of")) or 0) < oldest
+        ):
+            entry = {
+                **entry,
+                **dict.fromkeys(LEVEL_FIELDS),
+                "available": False,
+                "stale": False,
+                "reason": "Carried levels expired.",
+            }
+        kept.append(entry)
     return kept
 
 
@@ -421,13 +502,23 @@ class HoldingsBriefStore:
         self.db_path = Path(db_path or configured or DEFAULT_DB_PATH)
         self._lock = threading.Lock()
         self._ready = False
+        self.delivery_lock = threading.RLock()
+        self.pending_alerts = deque()
+        self.recent_dispatches = deque()
 
     def _connect(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.db_path, timeout=5, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
         if not self._ready:
             with self._lock:
+                import alert_state
+
+                alert_state.migrate(conn)
                 conn.executescript(
                     """
                     CREATE TABLE IF NOT EXISTS holdings_brief_snapshots (
@@ -574,8 +665,9 @@ class HoldingsBriefStore:
         severity: float,
         text: str,
         delivery: str,
+        transaction=None,
     ) -> int:
-        conn = self._connect()
+        conn = transaction or self._connect()
         try:
             cur = conn.execute(
                 "INSERT INTO holdings_watch_alerts "
@@ -590,13 +682,15 @@ class HoldingsBriefStore:
                     float(severity),
                     text,
                     delivery[:200],
-                    1 if delivery == "sent" else 0,
+                    1 if delivery in ("sent", "queued") else 0,
                 ),
             )
-            conn.commit()
+            if transaction is None:
+                conn.commit()
             return int(cur.lastrowid)
         finally:
-            conn.close()
+            if transaction is None:
+                conn.close()
 
     def last_alert(self, symbol: str, kind: str) -> dict[str, Any] | None:
         conn = self._connect()
@@ -663,7 +757,7 @@ def run_cycle(
         entry["as_of"] = int(now)
     latest = store.latest()
     previous = latest["entries"] if latest else None
-    entries = carry_forward(previous, entries)
+    entries = carry_forward(previous, entries, now=now)
     changes = detect_changes(previous, entries)
     snapshot_id = store.record(
         entries, changes, now=now, meta={"portfolio_total_usd": _number(total_usd)}
@@ -671,6 +765,8 @@ def run_cycle(
     delivery = "none"
     delivered_ts = None
     kinds = notify_kinds()
+    if os.getenv("SELL_LEVELS_MODE") == "v2":
+        kinds = kinds - {"stop_moved"}
     to_send = [
         c
         for c in changes
@@ -682,7 +778,7 @@ def run_cycle(
     elif to_send:
         if not sender.configured():
             delivery = "skipped:not_configured"
-        elif store.brief_sent_since(now - 86_400) >= max_per_day():
+        elif store.brief_sent_since(cap_since(now - 86_400)) >= max_per_day():
             delivery = "skipped:daily_cap"
         else:
             ok, detail = sender.send_html(brief_message(to_send))

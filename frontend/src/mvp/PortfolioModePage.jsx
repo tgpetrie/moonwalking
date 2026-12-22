@@ -1,5 +1,6 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { formatPrice } from "../utils/format.js";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CoinMark, Telemetry, useDeskControls } from "./Desk.jsx";
+import { useCoinIconMap } from "../utils/coinIcons.js";
 import CoinPositioning from "../components/CoinPositioning.jsx";
 import HoldingsBriefPanel from "./HoldingsBriefPanel.jsx";
 import {
@@ -18,6 +19,19 @@ import {
   describeEvidenceTier,
   indexLiveRankings,
 } from "./portfolioSignals.js";
+import {
+  consistentProximityState,
+  deriveProximityState,
+  normalizeRiskLevels,
+  portfolioRiskSummary,
+  sortHoldingsByUrgency,
+} from "./portfolioRisk.js";
+import PortfolioDeepDiveDrawer from "./PortfolioDeepDiveDrawer.jsx";
+import { CleanZoneRadar } from "./PortfolioCockpitExtensions.jsx";
+
+const BACKGROUND_RETRY_MS = 20000;
+const BACKGROUND_RETRY_LIMIT = 6;
+
 
 const moneyFormatter = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -44,7 +58,7 @@ function unitPrice(value) {
   // separators ($4,281.55). Below that it rounds everything to "$0.00", so
   // hand off to the shared significant-digit formatter.
   if (Math.abs(parsed) >= 1) return money(parsed);
-  return formatPrice(parsed, { fallback: "Unavailable" });
+  return `$${parsed.toLocaleString("en-US", { maximumFractionDigits: 12 })}`;
 }
 
 function number(value, maximumFractionDigits = 8) {
@@ -74,6 +88,116 @@ function finiteOrNull(value) {
   if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+function estimated24hPnl(holdings, summary) {
+  const explicit = finiteOrNull(summary?.pnl_24h_usd ?? summary?.total_24h_pnl_usd);
+  if (explicit !== null) return explicit;
+  let total = 0;
+  for (const holding of holdings || []) {
+    const value = finiteOrNull(holding.market_value_usd);
+    const change = finiteOrNull(holding.price_change_24h_pct);
+    if (value === null || change === null || change <= -100) return null;
+    total += value - value / (1 + change / 100);
+  }
+  return total;
+}
+
+function RiskRangeGauge({ holding }) {
+  const levels = normalizeRiskLevels(holding);
+  const values = [levels.stop, levels.supportLow, levels.supportHigh, levels.price, levels.trim].filter((value) => value !== null);
+  if (values.length < 2) return <div className="mw-risk-gauge mw-risk-gauge--empty">Range levels unavailable</div>;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const position = (value) => `${max === min ? 50 : 7 + ((value - min) / (max - min)) * 86}%`;
+  return (
+    <div className="mw-risk-gauge" aria-label={`Stop to trim range for ${holding.symbol}`}>
+      <div className="mw-risk-gauge__track">
+        {levels.supportLow !== null ? (
+          <span className="mw-risk-gauge__support" style={{ left: position(levels.supportLow), width: `${((levels.supportHigh - levels.supportLow) / (max - min || 1)) * 86}%` }} />
+        ) : null}
+        {levels.stop !== null ? <span className="mw-risk-gauge__level is-stop" style={{ left: position(levels.stop) }} title={`Stop ${unitPrice(levels.stop)}`} /> : null}
+        {levels.price !== null ? <span className="mw-risk-gauge__price" style={{ left: position(levels.price) }} title={`Live ${unitPrice(levels.price)}`} /> : null}
+        {levels.trim !== null ? <span className="mw-risk-gauge__level is-trim" style={{ left: position(levels.trim) }} title={`Trim ${unitPrice(levels.trim)}`} /> : null}
+      </div>
+    </div>
+  );
+}
+
+function PortfolioPulseBar({ holdings, summary, marketContext }) {
+  const risk = portfolioRiskSummary(holdings);
+  const pnl24h = estimated24hPnl(holdings, summary);
+  const regime = marketContext?.market_regime || marketContext?.regime || summary?.market_regime || "Market regime unavailable";
+  return (
+    <section className="mw-portfolio-pulse" aria-label="Portfolio pulse">
+      <article><span>Total portfolio value</span><strong>{money(summary.total_value_usd)}</strong></article>
+      <article><span>24h P&amp;L</span><strong className={pnl24h < 0 ? "is-negative" : "is-positive"}>{money(pnl24h)}</strong></article>
+      <article><span>Value at risk to stop</span><strong>{money(risk.risk)}</strong><small>Known stop levels only</small></article>
+      <article className="mw-portfolio-pulse__regime"><span>Market regime</span><strong>{typeof regime === "string" ? regime : regime.label ?? "Market regime unavailable"}</strong><small>BTC / ETH correlation {finiteOrNull(marketContext?.btc_eth_correlation)?.toFixed(2) ?? "unavailable"}</small></article>
+    </section>
+  );
+}
+
+function PortfolioRiskTable({ holdings, onOpen, focusedSymbol }) {
+  const [showDust, setShowDust] = useState(false);
+  const [selected, setSelected] = useState(new Set());
+  const sorted = sortHoldingsByUrgency(holdings);
+  // Keep unpriced positions visible. Only confirmed sub-dollar balances are dust.
+  const material = sorted.filter(h => (finiteOrNull(h.market_value_usd) ?? Infinity) >= 1);
+  const dust = sorted.length - material.length;
+  const rows = showDust ? sorted : material;
+  const icons = useCoinIconMap(rows.map(h => h.symbol));
+  const key = h => h.account_id || h.symbol;
+  const select = (items, checked) => setSelected(previous => {
+    const next = new Set(previous);
+    items.forEach(item => checked ? next.add(key(item)) : next.delete(key(item)));
+    return next;
+  });
+  const count = rows.filter(h => selected.has(key(h))).length;
+  return (
+    <section className="desk-book" aria-label="Holdings urgency table">
+      <table>
+        <colgroup><col style={{ width: 36 }} /><col style={{ width: "15%" }} />
+          <col /><col /><col style={{ width: "14%" }} /><col /><col style={{ width: "17%" }} />
+          <col style={{ width: "15%" }} /><col style={{ width: 72 }} /></colgroup>
+        <thead><tr>
+          <th><input type="checkbox" aria-label="Select visible holdings" disabled={!rows.length}
+            ref={node => { if (node) node.indeterminate = count > 0 && count < rows.length; }}
+            checked={!!count && count === rows.length} onChange={e => select(rows, e.target.checked)} /></th>
+          <th>Asset</th><th>Price / 24h</th><th>Stop</th><th>Support zone</th><th>Trim</th>
+          <th>Stop → Support → Price → Trim</th><th>Status</th><th>Action</th>
+        </tr></thead>
+        <tbody>{rows.map(h => {
+          const state = h.proximity_state || deriveProximityState(h);
+          const levels = normalizeRiskLevels(h);
+          const label = state === "BROKE_SUPPORT" ? "Do Not Add" : state.toLowerCase().replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase());
+          const checked = selected.has(key(h));
+          return <tr key={key(h)} aria-current={focusedSymbol === h.symbol.toUpperCase() || undefined}
+            data-checked={checked} onClick={() => onOpen(h.symbol)}>
+            <td onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${h.symbol}`}
+              checked={checked} onChange={e => select([h], e.target.checked)} /></td>
+            <th scope="row"><div className="desk-asset"><CoinMark symbol={h.symbol} src={icons.get(h.symbol)} />
+              <div>{h.symbol}<small>{h.allocation_pct != null ? percent(h.allocation_pct) : money(h.market_value_usd)}</small></div></div></th>
+            <td>{unitPrice(levels.price)}<small className={signClass(h.price_change_24h_pct)}>{percent(h.price_change_24h_pct, { signed: true })}</small></td>
+            <td>{levels.stop == null ? "—" : unitPrice(levels.stop)}
+              {h.levels_stale_as_of !== undefined && levels.stop != null && <small className="desk-stale-levels"
+                title="These levels could not be recalculated this cycle and are carried over">
+                levels from {h.levels_stale_as_of ? dateTime(h.levels_stale_as_of * 1000) : "an earlier brief"}</small>}</td>
+            <td>{levels.supportLow == null ? "—" : <>{unitPrice(levels.supportLow)}<small>– {unitPrice(levels.supportHigh)}</small></>}</td>
+            <td>{levels.trim == null ? "—" : unitPrice(levels.trim)}</td>
+            <td><RiskRangeGauge holding={h} /></td>
+            <td><span className={`mw-risk-state is-${state.toLowerCase()}`}>{label}{h.tier === "large" && ["NEAR_STOP", "STOP_HIT"].includes(state) ? " · Large" : ""}</span>
+              {levels.armed && <small>Paper armed</small>}</td>
+            <td><button className="desk-focus" aria-label={`Focus ${h.symbol}`} type="button"
+              onClick={e => { e.stopPropagation(); onOpen(h.symbol); }}>FOCUS</button></td>
+          </tr>;
+        })}</tbody>
+      </table>
+      {!rows.length && <p>No material holdings</p>}
+      {(dust > 0 || count > 0) && <footer>{dust > 0 && <button onClick={() => setShowDust(!showDust)}>{showDust ? "Hide" : "Show"} dust ({dust})</button>}
+        {count > 0 && <span>{count} selected · {money(rows.reduce((sum,h) => selected.has(key(h)) ? sum + Number(h.market_value_usd || 0) : sum, 0))}</span>}</footer>}
+    </section>
+  );
 }
 
 function dateTime(value) {
@@ -537,11 +661,27 @@ function OpenOrders({ orders }) {
   );
 }
 
-export default function PortfolioModePage() {
+export default function PortfolioModePage({ owner }) {
   const [portfolio, setPortfolio] = useState(null);
   const [marketContext, setMarketContext] = useState(null);
   const [oauthConnected, setOauthConnected] = useState(false);
   const [state, setState] = useState({ loading: true, error: null });
+  const [focusedSymbol, setFocusedSymbol] = useState(() => new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
+  const [controls, setControls] = useDeskControls();
+  const [brief, setBrief] = useState(null);
+  const [armedPlans, setArmedPlans] = useState(() => {
+    const plans = {};
+    let keys;
+    try { keys = Object.keys(window.localStorage); } catch { return plans; }
+    for (const key of keys) {
+      if (!owner || !key.startsWith(`bhabit.paper_plan.${encodeURIComponent(owner)}.`)) continue;
+      try {
+        const plan = JSON.parse(window.localStorage.getItem(key));
+        if (plan?.owner === owner && plan?.paper && plan.status === "armed" && plan.action !== "buy") plans[plan.symbol] = plan;
+      } catch { /* Ignore unreadable saved previews. */ }
+    }
+    return plans;
+  });
 
   const refreshOAuthStatus = useCallback(async () => {
     try {
@@ -554,12 +694,10 @@ export default function PortfolioModePage() {
 
   const load = useCallback(async ({ force = false } = {}) => {
     setState((current) => ({ ...current, loading: true, error: null }));
-    const [portfolioResult, marketResult] = await Promise.allSettled([
-      fetchPortfolioIntel({ force }),
-      fetchPortfolioMarketContext(),
-    ]);
+    // The market board only decorates rows: never hold the holdings for it.
+    fetchPortfolioMarketContext().then(setMarketContext, () => {});
+    const [portfolioResult] = await Promise.allSettled([fetchPortfolioIntel({ force })]);
     refreshOAuthStatus();
-    if (marketResult.status === "fulfilled") setMarketContext(marketResult.value);
     if (portfolioResult.status === "fulfilled") {
       setPortfolio(portfolioResult.value);
       setState({ loading: false, error: null });
@@ -600,6 +738,24 @@ export default function PortfolioModePage() {
 
   useEffect(() => { load(); }, [load]);
 
+  // The server answered with its last load and is refreshing behind it. Read
+  // again until a newer copy arrives, a bounded number of times (a slow
+  // refresh can outlast one 20 s wait).
+  const servedFromBackground = portfolio?.cache === "background";
+  const backgroundRetries = useRef(0);
+  useEffect(() => {
+    if (!servedFromBackground) {
+      backgroundRetries.current = 0;
+      return undefined;
+    }
+    if (backgroundRetries.current >= BACKGROUND_RETRY_LIMIT) return undefined;
+    const timer = window.setTimeout(() => {
+      backgroundRetries.current += 1;
+      load();
+    }, BACKGROUND_RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [portfolio, servedFromBackground, load]);
+
   const rankings = useMemo(() => indexLiveRankings(marketContext), [marketContext]);
   const holdings = Array.isArray(portfolio?.holdings) ? portfolio.holdings : [];
   const cryptoHoldings = holdings.filter((holding) => !holding.is_cash);
@@ -607,6 +763,65 @@ export default function PortfolioModePage() {
   const summary = portfolio?.summary || {};
   const intelSummary = portfolio?.intel_summary || null;
   const intelAvailable = Boolean(portfolio?.intel_available);
+  const market = marketContext?.data ?? marketContext;
+  const displayedHoldings = cryptoHoldings.map((holding) => {
+    const plan = armedPlans[String(holding.symbol || "").toUpperCase()];
+    const row = brief?.snapshot?.entries?.find(entry => entry.symbol === holding.symbol);
+    const quote = market?.quotes?.[holding.symbol] ?? market?.latest_by_symbol?.[holding.symbol];
+    const levels = holding.risk_levels ?? holding.levels ?? {};
+    // The brief carries the live feed price its status was judged against;
+    // show that one so the price and the status always agree.
+    const livePrice = row?.feed_state === "LIVE" ? finiteOrNull(row.price) : null;
+    const merged = {
+      ...holding,
+      ...(livePrice !== null && { price_usd: livePrice }),
+      volume_24h_usd: holding.volume_24h_usd ?? quote?.volume_24h_usd,
+      volume_24h: holding.volume_24h ?? quote?.volume_24h,
+      briefEntry: row, tier: row?.tier ?? holding.tier,
+      ...(plan && { armed_plan: plan }),
+      levels_stale_as_of: row?.available && row?.stale ? row.as_of ?? null : undefined,
+      risk_levels: row?.available ? {
+        ...levels,
+        stop: row.stop_trigger ?? levels.stop, trim: row.first_trim ?? levels.trim,
+        support_low: row.support_low ?? levels.support_low, support_high: row.support_high ?? levels.support_high,
+        hourly_atr: row.atr ?? levels.hourly_atr, support_touches: row.support_touches ?? levels.support_touches,
+      } : levels,
+    };
+    merged.proximity_state = consistentProximityState(row?.proximity_state ?? holding.proximity_state, merged);
+    return merged;
+  });
+  const focusedHolding = displayedHoldings.find((holding) => String(holding.symbol || "").toUpperCase() === focusedSymbol) || null;
+
+  const openHolding = (symbol) => {
+    const normalized = String(symbol || "").trim().toUpperCase();
+    if (!normalized) return;
+    const url = new URL(window.location.href);
+    if (focusedSymbol === normalized) return;
+    url.searchParams.set("focus", normalized);
+    window.history.pushState(window.history.state, "", url);
+    setFocusedSymbol(normalized);
+  };
+  const closeHolding = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("focus");
+    window.history.pushState(window.history.state, "", url);
+    setFocusedSymbol(null);
+  };
+
+  useEffect(() => {
+    const syncFocus = () => setFocusedSymbol(new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
+    window.addEventListener("popstate", syncFocus);
+    return () => window.removeEventListener("popstate", syncFocus);
+  }, []);
+
+  useEffect(() => {
+    const onPlan = (event) => {
+      const plan = event.detail;
+      if (plan?.symbol && plan.owner === owner) setArmedPlans((current) => ({ ...current, [plan.symbol]: plan }));
+    };
+    window.addEventListener("bhabit:paper-plan", onPlan);
+    return () => window.removeEventListener("bhabit:paper-plan", onPlan);
+  }, [owner]);
 
   if (state.loading && !portfolio) {
     return (
@@ -622,19 +837,17 @@ export default function PortfolioModePage() {
   }
 
   return (
-    <div className="mw-stack mw-portfolio-mode">
-      <section className="mw-panel mw-portfolio-command">
-        <div>
-          <div className="mw-portfolio-command__eyebrow-row">
-            <p className="mw-eyebrow">Private Portfolio Mode</p>
-            <span className="mw-status-chip mw-status-chip--accent">View only</span>
-            {portfolio?.status === "stale" ? <span className="mw-status-chip">Stale</span> : null}
-          </div>
-          <h2>Your Coinbase trading cockpit</h2>
-          <p>Balances, cost-basis truth, and BHABIT market-condition reads. No trading or transfer action exists in Stage 1.</p>
+    <div className={`desk mw-portfolio-mode${focusedHolding ? " has-focus" : ""}`}>
+      <Telemetry controls={controls} onChange={setControls} market={marketContext} brief={brief} snapshot={portfolio} />
+      <section className="desk-title">
+        <div><h1>Portfolio Cockpit</h1>
+          <span>{money(summary.total_value_usd)} total · {cryptoHoldings.length} assets · View only</span>
         </div>
         <div className="mw-portfolio-command__refresh">
-          <span>Updated {dateTime(portfolio?.updated_at)}</span>
+          <span>
+            Updated {dateTime(portfolio?.updated_at)}
+            {servedFromBackground ? " · refreshing in the background" : ""}
+          </span>
           <button type="button" className="mw-button mw-button--ghost" disabled={state.loading} onClick={() => load({ force: true })}>
             {state.loading ? "Refreshing" : "Refresh Coinbase"}
           </button>
@@ -648,10 +861,14 @@ export default function PortfolioModePage() {
 
       {state.error ? <p className="mw-auth-feedback mw-auth-feedback--error">{state.error.error}</p> : null}
 
-      <HoldingsBriefPanel />
-
+      <HoldingsBriefPanel onBrief={setBrief} controls={controls} />
+      <PortfolioRiskTable holdings={displayedHoldings} onOpen={openHolding} focusedSymbol={focusedSymbol} />
+      <CleanZoneRadar />
+      {focusedHolding && <PortfolioDeepDiveDrawer owner={owner} key={focusedHolding.symbol}
+        holding={{ ...focusedHolding, portfolio_total_usd: summary.total_value_usd }} onClose={closeHolding} />}
+      <details className="desk-more"><summary>Portfolio metrics, cost basis &amp; open orders</summary>
+      <PortfolioPulseBar holdings={displayedHoldings} summary={summary} marketContext={marketContext} />
       <section className="mw-portfolio-summary" aria-label="Portfolio summary">
-        <article className="mw-panel mw-portfolio-stat is-primary"><span>Total portfolio</span><strong>{money(summary.total_value_usd)}</strong><small>{cryptoHoldings.length} crypto holdings</small></article>
         <article className="mw-panel mw-portfolio-stat"><span>Cash available</span><strong>{money(summary.cash_value_usd)}</strong><small>{cashHoldings.map((holding) => holding.symbol).join(" · ") || "No cash balance"}</small></article>
         <article className="mw-panel mw-portfolio-stat"><span>Known unrealized P&amp;L</span><strong className={signClass(summary.known_unrealized_pnl_usd)}>{money(summary.known_unrealized_pnl_usd)}</strong><small>Only complete cost basis included</small></article>
         <article className="mw-panel mw-portfolio-stat"><span>Cost-basis coverage</span><strong>{percent(summary.cost_basis_coverage_pct)}</strong><small>{summary.open_order_count || 0} open orders</small></article>
@@ -678,7 +895,7 @@ export default function PortfolioModePage() {
         {cryptoHoldings.length ? (
           <div className="mw-portfolio-holding-grid">
             {cryptoHoldings.map((holding) => (
-              <HoldingCard key={holding.account_id || holding.symbol} holding={holding} liveRow={rankings[holding.symbol]} onCostBasisChange={() => load({ force: true })} />
+              <HoldingCard key={holding.account_id || holding.symbol} holding={displayedHoldings.find((row) => row.symbol === holding.symbol && row.account_id === holding.account_id) || holding} liveRow={rankings[holding.symbol]} onCostBasisChange={() => load({ force: true })} />
             ))}
           </div>
         ) : <article className="mw-panel mw-portfolio-empty-copy">Coinbase returned no non-cash holdings for this portfolio.</article>}
@@ -707,6 +924,7 @@ export default function PortfolioModePage() {
           );
         })()}
       </section>
+      </details>
     </div>
   );
 }

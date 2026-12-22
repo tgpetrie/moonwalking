@@ -3,7 +3,8 @@
 `backend/news_watch.py` sends headline alerts to the same Telegram bot and chat
 as the holdings alerts (`docs/HOLDINGS_BRIEF.md`), with its own switch, caps and
 SQLite file (`backend/data/news_watch.sqlite`). Public feeds only, no API keys,
-no trading.
+no trading. In a forum supergroup they go to the `TELEGRAM_TOPIC_MACRO_ID` topic
+(General when unset). `MW_ALERT_CAP_RESET_TS` restarts these caps too.
 
 ## Sources (checked live 2026-12-20)
 
@@ -56,7 +57,7 @@ re-sent after a restart.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `MW_NEWS_WATCH_ENABLED` | 1 | run the watcher |
+| `MW_NEWS_WATCH_ENABLED` | 0 | run the watcher; set 1 on the one server that should send (the Mac), so a second backend with the same token never doubles alerts |
 | `MW_NEWS_TELEGRAM_ENABLED` | 1 | send news messages (holdings has its own switch) |
 | `MW_NEWS_WATCH_INTERVAL_SECONDS` | 60 | loop interval; each source has its own refresh time (90 s to 5 min) |
 | `MW_NEWS_SENSITIVITY` | 1.0 | above 1 alerts more, below 1 less (0.25 to 4) |

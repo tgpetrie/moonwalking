@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { fetchHoldingsBrief, PortfolioApiError, sendHoldingsBriefTest } from "./portfolioApi.js";
 import "./HoldingsBriefPanel.css";
 
-const REFRESH_MS = 60 * 1000;
+const REFRESH_MS = 8 * 1000;
 
 const TEST_RESULT = {
   sent: "Test message sent. Check Telegram.",
@@ -60,6 +60,8 @@ function usd(value) {
 }
 
 function stopTone(entry, nearByTier) {
+  if (entry.feed_state && entry.feed_state !== "LIVE") return "";
+  if (entry.near_stop != null) return entry.near_stop ? "is-near" : entry.stop_distance_pct != null && entry.stop_distance_pct >= 0 ? "is-breached" : "";
   const d = Number(entry.stop_distance_pct);
   if (!entry.available || !Number.isFinite(d)) return "";
   if (d >= 0) return "is-breached";
@@ -80,7 +82,7 @@ function DeliveryChip({ delivery }) {
   return <span className="mw-status-chip" title={`Missing: ${(delivery.missing || []).join(", ")}`}>Telegram not set up</span>;
 }
 
-export default function HoldingsBriefPanel() {
+export default function HoldingsBriefPanel({ onBrief, controls }) {
   const [brief, setBrief] = useState(null);
   const [hidden, setHidden] = useState(false);
   const [error, setError] = useState(null);
@@ -89,16 +91,19 @@ export default function HoldingsBriefPanel() {
 
   const load = useCallback(async () => {
     try {
-      setBrief(await fetchHoldingsBrief());
+      const payload = await fetchHoldingsBrief();
+      setBrief(payload);
+      onBrief?.(payload);
       setError(null);
     } catch (err) {
+      onBrief?.(null);
       if (err instanceof PortfolioApiError && (err.status === 401 || err.status === 403)) {
         setHidden(true);
         return;
       }
       setError(err?.message || "The holdings brief is unavailable.");
     }
-  }, []);
+  }, [onBrief]);
 
   useEffect(() => {
     load();
@@ -124,7 +129,7 @@ export default function HoldingsBriefPanel() {
   const stale = Boolean(freshness?.stale);
   const staleNote = staleText(freshness, brief?.snapshot?.created_ts);
 
-  return (
+  const panel = (
     <section className={`mw-panel mw-holdings-brief${stale ? " is-stale" : ""}`} aria-label="Holdings brief">
       <div className="mw-panel__header mw-holdings-brief__header">
         <div>
@@ -154,7 +159,7 @@ export default function HoldingsBriefPanel() {
       {error ? <p className="mw-auth-feedback mw-auth-feedback--error">{error}</p> : null}
       {staleNote ? <p className="mw-holdings-brief__stale-note" role="status">{staleNote}</p> : null}
 
-      {allEntries.length ? (
+      {!controls && allEntries.length ? (
         <div className="mw-holdings-brief__scope" role="group" aria-label="Which coins to show">
           <button type="button" className="mw-button mw-button--ghost" aria-pressed={scope === "all"} onClick={() => setScope("all")}>
             All holdings ({allEntries.length})
@@ -165,6 +170,22 @@ export default function HoldingsBriefPanel() {
         </div>
       ) : null}
 
+      {brief?.observations?.length > 0 && (
+        <details className="mw-holdings-brief__changes">
+          <summary>Live alerts · evidence and outcomes</summary>
+          <ul>{brief.observations.map(o => (
+            <li key={o.alert_id + (o.symbol || "")}>
+              <time>{clock(o.created_at_ms / 1000)}</time>
+              <span>{o.verification_status || o.formula_tag} · {o.title_text} {o.suppressed_reason}
+                {o.urls.map((url,i) => <a key={url} href={url} target="_blank" rel="noopener noreferrer"> Source {i+1}</a>)}
+                {o.why_context && <small>{o.why_context}</small>}
+                {o.p_t0 != null && <small> {o.symbol} · Start {price(o.p_t0)}
+                  {[1,5,15,60].map(m => <span key={m}> · +{m}m {price(o["p_"+m+"m"])}</span>)}</small>}
+              </span>
+            </li>
+          ))}</ul>
+        </details>
+      )}
       {alerts.length ? (
         <div className="mw-holdings-brief__changes mw-holdings-brief__alerts">
           <h3>Live alerts</h3>
@@ -180,7 +201,7 @@ export default function HoldingsBriefPanel() {
         </div>
       ) : null}
 
-      {!brief ? (
+      {controls && brief ? null : !brief ? (
         <p className="mw-holdings-brief__empty">Loading the holdings brief…</p>
       ) : brief.status === "pending" ? (
         <p className="mw-holdings-brief__empty">The first brief runs at {clock(brief.next_run_ts)}.</p>
@@ -209,6 +230,12 @@ export default function HoldingsBriefPanel() {
                 <tr key={entry.symbol} className={stopTone(entry, nearByTier)}>
                   <th scope="row">
                     {entry.symbol}
+                    {entry.stop_state === "BREACHED" && (
+                      <small className="mw-holdings-brief__stale">
+                        {entry.active_mode === "shadow" ? "Shadow v2" : "Active v2"} · BREACHED
+                      </small>
+                    )}
+                    {entry.feed_state && entry.feed_state !== "LIVE" && <small>{entry.feed_state.replace("_", " ")}</small>}
                     {entry.stale ? <small className="mw-holdings-brief__stale">levels from {clock(entry.as_of)}</small> : null}
                   </th>
                   <td className="mw-holdings-brief__size">
@@ -219,10 +246,14 @@ export default function HoldingsBriefPanel() {
                   <td>{price(entry.price)}</td>
                   {entry.available ? (
                     <>
-                      <td>{price(entry.stop_trigger)}</td>
+                      <td>{price(entry.stop_trigger)}
+                        {entry.v2_ratchet_stop != null && <small style={{display:"block"}}>
+                          Active {entry.active_mode === "v2" ? "v2" : "v1"} · v1 {price(entry.v1_calc_stop)} · v2 {price(entry.v2_ratchet_stop)}
+                        </small>}
+                      </td>
                       <td>{price(entry.stop_limit)}</td>
                       <td className="mw-holdings-brief__dist mw-holdings-brief__dist--stop">{distance(entry.stop_distance_pct)}</td>
-                      <td>{price(entry.first_trim)}</td>
+                      <td>{price(entry.first_trim)}{entry.active_mode === "shadow" && entry.v2_breakout_trim != null && <small> · Shadow {price(entry.v2_breakout_trim)}</small>}</td>
                       <td className="mw-holdings-brief__dist">{distance(entry.trim_distance_pct)}</td>
                       <td>{price(entry.support_low)}–{price(entry.support_high)}</td>
                     </>
@@ -252,8 +283,17 @@ export default function HoldingsBriefPanel() {
       ) : null}
 
       <p className="mw-holdings-brief__note">
-        Levels come from BHABIT&apos;s sell-level formula (sell_levels_v1). They describe recent price structure, are not proven to predict anything, and are not orders. Alerts are messages only; nothing is ever placed for you. Small positions only alert when the stop is hit.
+        Levels come from BHABIT&apos;s sell-level formula. They describe recent price structure, are not proven to predict anything, and are not orders. Alerts are messages only; nothing is ever placed for you. Small positions only alert when the stop is hit.
       </p>
     </section>
   );
+  if (!controls) return panel;
+  const visible = controls.quiet ? alerts.filter(alert => alert.urgent) : alerts;
+  const paused = controls.until > Date.now();
+  return <details className="desk-log">
+    <summary><strong>Live alerts · {visible.length}</strong>
+      <span>{error || (paused ? "Summary snoozed" : visible[0]?.text || (brief ? "No recent alerts" : "Loading…"))}</span>
+      <b>History</b></summary>
+    {panel}
+  </details>;
 }

@@ -32,7 +32,9 @@ def rss(items):
         f"<pubDate>{formatdate(ts)}</pubDate></item>"
         for i, (title, ts) in enumerate(items)
     )
-    return f'\ufeff<?xml version="1.0"?><rss><channel>{body}</channel></rss>'.encode("utf-8")
+    return f'\ufeff<?xml version="1.0"?><rss><channel>{body}</channel></rss>'.encode(
+        "utf-8"
+    )
 
 
 class FakeNet:
@@ -62,10 +64,14 @@ class FakeSender:
         return True, "sent"
 
 
-FED = nw.Source("fed", "Federal Reserve", "rss", "https://fed.test/feed", 1.5, 60, authority="fed")
+FED = nw.Source(
+    "fed", "Federal Reserve", "rss", "https://fed.test/feed", 1.5, 60, authority="fed"
+)
 CNBC = nw.Source("cnbc", "CNBC", "rss", "https://cnbc.test/feed", 1.0, 60)
 BBC = nw.Source("bbc_world", "BBC World", "rss", "https://bbc.test/feed", 1.0, 60)
-CRYPTO = nw.Source("cointelegraph", "CoinTelegraph", "rss", "https://ct.test/feed", 0.85, 60)
+CRYPTO = nw.Source(
+    "cointelegraph", "CoinTelegraph", "rss", "https://ct.test/feed", 0.85, 60
+)
 
 
 def make(tmp_path, sources=(FED, CNBC, BBC, CRYPTO)):
@@ -85,11 +91,22 @@ def prime(net, watcher, store, sender, now=NOW):
 
 
 def test_classifier_sorts_the_headlines_people_care_about():
-    assert nw.classify("Federal Reserve cuts interest rates by 50 basis points")["category"] == "fed"
+    assert (
+        nw.classify("Federal Reserve cuts interest rates by 50 basis points")[
+            "category"
+        ]
+        == "fed"
+    )
     assert nw.classify("Trump imposes 60% tariffs on China")["category"] == "policy"
-    assert nw.classify("Russia invades Moldova, NATO weighs Article 5")["category"] == "war"
+    assert (
+        nw.classify("Russia invades Moldova, NATO weighs Article 5")["category"]
+        == "war"
+    )
     assert nw.classify("SEC approves spot Solana ETF")["category"] == "crypto_policy"
-    assert nw.classify("Exchange hacked, $400M in bitcoin drained")["category"] == "crypto_shock"
+    assert (
+        nw.classify("Exchange hacked, $400M in bitcoin drained")["category"]
+        == "crypto_shock"
+    )
     assert nw.classify("CPI report shows inflation jumps to 4%")["category"] == "macro"
     assert nw.classify("Running shoes are booming") is None
 
@@ -128,7 +145,10 @@ def test_fomc_statement_is_urgent_and_sent_once(tmp_path):
 def test_fed_minutes_do_not_alert(tmp_path):
     net, watcher, store, sender = make(tmp_path)
     prime(net, watcher, store, sender)
-    net.set(FED, [("Minutes of the Board's discount rate meetings on October 19", NOW + 100)])
+    net.set(
+        FED,
+        [("Minutes of the Board's discount rate meetings on October 19", NOW + 100)],
+    )
     assert watcher.tick(store=store, sender=sender, now=NOW + 120)["news"] == []
 
 
@@ -138,8 +158,24 @@ def test_one_outlet_war_story_waits_for_corroboration_then_alerts_once(tmp_path)
     title = "Romania accuses Russia of attacking three cargo ships in Black Sea"
     net.set(BBC, [(title, NOW + 100)])
     assert watcher.tick(store=store, sender=sender, now=NOW + 120)["news"] == []
-    net.set(CNBC, [("Russia attacking cargo ships off Romania, Romania accuses Moscow", NOW + 200)])
-    net.set(CRYPTO, [("Bitcoin slips as Russia accused of attacking cargo ships off Romania", NOW + 220)])
+    net.set(
+        CNBC,
+        [
+            (
+                "Russia attacking cargo ships off Romania, Romania accuses Moscow",
+                NOW + 200,
+            )
+        ],
+    )
+    net.set(
+        CRYPTO,
+        [
+            (
+                "Bitcoin slips as Russia accused of attacking cargo ships off Romania",
+                NOW + 220,
+            )
+        ],
+    )
     result = watcher.tick(store=store, sender=sender, now=NOW + 400)
     assert len(result["news"]) == 1 and len(sender.sent) == 1
     assert "also" in sender.sent[0]
@@ -158,7 +194,10 @@ def test_daily_cap_and_category_cooldown_hold_ordinary_alerts(tmp_path, monkeypa
     prime(net, watcher, store, sender)
     net.set(CNBC, [("Trump imposes 60% tariffs on China in surprise move", NOW + 100)])
     watcher.tick(store=store, sender=sender, now=NOW + 120)
-    net.set(BBC, [("Senate passes crypto market structure bill in historic vote", NOW + 200)])
+    net.set(
+        BBC,
+        [("Senate passes crypto market structure bill in historic vote", NOW + 200)],
+    )
     result = watcher.tick(store=store, sender=sender, now=NOW + 400)
     assert len(sender.sent) == 1
     assert result["news"][0]["delivery"].startswith("held:")
@@ -205,31 +244,60 @@ def test_trending_buzz_needs_a_new_top_three_coin_with_a_big_move(tmp_path):
     def trending(rows):
         return {
             "coins": [
-                {"item": {"symbol": s, "name": s, "id": s.lower(), "score": i, "data": {"price_change_percentage_24h": {"usd": c}}}}
+                {
+                    "item": {
+                        "symbol": s,
+                        "name": s,
+                        "id": s.lower(),
+                        "score": i,
+                        "data": {"price_change_percentage_24h": {"usd": c}},
+                    }
+                }
                 for i, (s, c) in enumerate(rows)
             ]
         }
 
-    net.set_json(nw.cs.COINGECKO_TRENDING_URL, trending([("AAA", 5), ("BBB", 3), ("CCC", 1)]))
+    net.set_json(
+        nw.cs.COINGECKO_TRENDING_URL, trending([("AAA", 5), ("BBB", 3), ("CCC", 1)])
+    )
     watcher.tick(store=store, sender=sender, now=NOW)
-    net.set_json(nw.cs.COINGECKO_TRENDING_URL, trending([("ZZZ", 45), ("AAA", 5), ("BBB", 3)]))
+    net.set_json(
+        nw.cs.COINGECKO_TRENDING_URL, trending([("ZZZ", 45), ("AAA", 5), ("BBB", 3)])
+    )
     result = watcher.tick(store=store, sender=sender, now=NOW + nw.TRENDING_TTL + 1)
-    assert [b["title"] for b in result["buzz"]] == ["ZZZ jumps to #1 on CoinGecko trending"]
+    assert [b["title"] for b in result["buzz"]] == [
+        "ZZZ jumps to #1 on CoinGecko trending"
+    ]
     assert "Buzz" in sender.sent[0]
 
 
 def test_fear_greed_alerts_on_entering_an_extreme(tmp_path):
     net, watcher, store, sender = make(tmp_path, sources=())
-    net.set_json(nw.cs.FEAR_GREED_URL, {"data": [{"value": "30", "value_classification": "Fear", "timestamp": "1"}]})
+    net.set_json(
+        nw.cs.FEAR_GREED_URL,
+        {"data": [{"value": "30", "value_classification": "Fear", "timestamp": "1"}]},
+    )
     watcher.tick(store=store, sender=sender, now=NOW)
-    net.set_json(nw.cs.FEAR_GREED_URL, {"data": [{"value": "12", "value_classification": "Extreme Fear", "timestamp": "2"}]})
+    net.set_json(
+        nw.cs.FEAR_GREED_URL,
+        {
+            "data": [
+                {
+                    "value": "12",
+                    "value_classification": "Extreme Fear",
+                    "timestamp": "2",
+                }
+            ]
+        },
+    )
     result = watcher.tick(store=store, sender=sender, now=NOW + nw.FEAR_GREED_TTL + 1)
     assert "extreme fear" in result["buzz"][0]["title"]
 
 
 def test_topic_burst_needs_history_and_many_outlets(tmp_path):
     sources = tuple(
-        nw.Source(f"s{i}", f"Outlet {i}", "rss", f"https://s{i}.test/feed", 1.0, 60) for i in range(5)
+        nw.Source(f"s{i}", f"Outlet {i}", "rss", f"https://s{i}.test/feed", 1.0, 60)
+        for i in range(5)
     )
     net, watcher, store, sender = make(tmp_path, sources=sources)
     for i, source in enumerate(sources):
@@ -237,16 +305,25 @@ def test_topic_burst_needs_history_and_many_outlets(tmp_path):
     watcher.tick(store=store, sender=sender, now=NOW)
     later = NOW + 4 * 3600
     for i, source in enumerate(sources):
-        net.set(source, [(f"Iran story angle {i}: Tehran responds {i}", later - 300 + i)])
+        net.set(
+            source, [(f"Iran story angle {i}: Tehran responds {i}", later - 300 + i)]
+        )
     result = watcher.tick(store=store, sender=sender, now=later)
     assert [b["title"] for b in result["buzz"]] == ["everyone is talking about Iran"]
 
 
 def test_messages_escape_html():
     story = nw.Story(
-        key="k", title="<script>x</script> Fed cuts rates", url="https://a.test/?a=1&b=2",
-        category="fed", points=3.0, first_ts=NOW, last_ts=NOW, words=frozenset(),
-        outlets={"cnbc": 1.0}, held=[],
+        key="k",
+        title="<script>x</script> Fed cuts rates",
+        url="https://a.test/?a=1&b=2",
+        category="fed",
+        points=3.0,
+        first_ts=NOW,
+        last_ts=NOW,
+        words=frozenset(),
+        outlets={"cnbc": 1.0},
+        held=[],
     )
     text = nw.format_story(story, urgent=False, now=NOW + 300)
     assert "<script>" not in text and "&lt;script&gt;" in text
@@ -255,7 +332,9 @@ def test_messages_escape_html():
 
 
 def test_news_sender_has_its_own_switch(monkeypatch):
-    monkeypatch.setenv("MW_TELEGRAM_BOT_TOKEN", "123456789:AAEexampleexampleexampleexample_x-1")
+    monkeypatch.setenv(
+        "MW_TELEGRAM_BOT_TOKEN", "123456789:AAEexampleexampleexampleexample_x-1"
+    )
     monkeypatch.setenv("MW_TELEGRAM_CHAT_ID", "987654321")
     monkeypatch.setenv("MW_NEWS_TELEGRAM_ENABLED", "0")
     monkeypatch.delenv("MW_HOLDINGS_TELEGRAM_ENABLED", raising=False)

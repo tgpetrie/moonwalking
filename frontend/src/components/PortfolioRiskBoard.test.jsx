@@ -24,7 +24,7 @@ function payload(overrides = {}) {
   return { source: "portfolio", updated_at: 1800000000, rows: [row, unavailable], summary: { counts: { high: 1, unavailable: 1 }, capital_to_stop_usd: 10.8, sized_plan_count: 1, excluded_symbols: ["ETH"], breached_symbols: [] }, ...overrides };
 }
 function respond(body) { return Promise.resolve({ ok: true, json: async () => body }); }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
 
 describe("Portfolio Risk Board", () => {
   it("shows real sizes and separately names positions excluded from the dollar total", async () => {
@@ -70,14 +70,37 @@ describe("Portfolio Risk Board", () => {
   });
 
   it("preserves the last snapshot with a stale label after refresh fails", async () => {
-    const fetcher = vi.fn().mockImplementationOnce(() => respond(payload())).mockResolvedValueOnce({ ok: false, status: 503 });
+    const board = vi.fn().mockImplementationOnce(() => respond(payload())).mockResolvedValueOnce({ ok: false, status: 503 });
+    const fetcher = vi.fn((url) => String(url).includes("/api/coin-icons") ? respond({ icons: {}, pending: [] }) : board(url));
     vi.stubGlobal("fetch", fetcher);
     render(<PortfolioRiskBoard />);
     await screen.findByRole("article", { name: "BTC risk levels" });
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/Showing the last snapshot; it may be stale/));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/it may be stale/));
     expect(screen.getByRole("article", { name: "BTC risk levels" })).toBeInTheDocument();
-    expect(fetcher.mock.calls[1][0]).toContain("refresh=1");
+    expect(board.mock.calls[1][0]).toContain("refresh=1");
+  });
+
+  it("shows the last snapshot from this tab at once while the new read loads", async () => {
+    sessionStorage.setItem("mw_risk_board_snapshot:guest", JSON.stringify(payload()));
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<PortfolioRiskBoard />);
+    expect(screen.getByRole("article", { name: "BTC risk levels" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/Updating/);
+  });
+
+  it("never shows another account's snapshot", () => {
+    sessionStorage.setItem("mw_risk_board_snapshot:a@example.test", JSON.stringify(payload()));
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<PortfolioRiskBoard owner="b@example.test" />);
+    expect(screen.queryByRole("article", { name: "BTC risk levels" })).not.toBeInTheDocument();
+  });
+
+  it("shows placeholders and a running timer instead of a blank page on the first load", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const { container } = render(<PortfolioRiskBoard />);
+    expect(screen.getByRole("status")).toHaveTextContent(/Reading your positions and price history/);
+    expect(container.querySelectorAll(".prb-card--skeleton")).toHaveLength(6);
   });
 
   it("shows an actionable empty guest watchlist without creating sample holdings", async () => {

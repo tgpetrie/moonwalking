@@ -326,6 +326,11 @@ try:
 except ImportError:
     COINBASE_PRODUCTS_URL = "https://api.exchange.coinbase.com/products"
 
+COINBASE_REST_HEADERS = {
+    "User-Agent": "Moonwalking-BHABIT/2.0",
+    "Accept": "application/json",
+}
+
 ERROR_NO_DATA = "No data available"
 
 # Cached Coinbase product ids (to verify a product exists before linking)
@@ -391,7 +396,9 @@ def _load_product_ids(timeout=10):
         ):
             return PRODUCT_IDS, PRODUCT_IDS_BY_BASE
 
-        resp = requests.get(COINBASE_PRODUCTS_URL, timeout=timeout)
+        resp = requests.get(
+            COINBASE_PRODUCTS_URL, headers=COINBASE_REST_HEADERS, timeout=timeout
+        )
         resp.raise_for_status()
         data = resp.json()
 
@@ -1279,6 +1286,31 @@ _LEVELS_GRANULARITY_S = 3600  # 1h candles
 _LEVELS_CANDLE_COUNT = 50  # ~50h swing window
 _LEVELS_FETCH_PER_REQUEST = int(os.environ.get("MW_LEVELS_FETCH_PER_REQUEST", "30"))
 _LEVELS_FETCH_WORKERS = 6
+_LEVELS_PACE_LOCK = threading.Lock()
+# When each symbol last failed to return candles (delisted, outage). A failed
+# coin queues behind every coin that has data, so dead products never take the
+# front slots of a capped refresh.
+_LEVELS_FETCH_FAILED_TS: dict = {}
+_LEVELS_NEXT_FETCH = [0.0]
+
+
+def _levels_fetch_pace():
+    """Space candle requests to ``MW_LEVELS_FETCH_RPS`` (default 5 a second).
+
+    Coinbase allows about 10 public requests a second per IP, shared with the
+    price and holdings feeds, and a 429 here just leaves a coin without levels.
+    """
+    try:
+        rps = float(os.environ.get("MW_LEVELS_FETCH_RPS", "5"))
+    except ValueError:
+        rps = 5.0
+    gap = 1.0 / min(max(rps, 0.5), 10.0)
+    with _LEVELS_PACE_LOCK:
+        now = time.monotonic()
+        start = max(now, _LEVELS_NEXT_FETCH[0])
+        _LEVELS_NEXT_FETCH[0] = start + gap
+    if start > now:
+        time.sleep(start - now)
 
 
 def _gather_positioning_for_symbols(symbols: set, change_by_symbol: dict) -> dict:
@@ -1315,14 +1347,16 @@ def _gather_positioning_for_symbols(symbols: set, change_by_symbol: dict) -> dic
 
 
 def _gather_levels_for_symbols(
-    symbols: set, price_by_symbol: dict, *, include_chart=False
+    symbols: set, price_by_symbol: dict, *, include_chart=False, fetch_cap=None
 ) -> dict:
     """Return {SYMBOL: levels_dict} for held symbols, computed from cached candles.
 
     Fetches missing/stale candles on demand with bounded concurrency, capped per
     request so a large portfolio warms the cache progressively rather than firing
     dozens of calls at once. Symbols still cold this request simply get no levels
-    yet (the card renders without them).
+    yet (the card renders without them). Never-fetched and oldest entries go
+    first, so every coin is refreshed in turn; ``fetch_cap`` overrides the
+    per-request cap for background callers that need every coin.
     """
     try:
         from position_levels import compute_levels
@@ -1331,7 +1365,7 @@ def _gather_levels_for_symbols(
 
     now = time.time()
     fresh_candles: dict = {}
-    to_fetch: list[str] = []
+    to_fetch: list[tuple[float, str]] = []
 
     with _LEVELS_CANDLE_LOCK:
         for sym in sorted(symbols):
@@ -1340,16 +1374,23 @@ def _gather_levels_for_symbols(
             if cached and (now - cached.get("ts", 0)) < _LEVELS_CANDLE_TTL_S:
                 fresh_candles[sym] = cached.get("candles")
             else:
-                to_fetch.append(sym)
+                last_try = max(
+                    float(cached.get("ts", 0)) if cached else 0.0,
+                    _LEVELS_FETCH_FAILED_TS.get(product_id, 0.0),
+                )
+                to_fetch.append((last_try, sym))
 
     # Cap new network work per request; the rest warm up on later refreshes.
-    to_fetch = to_fetch[:_LEVELS_FETCH_PER_REQUEST]
+    # Stalest first: alphabetical order starved the end of the alphabet.
+    cap = _LEVELS_FETCH_PER_REQUEST if fetch_cap is None else max(0, int(fetch_cap))
+    to_fetch = [sym for _, sym in sorted(to_fetch)[:cap]]
 
     if to_fetch:
         from concurrent.futures import ThreadPoolExecutor
 
         def _fetch(sym):
             try:
+                _levels_fetch_pace()
                 candles = _fetch_coinbase_candles(
                     f"{sym}-USD",
                     granularity=_LEVELS_GRANULARITY_S,
@@ -1362,12 +1403,16 @@ def _gather_levels_for_symbols(
 
         with ThreadPoolExecutor(max_workers=_LEVELS_FETCH_WORKERS) as pool:
             for sym, candles in pool.map(_fetch, to_fetch):
-                if candles:
-                    with _LEVELS_CANDLE_LOCK:
+                with _LEVELS_CANDLE_LOCK:
+                    if candles:
                         _LEVELS_CANDLE_CACHE[f"{sym}-USD"] = {
                             "candles": candles,
                             "ts": time.time(),
                         }
+                        _LEVELS_FETCH_FAILED_TS.pop(f"{sym}-USD", None)
+                    else:
+                        _LEVELS_FETCH_FAILED_TS[f"{sym}-USD"] = time.time()
+                if candles:
                     fresh_candles[sym] = candles
 
     levels: dict = {}
@@ -1393,14 +1438,178 @@ def _gather_levels_for_symbols(
     return levels
 
 
+# The enriched answer costs ~55 s of CPU on the Mac (levels, positioning,
+# board and signal work for ~90 coins, competing with the live board), so a
+# page visit gets the last finished answer at once and one rebuild runs
+# behind it. Only ?refresh=1 or a cold cache waits.
+_PORTFOLIO_INTEL_CACHE: dict = {}
+_PORTFOLIO_INTEL_LOCK = threading.Lock()
+_PORTFOLIO_INTEL_BUILDING: dict = {}
+# Bumped by cost-basis edits: a build that started before the edit must not
+# publish its now-wrong P&L afterwards.
+_PORTFOLIO_INTEL_GENERATION: dict = {}
+_PORTFOLIO_INTEL_REBUILD_AFTER_S = 45.0
+# A build made from holdings the snapshot was still refreshing is redone as
+# soon as that Coinbase refresh (5-7 s) has had time to land.
+_PORTFOLIO_INTEL_STALE_SNAPSHOT_REBUILD_S = 10.0
+_PORTFOLIO_INTEL_MAX_AGE_S = 900.0
+
+
+def _build_portfolio_intel(user, *, force=False):
+    """Compute the enriched portfolio for ``user``. Raises PortfolioModeError."""
+    from portfolio_mode import get_portfolio_service
+    from watchlist import sync_portfolio_to_watchlist
+
+    started = time.monotonic()
+    stages = {}
+    with _PORTFOLIO_INTEL_LOCK:
+        generation = _PORTFOLIO_INTEL_GENERATION.get(user["id"], 0)
+
+    def lap(name, mark):
+        now = time.monotonic()
+        stages[name] = now - mark
+        return now
+
+    service = get_portfolio_service()
+    snapshot = service.snapshot(force=True) if force else service.snapshot_for_page()
+    mark = lap("snapshot", started)
+
+    # Overlay user-entered cost basis so holdings without Advanced Trade fills
+    # (transferred-in coins) still show P&L. Verified fills always win.
+    try:
+        from portfolio_mode import apply_manual_cost_basis
+        from watchlist import get_manual_cost_basis
+
+        manual_map = get_manual_cost_basis(user["id"])
+        if manual_map:
+            apply_manual_cost_basis(snapshot, manual_map)
+    except Exception:
+        logging.debug("[Portfolio] manual cost-basis overlay skipped", exc_info=True)
+    mark = lap("cost_basis", mark)
+
+    held_symbols = {
+        str(h.get("symbol") or h.get("currency") or "").upper()
+        for h in snapshot.get("holdings") or []
+        if not h.get("is_cash") and h.get("symbol")
+    }
+
+    try:
+        sync_result = sync_portfolio_to_watchlist(user["id"], held_symbols)
+    except Exception:
+        sync_result = None
+    mark = lap("watchlist_sync", mark)
+
+    board_data = _gather_board_data_for_symbols(held_symbols)
+    mark = lap("board", mark)
+
+    price_by_symbol = {
+        str(h.get("symbol") or "").upper(): h.get("price_usd")
+        for h in snapshot.get("holdings") or []
+        if not h.get("is_cash") and h.get("symbol")
+    }
+    try:
+        levels_data = _gather_levels_for_symbols(held_symbols, price_by_symbol)
+    except Exception:
+        logging.debug("[Portfolio] levels gather skipped", exc_info=True)
+        levels_data = {}
+    mark = lap("levels", mark)
+
+    change_by_symbol = {
+        str(h.get("symbol") or "").upper(): h.get("price_change_24h_pct")
+        for h in snapshot.get("holdings") or []
+        if not h.get("is_cash") and h.get("symbol")
+    }
+    try:
+        positioning_data = _gather_positioning_for_symbols(
+            held_symbols, change_by_symbol
+        )
+    except Exception:
+        logging.debug("[Portfolio] positioning gather skipped", exc_info=True)
+        positioning_data = {}
+    mark = lap("positioning", mark)
+
+    event_source = [
+        _ensure_alert_contract(dict(item))
+        for item in list(alerts_log_main)
+        if isinstance(item, dict)
+    ]
+    signals = build_event_evolution(event_source)
+    active_alerts = [
+        dict(item) for item in list(alerts_log_main) if isinstance(item, dict)
+    ]
+    mark = lap("signals", mark)
+
+    enriched = enrich_portfolio(
+        snapshot,
+        signals=signals,
+        active_alerts=active_alerts,
+        board_data=board_data,
+        levels_data=levels_data,
+        positioning_data=positioning_data,
+    )
+    lap("enrich", mark)
+    if sync_result:
+        enriched["watchlist_sync"] = sync_result
+    logging.info(
+        "[Portfolio] intel built in %.1fs (%s; snapshot cache=%s)",
+        time.monotonic() - started,
+        ", ".join(f"{name} {secs:.1f}s" for name, secs in stages.items()),
+        snapshot.get("cache") or ("forced" if force else "loaded"),
+    )
+    snapshot_cache = "background" if snapshot.get("cache") == "background" else ""
+    with _PORTFOLIO_INTEL_LOCK:
+        if _PORTFOLIO_INTEL_GENERATION.get(user["id"], 0) == generation:
+            _PORTFOLIO_INTEL_CACHE[user["id"]] = (
+                time.monotonic(),
+                enriched,
+                snapshot_cache,
+            )
+    enriched = dict(enriched)
+    enriched["_snapshot_cache"] = snapshot_cache
+    return enriched
+
+
+def _forget_portfolio_intel(user_id):
+    """Drop the cached answer and stop running builds from publishing."""
+    with _PORTFOLIO_INTEL_LOCK:
+        _PORTFOLIO_INTEL_CACHE.pop(user_id, None)
+        _PORTFOLIO_INTEL_GENERATION[user_id] = (
+            _PORTFOLIO_INTEL_GENERATION.get(user_id, 0) + 1
+        )
+
+
+def _start_portfolio_intel_rebuild(user):
+    """Start one background rebuild for this user unless one is running."""
+    with _PORTFOLIO_INTEL_LOCK:
+        running = _PORTFOLIO_INTEL_BUILDING.get(user["id"])
+        if running is not None and running.is_alive():
+            return
+
+        def run():
+            try:
+                _build_portfolio_intel(dict(user))
+            except Exception:
+                logging.warning("[Portfolio] background intel rebuild failed")
+
+        thread = threading.Thread(target=run, name="portfolio-intel", daemon=True)
+        _PORTFOLIO_INTEL_BUILDING[user["id"]] = thread
+        thread.start()
+
+
+def _portfolio_intel_rebuilding(user_id):
+    with _PORTFOLIO_INTEL_LOCK:
+        running = _PORTFOLIO_INTEL_BUILDING.get(user_id)
+        return running is not None and running.is_alive()
+
+
 @app.route("/api/portfolio/intel", methods=["GET"])
 def portfolio_with_intel():
     """Portfolio snapshot enriched with signal intelligence and order analysis."""
     if enrich_portfolio is None:
         return jsonify({"error": "Position intelligence module not available"}), 503
 
-    from portfolio_mode import get_portfolio_service, PortfolioModeError
-    from watchlist import get_authenticated_user, sync_portfolio_to_watchlist
+    from portfolio_mode import PortfolioModeError
+    from watchlist import get_authenticated_user
 
     user = get_authenticated_user()
     if not user:
@@ -1419,81 +1628,44 @@ def portfolio_with_intel():
         return jsonify({"error": "Portfolio access denied"}), 403
 
     force = str(request.args.get("refresh") or "").lower() in {"1", "true", "yes"}
+    if not force:
+        with _PORTFOLIO_INTEL_LOCK:
+            cached = _PORTFOLIO_INTEL_CACHE.get(user["id"])
+        if cached is not None:
+            built_at, payload, snapshot_cache = cached
+            age = time.monotonic() - built_at
+            if age < _PORTFOLIO_INTEL_MAX_AGE_S:
+                stale_holdings = snapshot_cache == "background"
+                if age >= _PORTFOLIO_INTEL_REBUILD_AFTER_S or (
+                    stale_holdings and age >= _PORTFOLIO_INTEL_STALE_SNAPSHOT_REBUILD_S
+                ):
+                    _start_portfolio_intel_rebuild(user)
+                answer = dict(payload)
+                rebuilding = _portfolio_intel_rebuilding(user["id"])
+                # The page re-reads while this says "background".
+                answer["cache"] = (
+                    "background" if rebuilding or stale_holdings else "fresh"
+                )
+                answer["age_seconds"] = int(age)
+                logging.info(
+                    "[Portfolio] intel served from a %.0fs-old build%s",
+                    age,
+                    " (rebuilding)" if rebuilding else "",
+                )
+                return jsonify(answer)
+
     try:
-        snapshot = get_portfolio_service().snapshot(force=force)
+        enriched = _build_portfolio_intel(user, force=force)
     except PortfolioModeError as exc:
         return jsonify({"error": str(exc)}), 503
-
-    # Overlay user-entered cost basis so holdings without Advanced Trade fills
-    # (transferred-in coins) still show P&L. Verified fills always win.
-    try:
-        from portfolio_mode import apply_manual_cost_basis
-        from watchlist import get_manual_cost_basis
-
-        manual_map = get_manual_cost_basis(user["id"])
-        if manual_map:
-            apply_manual_cost_basis(snapshot, manual_map)
-    except Exception:
-        logging.debug("[Portfolio] manual cost-basis overlay skipped", exc_info=True)
-
-    held_symbols = {
-        str(h.get("symbol") or h.get("currency") or "").upper()
-        for h in snapshot.get("holdings") or []
-        if not h.get("is_cash") and h.get("symbol")
-    }
-
-    try:
-        sync_result = sync_portfolio_to_watchlist(user["id"], held_symbols)
-    except Exception:
-        sync_result = None
-
-    board_data = _gather_board_data_for_symbols(held_symbols)
-
-    price_by_symbol = {
-        str(h.get("symbol") or "").upper(): h.get("price_usd")
-        for h in snapshot.get("holdings") or []
-        if not h.get("is_cash") and h.get("symbol")
-    }
-    try:
-        levels_data = _gather_levels_for_symbols(held_symbols, price_by_symbol)
-    except Exception:
-        logging.debug("[Portfolio] levels gather skipped", exc_info=True)
-        levels_data = {}
-
-    change_by_symbol = {
-        str(h.get("symbol") or "").upper(): h.get("price_change_24h_pct")
-        for h in snapshot.get("holdings") or []
-        if not h.get("is_cash") and h.get("symbol")
-    }
-    try:
-        positioning_data = _gather_positioning_for_symbols(
-            held_symbols, change_by_symbol
-        )
-    except Exception:
-        logging.debug("[Portfolio] positioning gather skipped", exc_info=True)
-        positioning_data = {}
-
-    event_source = [
-        _ensure_alert_contract(dict(item))
-        for item in list(alerts_log_main)
-        if isinstance(item, dict)
-    ]
-    signals = build_event_evolution(event_source)
-    active_alerts = [
-        dict(item) for item in list(alerts_log_main) if isinstance(item, dict)
-    ]
-
-    enriched = enrich_portfolio(
-        snapshot,
-        signals=signals,
-        active_alerts=active_alerts,
-        board_data=board_data,
-        levels_data=levels_data,
-        positioning_data=positioning_data,
-    )
-    if sync_result:
-        enriched["watchlist_sync"] = sync_result
-    return jsonify(enriched)
+    answer = dict(enriched)
+    snapshot_cache = answer.pop("_snapshot_cache", "")
+    if force:
+        answer["cache"] = "forced"
+    else:
+        answer["cache"] = "background" if snapshot_cache == "background" else "fresh"
+    answer["age_seconds"] = 0
+    return jsonify(answer)
 
 
 _LOCAL_DESK_OWNER_ID = -1  # Reserved for local paper state; account IDs are positive.
@@ -1578,6 +1750,7 @@ def portfolio_set_cost_basis():
     note = payload.get("note") or ""
 
     record = set_manual_cost_basis(user["id"], symbol, average_price, note)
+    _forget_portfolio_intel(user["id"])
     if record is None:
         return (
             jsonify({"error": "A symbol and a positive average_price are required."}),
@@ -1596,6 +1769,7 @@ def portfolio_delete_cost_basis(symbol):
     from watchlist import delete_manual_cost_basis
 
     removed = delete_manual_cost_basis(user["id"], symbol)
+    _forget_portfolio_intel(user["id"])
     return jsonify({"status": "deleted" if removed else "not_found", "symbol": symbol})
 
 
@@ -4873,6 +5047,7 @@ def _coinbase_http():
             # Public market data only: skip the per-call ~/.netrc and proxy
             # env lookups. TLS still verifies against certifi's bundle.
             session.trust_env = False
+            session.headers.update(COINBASE_REST_HEADERS)
             adapter = requests.adapters.HTTPAdapter(
                 pool_connections=_COINBASE_HTTP_POOL_SIZE,
                 pool_maxsize=_COINBASE_HTTP_POOL_SIZE,
@@ -7163,7 +7338,9 @@ def get_coinbase_prices():
             products_ok = True
         else:
             products_response = requests.get(
-                COINBASE_PRODUCTS_URL, timeout=products_timeout
+                COINBASE_PRODUCTS_URL,
+                headers=COINBASE_REST_HEADERS,
+                timeout=products_timeout,
             )
             products_ok = products_response.status_code == 200
             products = products_response.json() if products_ok else []
@@ -7223,6 +7400,16 @@ def get_coinbase_prices():
             core_ids = [pid for pid in major_coins if pid in usd_ids]
             core_max = int(os.environ.get("PRICE_UNIVERSE_CORE_MAX", len(core_ids)))
             core_ids = core_ids[: max(0, min(core_max, sample))]
+            # The owner's coins are always priced: the holdings watch and its
+            # stop alerts have no other live price source. They are never
+            # trimmed; the sample limit only shortens the rotating remainder,
+            # so the set grows past the sample when majors and holdings fill it.
+            usd_id_set = set(usd_ids)
+            core_ids = core_ids + [
+                pid
+                for pid in _held_price_product_ids()
+                if pid in usd_id_set and pid not in core_ids
+            ]
 
             core_set = set(core_ids)
             rest = [pid for pid in usd_ids if pid not in core_set]
@@ -7265,7 +7452,7 @@ def get_coinbase_prices():
 
             final_ids = core_ids + chosen_rest
             if remaining and len(chosen_rest) < remaining:
-                final_ids = (core_ids + rest)[:sample]
+                final_ids = core_ids + rest[: max(0, sample - len(core_ids))]
             product_by_id = {p["id"]: p for p in usd_products if p.get("id")}
             final_products = [
                 product_by_id[pid] for pid in final_ids if pid in product_by_id
@@ -7548,44 +7735,63 @@ BASELINE_WINDOWS = {
 }
 
 
+def _price_snapshot_key_variants(product_id: str) -> list[str]:
+    """Both spellings a coin can be stored under in price_snapshots.
+
+    The live tape is written keyed by bare symbol ("BTC") while the 1h candle
+    backfill writes product ids ("BTC-USD"), and callers ask with either form.
+    Asking for only one spelling silently missed the other's rows: watchlist
+    quotes asked for "BTC-USD" and never saw the live tape, so their 1m and
+    3m changes were always unavailable.
+    """
+    key = str(product_id or "").strip()
+    if not key:
+        return []
+    if key.upper().endswith("-USD"):
+        return [key, key[: -len("-USD")]]
+    return [key, f"{key}-USD"]
+
+
 def _db_baseline_for_window(product_id: str, now_ts_s: int, key: str):
     """Return (baseline_ts_s, baseline_price, age_s) if within tolerance, else None.
 
-    Uses SQLite via get_price_at_or_before(product_id, target_ts_s).
+    Uses SQLite via get_price_at_or_before / get_price_at_or_after, looking
+    the coin up under the requested spelling first and its alternate
+    ("BTC" <-> "BTC-USD") only if that finds nothing inside the window.
     """
     win = BASELINE_WINDOWS[key]
     target_s = int(win["target_s"])
     target_ts = int(now_ts_s) - target_s
+    target_age = target_s
 
-    candidates: list[tuple[int, float]] = []
-    try:
-        got = get_price_at_or_before(product_id, target_ts)
-        if isinstance(got, (tuple, list)) and len(got) >= 2:
-            candidates.append((int(got[0]), float(got[1])))
-    except Exception:
-        pass
-    try:
-        got = get_price_at_or_after(product_id, target_ts)
-        if isinstance(got, (tuple, list)) and len(got) >= 2:
-            candidates.append((int(got[0]), float(got[1])))
-    except Exception:
-        pass
+    for name in _price_snapshot_key_variants(product_id):
+        candidates: list[tuple[int, float]] = []
+        try:
+            got = get_price_at_or_before(name, target_ts)
+            if isinstance(got, (tuple, list)) and len(got) >= 2:
+                candidates.append((int(got[0]), float(got[1])))
+        except Exception:
+            pass
+        try:
+            got = get_price_at_or_after(name, target_ts)
+            if isinstance(got, (tuple, list)) and len(got) >= 2:
+                candidates.append((int(got[0]), float(got[1])))
+        except Exception:
+            pass
 
-    if not candidates:
-        return None
-
-    target_age = int(win["target_s"])
-    best = None
-    best_diff = None
-    for ts_i, price_f in candidates:
-        age_s = int(now_ts_s - int(ts_i))
-        if age_s < int(win["min_s"]) or age_s > int(win["max_s"]):
-            continue
-        diff = abs(age_s - target_age)
-        if best is None or best_diff is None or diff < best_diff:
-            best = (int(ts_i), float(price_f), int(age_s))
-            best_diff = diff
-    return best
+        best = None
+        best_diff = None
+        for ts_i, price_f in candidates:
+            age_s = int(now_ts_s - int(ts_i))
+            if age_s < int(win["min_s"]) or age_s > int(win["max_s"]):
+                continue
+            diff = abs(age_s - target_age)
+            if best is None or best_diff is None or diff < best_diff:
+                best = (int(ts_i), float(price_f), int(age_s))
+                best_diff = diff
+        if best is not None:
+            return best
+    return None
 
 
 def calculate_interval_changes(current_prices, snapshot_ts_s: int | None = None):
@@ -7992,7 +8198,9 @@ def get_coinbase_24h_top_movers():
     """Fetch 24h top movers from Coinbase (optimized)."""
     try:
         products_response = requests.get(
-            COINBASE_PRODUCTS_URL, timeout=CONFIG["API_TIMEOUT"]
+            COINBASE_PRODUCTS_URL,
+            headers=COINBASE_REST_HEADERS,
+            timeout=CONFIG["API_TIMEOUT"],
         )
         if products_response.status_code != 200:
             return []
@@ -8012,7 +8220,9 @@ def get_coinbase_24h_top_movers():
                 stats_url = (
                     f"https://api.exchange.coinbase.com/products/{product['id']}/stats"
                 )
-                stats_response = requests.get(stats_url, timeout=3)
+                stats_response = requests.get(
+                    stats_url, headers=COINBASE_REST_HEADERS, timeout=3
+                )
                 if stats_response.status_code != 200:
                     return None
 
@@ -8020,7 +8230,9 @@ def get_coinbase_24h_top_movers():
                 ticker_url = (
                     f"https://api.exchange.coinbase.com/products/{product['id']}/ticker"
                 )
-                ticker_response = requests.get(ticker_url, timeout=2)
+                ticker_response = requests.get(
+                    ticker_url, headers=COINBASE_REST_HEADERS, timeout=2
+                )
                 if ticker_response.status_code != 200:
                     return None
 
@@ -8351,7 +8563,12 @@ def get_historical_chart_data(symbol, days=7):
             "granularity": granularity,
         }
 
-        response = requests.get(url, params=params, timeout=CONFIG["API_TIMEOUT"])
+        response = requests.get(
+            url,
+            headers=COINBASE_REST_HEADERS,
+            params=params,
+            timeout=CONFIG["API_TIMEOUT"],
+        )
 
         if response.status_code == 200:
             data = response.json()
@@ -13815,7 +14032,9 @@ def get_portfolio_risk_levels():
     return response
 
 
-def _portfolio_risk_payload(holdings, *, source, quote_as_of, include_chart=True):
+def _portfolio_risk_payload(
+    holdings, *, source, quote_as_of, include_chart=True, fetch_all=False
+):
     from portfolio_risk import build_risk_board, normalize_holdings
 
     holdings = normalize_holdings(holdings, positions=source == "portfolio")
@@ -13828,8 +14047,9 @@ def _portfolio_risk_payload(holdings, *, source, quote_as_of, include_chart=True
     levels = {}
     if 0 < quote_as_of <= now + 30 and now - quote_as_of <= 120:
         try:
+            extra = {"fetch_cap": len(price_map)} if fetch_all else {}
             levels = _gather_levels_for_symbols(
-                set(price_map), price_map, include_chart=include_chart
+                set(price_map), price_map, include_chart=include_chart, **extra
             )
         except Exception:
             logging.exception("Portfolio risk candle batch unavailable")
@@ -13923,6 +14143,40 @@ def _holdings_brief_owner_or_error():
     return user, None
 
 
+@app.get("/api/clean-zone-springs")
+def get_clean_zone_springs():
+    """Clean-zone buy setups from the latest background scan. Read-only.
+
+    Owner only: the scan leaves out the coins the owner holds. Never triggers a
+    scan or a network call; ``?grade=A`` keeps A and A+ only.
+    """
+    import clean_zone_scanner
+
+    _user, error = _holdings_brief_owner_or_error()
+    if error:
+        return error
+    data = clean_zone_scanner.latest()
+    grade = str(request.args.get("grade") or "").upper()
+    if grade in ("A", "A+"):
+        keep = {"A+"} if grade == "A+" else {"A", "A+"}
+        data["setups"] = [s for s in data.get("setups", []) if s["grade"] in keep]
+    try:
+        limit = int(request.args.get("limit") or 0)
+    except ValueError:
+        limit = 0
+    if limit > 0:
+        data["setups"] = list(data.get("setups", []))[: min(limit, 100)]
+    data["enabled"] = os.environ.get("MW_CLEAN_ZONE_ENABLED", "1") == "1"
+    data["interval_seconds"] = clean_zone_scanner.interval_seconds()
+    data["note"] = (
+        "Chart setups, not proven to predict. Read-only: no orders are placed, "
+        "prepared or sized."
+    )
+    response = jsonify(data)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.get("/api/holdings-brief")
 def get_holdings_brief():
     """Sell levels for the owner's holdings, recent changes and live alerts."""
@@ -13938,12 +14192,40 @@ def get_holdings_brief():
     now = time.time()
     interval = holdings_brief.interval_seconds()
     latest = store.latest()
-    # Freshness: the brief is stale when a cycle was missed (allow one missed
-    # boundary plus 5 minutes); the live feed is stale past 2 minutes, matching
-    # the risk board's quote rule. The page dims values in either case.
     feed_as_of = timestamp(last_current_prices.get("timestamp"))
     feed_age = int(now - feed_as_of) if feed_as_of else None
-    feed_stale = feed_age is None or feed_age > 120
+    feed_stale = not feed_as_of or now - feed_as_of > 60
+    if latest:
+        prices = _live_price_map()
+        import holding_levels
+
+        latest["entries"] = holding_levels.rows(store, latest["entries"])
+        total = latest["meta"].get("portfolio_total_usd")
+        latest["entries"], prices = holdings_watch.feed.merge(
+            latest["entries"], prices, feed_as_of, now
+        )
+        if prices:
+            feed_stale = False
+        latest["entries"] = sorted(
+            [
+                holdings_watch.position(
+                    e, prices.get(e["symbol"]), e["quote_ts"], now, total
+                )
+                for e in latest["entries"]
+            ],
+            key=lambda e: -(e.get("value_usd") or 0),
+        )
+        try:
+            import holding_proximity
+
+            confirmed = holding_proximity.load(store)
+        except Exception as exc:
+            holdings_watch.feed.warn("proximity read", exc)
+            confirmed = {}
+        for e in latest["entries"]:
+            record = confirmed.get(e["symbol"]) or {}
+            e["proximity_state"] = record.get("state")
+            e["proximity_since_ts"] = record.get("since_ts")
     brief_age = int(now - latest["created_ts"]) if latest else None
     brief_stale = brief_age is not None and brief_age > 2 * interval + 300
     recent = [
@@ -13975,6 +14257,7 @@ def get_holdings_brief():
             ),
             "recent_changes": recent,
             "recent_alerts": store.recent_alerts(20),
+            "observations": holdings_watch.context.recent(store),
             "freshness": {
                 "server_now": int(now),
                 "brief_age_seconds": brief_age,
@@ -13989,9 +14272,12 @@ def get_holdings_brief():
             or holdings_brief.next_run_ts(now, interval),
             "last_result": _HOLDINGS_BRIEF_STATE.get("last_result"),
             "watch": {
+                "failures": holdings_watch.feed.health(),
                 "last_tick_ts": _HOLDINGS_WATCH_STATE.get("last_tick_ts"),
                 "cooldown_seconds": holdings_watch.cooldown_seconds(),
                 "sensitivity": holdings_watch.sensitivity(),
+                "dip_digest": holdings_watch.digest.snapshot(store),
+                "snoozes": holdings_watch.alert_context.active_snoozes(store, now),
                 "tiers": {
                     "large_usd": holdings_brief.env_float(
                         "MW_WATCH_LARGE_USD", holdings_brief.DEFAULT_LARGE_USD, 0, 1e9
@@ -14014,8 +14300,9 @@ def get_holdings_brief():
                 },
             },
             "thresholds": {
+                "proximity_mode": __import__("holding_proximity").mode(),
                 "near_stop_pct": {
-                    t: r["near_stop_pct"]
+                    t: r["near_stop_pct"] * holdings_watch.sensitivity()
                     for t, r in holdings_watch.TIER_RULES.items()
                     if r
                 },
@@ -14088,7 +14375,7 @@ def get_news_alerts():
     now = time.time()
     response = jsonify(
         {
-            "enabled": os.environ.get("MW_NEWS_WATCH_ENABLED", "1") == "1",
+            "enabled": os.environ.get("MW_NEWS_WATCH_ENABLED", "0") == "1",
             "last_tick_ts": _NEWS_WATCH_STATE.get("last_tick_ts"),
             "watch": news_watch.watcher.status(now),
             "delivery": {
@@ -14127,8 +14414,14 @@ def post_news_alerts_test():
         return jsonify({"ok": False, "detail": "hourly_test_cap"}), 429
     ok, detail = sender.send_test()
     store.record(
-        now=now, kind="test", category="test", urgent=False, score=0,
-        title="test message", outlets=[], url=None,
+        now=now,
+        kind="test",
+        category="test",
+        urgent=False,
+        score=0,
+        title="test message",
+        outlets=[],
+        url=None,
         delivery="sent" if ok else f"failed:{detail}",
     )
     return jsonify({"ok": ok, "detail": detail}), (200 if ok else 502)
@@ -17999,6 +18292,41 @@ def _holdings_brief_owner_user_id():
     return row[0] if row else None
 
 
+_HELD_PRICE_CACHE = {"ts": 0.0, "ids": []}
+_HELD_PRICE_TTL_S = 60.0
+
+
+def _held_price_product_ids(now=None):
+    """``SYMBOL-USD`` ids of the coins in the latest holdings brief.
+
+    Read at most once a minute; an empty list when the brief is off, empty or
+    unreadable, so the price fetch never fails because of it.
+    """
+    now = float(now if now is not None else time.time())
+    if now - _HELD_PRICE_CACHE["ts"] < _HELD_PRICE_TTL_S:
+        return _HELD_PRICE_CACHE["ids"]
+    ids = []
+    if os.environ.get("MW_PRICE_HELD_COINS", "1").lower() not in ("0", "false", "no"):
+        try:
+            import holdings_brief
+
+            store = holdings_brief.get_store()
+            # Never create a brief database just to read it.
+            latest = store.latest() if store.db_path.exists() else None
+            ids = sorted(
+                {
+                    f"{e['symbol']}-USD"
+                    for e in (latest or {}).get("entries") or []
+                    if re.fullmatch(r"[A-Z0-9]{1,20}", str(e.get("symbol") or ""))
+                }
+            )
+        except Exception:
+            logging.debug("held coins unavailable for pricing", exc_info=True)
+            ids = _HELD_PRICE_CACHE["ids"]
+    _HELD_PRICE_CACHE.update(ts=now, ids=ids)
+    return ids
+
+
 def _live_price_map():
     prices = (
         last_current_prices.get("data")
@@ -18067,6 +18395,8 @@ def _holdings_brief_rows():
         source="portfolio",
         quote_as_of=timestamp(last_current_prices.get("timestamp")),
         include_chart=False,
+        # The half-hourly brief runs in the background: refresh every coin.
+        fetch_all=True,
     )
     summary = snapshot.get("summary") or {}
     return {
@@ -18084,6 +18414,14 @@ def _holdings_brief_cycle(now=None):
     now = float(now if now is not None else time.time())
     try:
         data, skipped = _holdings_brief_rows()
+        try:
+            # Alerts compare each coin with BTC; keep its hourly candles warm.
+            live = _live_price_map()
+            _gather_levels_for_symbols(
+                {s for s in ("BTC", "ETH") if live.get(s)}, live, fetch_cap=2
+            )
+        except Exception:
+            logging.warning("BTC/ETH candles for alert context unavailable")
         if skipped:
             result = {"skipped": skipped}
         else:
@@ -18107,11 +18445,11 @@ def _holdings_volume_ratios(entries, now):
     """Last hour's volume over the hour before, for medium and large positions.
 
     The candle volume cache normally covers only the dashboard's display set,
-    so the biggest positions are refreshed here every 5 minutes (at most 20).
+    so the biggest positions are refreshed here every 5 minutes.
     """
-    watched = [e["symbol"] for e in entries if e.get("tier") in ("large", "medium")][
-        :20
-    ]
+    watched = [e["symbol"] for e in entries if e.get("tier") in ("large", "medium")]
+    if os.getenv("SELL_LEVELS_MODE") != "v2" and os.getenv("VOLUME_FEED_MODE") != "v2":
+        watched = watched[:20]
     if not watched:
         return {}
     if now - _HOLDINGS_WATCH_STATE["volume_refresh_ts"] >= 300:
@@ -18146,6 +18484,17 @@ def _holdings_watch_tick(now=None):
     try:
         store = holdings_brief.get_store()
         latest = store.latest()
+        if latest:
+            try:
+                import market_sources
+
+                market_sources.start(store, telegram_sender)
+            except Exception as exc:
+                holdings_watch.feed.warn("market sources", exc)
+            try:
+                holdings_watch.feed.merge(latest["entries"], {}, None, now, start=True)
+            except Exception as exc:
+                holdings_watch.feed.warn("feed startup", exc)
         ratios = _holdings_volume_ratios(latest["entries"], now) if latest else {}
         result = holdings_watch.watcher.tick(
             store=store,
@@ -18178,15 +18527,93 @@ def _holdings_brief_loop(stop_event):
     watch_every = holdings_brief.env_float(
         "MW_HOLDINGS_WATCH_INTERVAL_SECONDS", 8.0, 2.0, 300.0
     )
+    cycle = None
     while not stop_event.is_set():
         if time.time() >= next_brief:
-            _holdings_brief_cycle()
+            # A brief refreshes every coin's candles and can take a minute; run
+            # it beside the watch so stop checks never pause, one at a time.
+            if cycle is None or not cycle.is_alive():
+                cycle = threading.Thread(
+                    target=_holdings_brief_cycle,
+                    name="mw-holdings-brief-cycle",
+                    daemon=True,
+                )
+                cycle.start()
             interval = holdings_brief.interval_seconds()
             next_brief = holdings_brief.next_run_ts(time.time(), interval)
             _HOLDINGS_BRIEF_STATE["next_run_ts"] = next_brief
         if os.environ.get("MW_HOLDINGS_WATCH_ENABLED", "1") == "1":
             _holdings_watch_tick()
         stop_event.wait(watch_every)
+
+
+def _clean_zone_inputs():
+    import clean_zone_scanner
+    import holdings_brief
+    from telegram_delivery import sender as telegram_sender
+
+    def products():
+        response = _coinbase_http().get(
+            COINBASE_MARKET_PRODUCTS_URL,
+            params={"product_type": "SPOT", "limit": 1000},
+            timeout=10,
+        )
+        response.raise_for_status()
+        return (response.json() or {}).get("products") or []
+
+    def ticker(product_id):
+        response = _coinbase_http().get(
+            f"https://api.exchange.coinbase.com/products/{product_id}/ticker",
+            timeout=5,
+        )
+        response.raise_for_status()
+        return response.json() or {}
+
+    def candles(product_id, granularity, count):
+        return _fetch_coinbase_candles(product_id, granularity=granularity, count=count)
+
+    store = holdings_brief.get_store()
+    latest = store.latest() or {}
+    held = {str(e.get("symbol") or "").upper() for e in latest.get("entries") or []}
+    watchlist = set()
+    try:
+        from watchlist import _db_connect, _serialize_watchlists
+
+        user_id = _holdings_brief_owner_user_id()
+        if user_id:
+            conn = _db_connect()
+            try:
+                for item in (
+                    i
+                    for w in _serialize_watchlists(conn, user_id)
+                    for i in w.get("items", [])
+                ):
+                    watchlist.add(str(item.get("itemKey") or "").upper().split("-")[0])
+            finally:
+                conn.close()
+    except Exception:
+        logging.warning("Clean-zone scan: watchlist unavailable")
+    return dict(
+        fetcher=clean_zone_scanner.Fetcher(products, ticker, candles),
+        held={h for h in held if h},
+        watchlist=watchlist,
+        store=store,
+        sender=telegram_sender,
+    )
+
+
+def _start_clean_zone_scanner():
+    """Background clean-zone scan every 30 min (MW_CLEAN_ZONE_ENABLED=0 stops it)."""
+    import clean_zone_scanner
+
+    if os.environ.get("MW_CLEAN_ZONE_ENABLED", "1") != "1":
+        return
+    threading.Thread(
+        target=clean_zone_scanner.loop,
+        args=(_HOLDINGS_BRIEF_STOP, _clean_zone_inputs),
+        name="mw-clean-zone-scanner",
+        daemon=True,
+    ).start()
 
 
 def _maybe_start_holdings_brief():
@@ -18200,6 +18627,7 @@ def _maybe_start_holdings_brief():
             return
         try:
             _HOLDINGS_BRIEF_STOP.clear()
+            _start_clean_zone_scanner()
             t = threading.Thread(
                 target=_holdings_brief_loop,
                 args=(_HOLDINGS_BRIEF_STOP,),
@@ -18208,8 +18636,39 @@ def _maybe_start_holdings_brief():
             t.daemon = True
             t.start()
             _HOLDINGS_BRIEF_THREAD = t
+            _start_holdings_buttons()
         except Exception as e:
             logging.warning(f"Failed to start holdings brief: {e}")
+
+
+def _holdings_cached_candles(symbol):
+    """1h candles the level cache already holds for ``symbol``; never fetches."""
+    with _LEVELS_CANDLE_LOCK:
+        cached = _LEVELS_CANDLE_CACHE.get(f"{str(symbol).upper()}-USD")
+        return list(cached.get("candles") or []) if cached else None
+
+
+def _holdings_button_press(data):
+    import holding_alert_context
+    import holdings_brief
+
+    return holding_alert_context.handle_callback(holdings_brief.get_store(), data)
+
+
+def _start_holdings_buttons():
+    """Owner-only Snooze buttons on holdings alerts (one poller per bot)."""
+    import holding_alert_context
+    import telegram_delivery
+
+    holding_alert_context.candle_source = _holdings_cached_candles
+    if os.environ.get("MW_TELEGRAM_BUTTONS", "1") != "1":
+        return
+    threading.Thread(
+        target=telegram_delivery.poll_callbacks,
+        args=(_holdings_button_press, _HOLDINGS_BRIEF_STOP),
+        name="mw-telegram-buttons",
+        daemon=True,
+    ).start()
 
 
 atexit.register(_HOLDINGS_BRIEF_STOP.set)
@@ -18272,7 +18731,7 @@ def _news_watch_loop(stop_event):
 
 def _maybe_start_news_watch():
     global _NEWS_WATCH_THREAD
-    if os.environ.get("MW_NEWS_WATCH_ENABLED", "1") != "1":
+    if os.environ.get("MW_NEWS_WATCH_ENABLED", "0") != "1":
         return
     with _NEWS_WATCH_LOCK:
         if _NEWS_WATCH_THREAD is not None and _NEWS_WATCH_THREAD.is_alive():

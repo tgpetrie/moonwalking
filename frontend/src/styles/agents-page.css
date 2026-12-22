@@ -475,3 +475,16 @@
 .mw-proposal__rungs tr.is-filled th {
   color: var(--text-faint);
 }
+
+/* "Needs you": only cues about the owner's coins, one line each, with the
+   page to act on it. */
+.mw-needs-you__list { list-style: none; margin: 0; padding: 0; display: grid; }
+.mw-needs-you__item { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid #ffffff10; }
+.mw-needs-you__item:first-child { border-top: 0; }
+.mw-needs-you__summary { min-width: 0; color: var(--mw-text, #e8e4ef); }
+.mw-needs-you__link { white-space: nowrap; color: #d9ccff; font-size: .82rem; }
+.mw-agents-never { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+@media (max-width: 760px) {
+  .mw-needs-you__item { grid-template-columns: auto minmax(0, 1fr); }
+  .mw-needs-you__summary, .mw-needs-you__link { grid-column: 1 / -1; }
+}

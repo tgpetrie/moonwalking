@@ -12,6 +12,99 @@ caps and SQLite file. Owner endpoints `GET /api/news-alerts` and
 [docs/NEWS_ALERTS.md](docs/NEWS_ALERTS.md). Full backend suite: 1753 passed,
 33 skipped. Not deployed to the Mac.
 
+## Codex cockpit triage integrated onto main — 2026-12-21
+
+Merged `codex/bhabit-cockpit-triage` (4e30061e: Portfolio cockpit redesign,
+focus ticket, Agents triage, `Desk.jsx` session controls, `desk.css`) after
+PRs 78/79. The only conflict was the `PortfolioModePage.jsx` React import
+(kept `useRef` for the background re-read plus Codex's Desk/coin-icon
+imports). The PR 78/79 contract is unchanged: holdings never wait on `/data`,
+the page re-reads while `cache` is `"background"` (20 s, at most 6 times),
+Refresh and cost-basis edits use `?refresh=1`.
+
+## Portfolio intel: last answer at once, rebuilt behind it — 2026-12-21
+
+Branch `claude/portfolio-intel-cache`. After PR 78 the Coinbase part took
+0.0 s, yet the owner's visit still took 55.3 s: levels 6.1 s, positioning
+7.4 s, and ~42 s in steps that were not timed (cost basis, watchlist sync,
+board, signals, enrich). `/api/portfolio/intel` now keeps the last enriched
+answer per user in memory; a visit gets it at once (`cache: "background"`
+while one rebuild runs, `age_seconds`), a rebuild starts when it is over 45 s
+old, answers over 15 min are never shown, and `?refresh=1` or a cold cache
+still waits. Cost-basis edits drop the cached answer. Each build logs
+`[Portfolio] intel built in …` with every step timed, so the slow step can be
+found and cut next.
+
+## Portfolio page: last load at once, prices in one request — 2026-12-21
+
+Branch `claude/portfolio-fast-load`. The page waited ~94 s on the Mac: the
+service trusted its cache for only 30 s while the owner refresher reloads
+every 120 s, so most visits ran their own Coinbase load, and each load priced
+coins with ~90 sequential `get_product` calls (25-57 s). Now
+`PortfolioService.snapshot_for_page()` returns any load younger than the 300 s
+stale window at once (`cache: "background"`, `age_seconds`) and starts one
+background refresh; only `?refresh=1` waits. `_load` prices everything with
+`list_products` (chunks of 100 ids; per-coin fallback if that call fails):
+0.46 s vs 19.8 s on the live account, same 81 coins priced. The page no longer
+waits for `/data`, and re-reads once 20 s after a background answer. The intel
+route logs `[Portfolio] intel served in …` with per-stage times.
+
+## Member UI: real logos, list table, icon rail, Risk Board progress — 2026-12-21
+
+Branch `claude/ui-polish-logos-nav-riskboard`. Coin logos lost their white
+square, and the watchlist no longer cancels its `/api/coin-icons` lookup on
+every price re-sort (the hook now lives in `frontend/src/utils/coinIcons.js`
+and the Risk Board uses it too). The List view is one aligned table with all
+four change windows. The member sidebar is a 64px icon rail that opens on
+hover, with a pin. The Risk Board keeps its last answer for the tab in
+`sessionStorage` and shows placeholders and a timer on a cold load. On the Mac
+the owner's board took about 35 s on 2026-12-21; the backend is unchanged.
+
+## Clean-zone scanner and /api/clean-zone-springs — 2026-12-21
+
+PR 74. `backend/clean_zone_scanner.py` scans liquid, unrestricted Coinbase USD
+books the owner does not hold every 30 min for support springs and clean retests
+in daily uptrends. It returns buy zone, ATR-padded stop, two trims, reward/risk
+and why lines on the owner-only, read-only `/api/clean-zone-springs`, with flat
+aliases (`setup_type`, `invalidation_stop`, `touches`, increments) for the PR 73
+cockpit. Alerts default to `web_only`; `MW_CLEAN_ZONE_ALERTS=digest` allows at
+most 2 A+ a day, each coin once per 24 h. See
+[docs/CLEAN_ZONE_SCANNER.md](docs/CLEAN_ZONE_SCANNER.md).
+
+## Holdings alerts, 3-layer plan: Slice 1 structural states — 2026-12-21
+
+Branch `Allen/bhabit-3-layer-alerts-026ce0`. Stop and trim alerts now come
+from a per-coin state (Above support, Testing support, Broke support, Near
+stop, Stop hit, Near trim, Trim hit) in `backend/holding_proximity.py`. A
+message goes out only on a state change, with ATR lines capped by the
+support-to-stop gap. See "Stop and trim alerts" in
+[docs/HOLDINGS_BRIEF.md](docs/HOLDINGS_BRIEF.md). Reason: on the Mac, AMP sent
+`near_stop` 33 times between 07:57 and 01:48 every 30 min at the same distance,
+and all coins together sent 98 `near_stop` in 48 h. There were no true duplicate
+sends: the extra rows are unsent v2 shadow observations.
+`MW_WATCH_PROXIMITY_MODE=legacy` reverts. Not deployed to the Mac.
+
+Slices 2 and 3 are on the same branch (PR 71), to deploy together with Codex's
+frontend PR once CI is green:
+
+- Slice 2, `backend/holding_digest.py`: the third holding to enter a downside
+  warning inside 15 min opens one PORTFOLIO DIP message with BTC/ETH 15m and 1h;
+  later dips edit it; stop hits still go out alone.
+- Slice 3, `backend/holding_alert_context.py`: alerts carry support-touch,
+  trend-vs-BTC and catalyst lines instead of the FAQ, link to
+  `/app/portfolio?focus=SYM`, and have Open / Snooze 1h / Snooze 4h buttons.
+  Presses are polled from Telegram (`getUpdates`, callback queries only) and
+  count only from the owner in `MW_TELEGRAM_CHAT_ID`. Only one server may poll
+  the bot: set `MW_TELEGRAM_BUTTONS=0` on the PC backend if it shares the token.
+
+Remaining slices, agreed with the user:
+4. Portfolio overview: pulse bar, urgency-sorted rows, Stop–Support–Price–Entry–Trim gauge.
+5. Coin drawer: chart with level lines, "why these levels", Intraday/Swing ATR toggle.
+6. Drawer context: trend, BTC/ETH correlation, social/catalysts, dollar impact.
+7. "Agree, Size & Arm", preview and saved armed plan only. Read the fee tier from
+   Coinbase `transaction_summary` or make it configurable; do not hardcode 0.15/0.30%.
+8. Live order placement behind a flag, only with the user's explicit sign-off.
+
 ## Cycle Strategist red-team audit — 2026-11-16
 
 `codex/cycle-strategist-audit-20261116` audits and repairs the cycle lane
