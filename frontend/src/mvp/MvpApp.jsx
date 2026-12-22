@@ -18,6 +18,7 @@ import moonRabbitMark from "../assets/brand/moon-rabbit-mark.svg";
 import bhabitRabbitStencil from "../assets/brand/moon-rabbit-silhouette.svg";
 import PasswordField from "./PasswordField.jsx";
 import { Activity, Bot, ClipboardCheck, LayoutDashboard, ListChecks, LogOut, Pin, PinOff, Settings, ShieldAlert, UserRound, Wallet } from "lucide-react";
+import { CoinDetailProvider, CoinOpen } from "./CoinDetail.jsx";
 import "../styles/mvp-shell.css";
 // Cockpit design layer for every member route; last so it wins the cascade.
 import "../styles/cockpit.css";
@@ -1325,7 +1326,13 @@ function DashboardPage({ session, watchlists, portfolio, navigate }) {
   );
 }
 
+// View choices (sort, window, layout) are per account: one browser can be
+// shared, and guest choices must not leak into a member's lists.
+const WATCHLIST_VIEWS_KEY = "mw_watchlist_views_v1";
+export const watchlistViewsKey = (owner) => `${WATCHLIST_VIEWS_KEY}:${owner || "guest"}`;
+
 export function WatchlistsPage({
+  owner = "guest",
   watchlists,
   selectedWatchlistId,
   setSelectedWatchlistId,
@@ -1344,7 +1351,7 @@ export function WatchlistsPage({
   const [itemDraft, setItemDraft] = useState("");
   const [filterQuery, setFilterQuery] = useState("");
   const [listPreferences, setListPreferences] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("mw_watchlist_views_v1") || "{}"); } catch { return {}; }
+    try { return JSON.parse(localStorage.getItem(watchlistViewsKey(owner)) || "{}"); } catch { return {}; }
   });
   const preferences = listPreferences[selectedWatchlist?.id] || {};
   const sortBy = preferences.sort || "gainers";
@@ -1355,7 +1362,7 @@ export function WatchlistsPage({
   const [selectedAssets, setSelectedAssets] = useState([]);
   const [copying, setCopying] = useState(false);
   const updatePreferences = (patch) => setListPreferences((current) => ({ ...current, [selectedWatchlist.id]: { ...current[selectedWatchlist.id], ...patch } }));
-  useEffect(() => { try { localStorage.setItem("mw_watchlist_views_v1", JSON.stringify(listPreferences)); } catch {} }, [listPreferences]);
+  useEffect(() => { try { localStorage.setItem(watchlistViewsKey(owner), JSON.stringify(listPreferences)); } catch {} }, [owner, listPreferences]);
   useEffect(() => { setSelectedAssets([]); }, [selectedWatchlist?.id]);
   const feed = useData();
   const [requestedQuotes, setRequestedQuotes] = useState(null);
@@ -1660,9 +1667,13 @@ export function WatchlistsPage({
                 <article className="mw-watchlist-asset" key={item.id}>
                   <div className="mw-watchlist-asset__identity">
                     <input type="checkbox" className="mw-watchlist-select" aria-label={`Select ${symbol}`} checked={selectedAssets.includes(symbol)} onChange={(event) => setSelectedAssets((current) => event.target.checked ? [...current, symbol] : current.filter((value) => value !== symbol))} />
-                    <AssetLogo key={symbol} symbol={symbol} stock={stock} iconUrl={stock ? null : coinIcons.get(symbol)} />
+                    {stock
+                      ? <AssetLogo key={symbol} symbol={symbol} stock={stock} iconUrl={null} />
+                      : <CoinOpen symbol={symbol} source="watchlists" mark>
+                        <AssetLogo key={symbol} symbol={symbol} stock={stock} iconUrl={coinIcons.get(symbol)} />
+                      </CoinOpen>}
                     <div className="mw-watchlist-asset__name">
-                      <h3>{symbol}</h3>
+                      <h3>{stock ? symbol : <CoinOpen symbol={symbol} source="watchlists">{symbol}</CoinOpen>}</h3>
                       {title && title.toUpperCase() !== symbol ? <p>{title}</p> : null}
                     </div>
                   </div>
@@ -2338,6 +2349,9 @@ export default function MvpApp() {
     route.name === "/u/:username" ||
     route.name === "404";
 
+  const watchlistOwner = session?.isAuthenticated
+    ? session.id || session.email || session.username || "member"
+    : "guest";
   const content = useMemo(() => {
     switch (route.name) {
       case "/":
@@ -2378,6 +2392,8 @@ export default function MvpApp() {
       case APP_WATCHLISTS_PATH:
         return (
           <DataProvider><WatchlistsPage
+            key={watchlistOwner}
+            owner={watchlistOwner}
             watchlists={watchlists}
             selectedWatchlistId={selectedWatchlistId}
             setSelectedWatchlistId={setSelectedWatchlistId}
@@ -2441,6 +2457,7 @@ export default function MvpApp() {
     session,
     sessions,
     settings,
+    watchlistOwner,
     watchlistSyncError,
     watchlists,
   ]);
@@ -2451,6 +2468,7 @@ export default function MvpApp() {
   }
 
   return (
+    <CoinDetailProvider>
     <div className="mw-app">
       {isPublicRoute ? (
         <>
@@ -2482,5 +2500,6 @@ export default function MvpApp() {
         </MemberShell>
       )}
     </div>
+    </CoinDetailProvider>
   );
 }

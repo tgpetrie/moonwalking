@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import PortfolioRiskBoard from "./PortfolioRiskBoard.jsx";
+import { CoinDetailProvider } from "../mvp/CoinDetail.jsx";
 
 vi.mock("../config/api.js", () => ({ getBackendBase: () => "" }));
 vi.mock("../context/WatchlistContext.jsx", () => ({ readGuestItems: () => [{ symbol: "BTC" }, { symbol: "ETH" }] }));
@@ -120,5 +121,56 @@ describe("Portfolio Risk Board", () => {
     expect(await screen.findByRole("heading", { name: "No watchlist coins yet" })).toBeInTheDocument();
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open live board" })).toHaveAttribute("href", "/");
+  });
+
+  it("drops a saved snapshot when the session is no longer allowed", async () => {
+    sessionStorage.setItem("mw_risk_board_snapshot:a@example.test", JSON.stringify(payload({ updated_at: Date.now() / 1000 - 60 })));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 401, json: async () => ({}) })));
+    render(<PortfolioRiskBoard owner="a@example.test" />);
+    expect(await screen.findByText("Sign in again to see your risk levels.")).toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: "BTC risk levels" })).not.toBeInTheDocument();
+    expect(sessionStorage.getItem("mw_risk_board_snapshot:a@example.test")).toBeNull();
+  });
+
+  it("keeps sub-dollar positions behind a dust toggle but never hides unpriced ones", async () => {
+    const dust = { ...row, product_id: "SHIB-USD", symbol: "SHIB", market_value_usd: 0.42 };
+    vi.stubGlobal("fetch", vi.fn(() => respond(payload({ rows: [row, unavailable, dust] }))));
+    render(<PortfolioRiskBoard />);
+    await screen.findByRole("article", { name: "BTC risk levels" });
+    expect(screen.getByRole("article", { name: "ETH risk levels" })).toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: "SHIB risk levels" })).not.toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: "Show dust (1)" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(screen.getByRole("article", { name: "SHIB risk levels" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide dust (1)" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("never treats watchlist coins as dust", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => respond(payload({ source: "watchlist", rows: [{ ...row, market_value_usd: 0.5 }] }))));
+    render(<PortfolioRiskBoard />);
+    expect(await screen.findByRole("article", { name: "BTC risk levels" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /dust/ })).not.toBeInTheDocument();
+  });
+
+  it("opens the coin drawer from a card's name or logo", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => respond(payload())));
+    render(<CoinDetailProvider renderDrawer={({ symbol, context }) =>
+      <div role="dialog" aria-label={`${symbol} coin detail`}>{context?.source}</div>}><PortfolioRiskBoard /></CoinDetailProvider>);
+    const btc = await screen.findByRole("article", { name: "BTC risk levels" });
+    expect(within(btc).getByRole("heading", { name: "BTC" })).toBeInTheDocument();
+    fireEvent.click(within(btc).getByRole("button", { name: "BTC" }));
+    expect(screen.getByRole("dialog", { name: "BTC coin detail" })).toHaveTextContent("risk_board");
+    const eth = screen.getByRole("article", { name: "ETH risk levels" });
+    fireEvent.click(eth.querySelector(".cp-coin-open--mark"));
+    expect(screen.getByRole("dialog", { name: "ETH coin detail" })).toBeInTheDocument();
+  });
+
+  it("keeps the chart disclosure separate from the coin drawer", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => respond(payload())));
+    render(<CoinDetailProvider renderDrawer={({ symbol }) => <div role="dialog" aria-label={`${symbol} coin detail`} />}><PortfolioRiskBoard /></CoinDetailProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Explore levels" }));
+    expect(screen.getByRole("button", { name: "Hide chart" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

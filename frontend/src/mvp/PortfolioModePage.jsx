@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CoinOpen } from "./CoinDetail.jsx";
 import { CoinMark, Telemetry, useDeskControls } from "./Desk.jsx";
 import { useCoinIconMap } from "../utils/coinIcons.js";
 import CoinPositioning from "../components/CoinPositioning.jsx";
@@ -179,8 +180,8 @@ function PortfolioRiskTable({ holdings, onOpen, focusedSymbol }) {
             data-checked={checked} onClick={() => onOpen(h.symbol)}>
             <td role="cell" onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${h.symbol}`}
               checked={checked} onChange={e => select([h], e.target.checked)} /></td>
-            <th role="rowheader" scope="row"><div className="desk-asset"><CoinMark symbol={h.symbol} src={icons.get(h.symbol)} />
-              <div>{h.symbol}<small>{h.allocation_pct != null ? percent(h.allocation_pct) : money(h.market_value_usd)}</small></div></div></th>
+            <th role="rowheader" scope="row"><div className="desk-asset"><CoinOpen symbol={h.symbol} source="portfolio" mark><CoinMark symbol={h.symbol} src={icons.get(h.symbol)} /></CoinOpen>
+              <div><CoinOpen symbol={h.symbol} source="portfolio">{h.symbol}</CoinOpen><small>{h.allocation_pct != null ? percent(h.allocation_pct) : money(h.market_value_usd)}</small></div></div></th>
             <td role="cell">{unitPrice(levels.price)}<small className={signClass(h.price_change_24h_pct)}>{percent(h.price_change_24h_pct, { signed: true })}</small></td>
             <td role="cell">{levels.stop == null ? "—" : unitPrice(levels.stop)}
               {h.levels_stale_as_of !== undefined && levels.stop != null && <small className="desk-stale-levels"

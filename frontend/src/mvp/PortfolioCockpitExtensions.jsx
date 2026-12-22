@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CoinOpen } from "./CoinDetail.jsx";
 import PaperPlanBuilder from "./PaperPlanBuilder.jsx";
 import { getBackendBase } from "../config/api.js";
 import { deriveAddZone, normalizeCleanZonePayload } from "./portfolioCockpit.js";
@@ -37,8 +38,8 @@ export function CleanZoneRadar() {
     const zone = row.buy_zone ?? row.suggested_buy_zone;
     const midpoint = zone?.low > 0 && Number(zone.high) >= Number(zone.low) ? (Number(zone.low) + Number(zone.high)) / 2 : null;
     return <article key={row.product_id || symbol}>
-      <div className="desk-asset"><CoinMark symbol={symbol} src={icons.get(symbol)} />
-        <strong>{symbol}</strong> {row.setup_type || (row.type === "retest" ? "Uptrend Retest" : "Support Spring")}</div>
+      <div className="desk-asset"><CoinOpen symbol={symbol} source="clean_zone_springs" mark><CoinMark symbol={symbol} src={icons.get(symbol)} /></CoinOpen>
+        <strong><CoinOpen symbol={symbol} source="clean_zone_springs">{symbol}</CoinOpen></strong> {row.setup_type || (row.type === "retest" ? "Uptrend Retest" : "Support Spring")}</div>
       <p>Buy zone <strong>{midpoint ? price(zone.low) + "–" + price(zone.high) : "—"}</strong></p>
       <p>Stop {price(row.invalidation_stop ?? row.stop)} · Target {price(row.trim_1 ?? row.target)}</p>
       <p>{row.touches ?? row.support_touches ?? "—"} touches · 24h {money(row.volume_24h_usd)}</p>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { CoinOpen } from "./CoinDetail.jsx";
 import { fetchCoinIntel, fetchPortfolioChart } from "./portfolioApi.js";
 import { chartCandles, computeDeepDiveLevels, relativeStrengthContext, supportTouchCount } from "./portfolioDeepDive.js";
 import { useCoinIconMap } from "../utils/coinIcons.js";
@@ -92,7 +93,7 @@ export default function PortfolioDeepDiveDrawer({ holding, onClose, owner }) {
   return (
     <aside className="mw-deep-dive" aria-label={`${holding.symbol} coin deep dive`}>
       <div className="mw-deep-dive__header">
-        <div className="desk-asset"><CoinMark symbol={holding.symbol} src={icons.get(holding.symbol)} /><h2>{holding.symbol} · Deep Dive</h2></div>
+        <div className="desk-asset"><CoinOpen symbol={holding.symbol} source="portfolio_deep_dive" mark><CoinMark symbol={holding.symbol} src={icons.get(holding.symbol)} /></CoinOpen><h2><CoinOpen symbol={holding.symbol} source="portfolio_deep_dive">{holding.symbol}</CoinOpen> · Deep Dive</h2></div>
         <button type="button" onClick={onClose} aria-label="Close coin deep dive">×</button>
       </div>
       <div className="desk-ticket">

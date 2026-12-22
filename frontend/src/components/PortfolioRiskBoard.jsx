@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CoinOpen } from "../mvp/CoinDetail.jsx";
 import { getBackendBase } from "../config/api.js";
 import { deriveDashboardCadence } from "../config/cadence.js";
 import { readGuestItems } from "../context/WatchlistContext.jsx";
@@ -45,6 +46,18 @@ function saveSnapshot(owner, payload) {
   } catch {
     // Too large or storage blocked: the board still works, just without the head start.
   }
+}
+
+// Confirmed sub-dollar positions are dust, as on the Portfolio page. Unpriced
+// or unsized rows stay visible: an unknown value is not a small one.
+export function splitDust(data) {
+  const rows = data?.rows || [];
+  if (data?.source !== "portfolio") return { material: rows, dust: [] };
+  const isDust = (row) => {
+    const value = Number(row.market_value_usd);
+    return row.market_value_usd != null && Number.isFinite(value) && value < 1;
+  };
+  return { material: rows.filter((row) => !isDust(row)), dust: rows.filter(isDust) };
 }
 
 function useElapsedSeconds(running) {
@@ -105,15 +118,17 @@ export function RiskLevelCard({ row, source, iconUrl }) {
       <div className="prb-card__body">
       <div className="prb-card__heading">
         <div className="prb-card__title">
-          <img
-            key={iconUrl || "guess"}
-            className="prb-card__icon"
-            src={iconUrl || tokenIconUrl(row.symbol)}
-            alt=""
-            aria-hidden="true"
-            onError={(e) => { e.currentTarget.style.display = "none"; }}
-          />
-          <h3>{row.symbol}</h3>
+          <CoinOpen symbol={row.symbol} source="risk_board" mark>
+            <img
+              key={iconUrl || "guess"}
+              className="prb-card__icon"
+              src={iconUrl || tokenIconUrl(row.symbol)}
+              alt=""
+              aria-hidden="true"
+              onError={(e) => { e.currentTarget.style.display = "none"; }}
+            />
+          </CoinOpen>
+          <h3><CoinOpen symbol={row.symbol} source="risk_board">{row.symbol}</CoinOpen></h3>
           {row.price_usd == null
             ? <span className="prb-price prb-price--missing">Price unavailable</span>
             : <span className="prb-price">{price(row.price_usd)}</span>}
@@ -170,6 +185,7 @@ export default function PortfolioRiskBoard({ owner = "guest" }) {
   const [fromStorage, setFromStorage] = useState(() => Boolean(readSnapshot(owner)));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [showDust, setShowDust] = useState(false);
   const refresh = useRef(() => {});
   useEffect(() => {
     let disposed = false;
@@ -184,6 +200,12 @@ export default function PortfolioRiskBoard({ owner = "guest" }) {
         const symbols = readGuestItems().map((item) => item.symbol).join(",");
         const query = new URLSearchParams({ symbols, ...(force ? { refresh: "1" } : {}) });
         const response = await fetch(`${getBackendBase()}/api/risk-levels/portfolio?${query}`, { credentials: "include", signal: controller.signal, headers: { Accept: "application/json" } });
+        if (response.status === 401 || response.status === 403) {
+          // Signed out or no longer allowed: never keep showing this account's positions.
+          clearRiskBoardSnapshots();
+          if (!disposed) { setData(null); setFromStorage(false); }
+          throw new Error("Sign in again to see your risk levels.");
+        }
         if (!response.ok) throw new Error(`Could not refresh risk levels (HTTP ${response.status}).`);
         const payload = await response.json();
         if (!Array.isArray(payload.rows) || !payload.summary || !["portfolio", "watchlist"].includes(payload.source)) throw new Error("The risk board response is unavailable.");
@@ -206,7 +228,9 @@ export default function PortfolioRiskBoard({ owner = "guest" }) {
     return () => { disposed = true; clearInterval(timer); active?.abort(); document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("storage", onStorage); };
   }, []);
   const elapsed = useElapsedSeconds(loading);
-  const symbols = useMemo(() => (data?.rows || []).map((row) => row.symbol), [data]);
+  const { material, dust } = useMemo(() => splitDust(data), [data]);
+  const visibleRows = useMemo(() => (showDust ? [...material, ...dust] : material), [showDust, material, dust]);
+  const symbols = useMemo(() => visibleRows.map((row) => row.symbol), [visibleRows]);
   const icons = useCoinIconMap(symbols);
   const counts = data?.summary?.counts || {};
   const entryCounts = data?.summary?.entry_counts || {};
@@ -240,7 +264,11 @@ export default function PortfolioRiskBoard({ owner = "guest" }) {
           </div>
           <p>Entry reads describe where price sits against its own measured support, resistance, volume baseline, and live signal state. They are not buy instructions, forecasts, or orders, and no entry outcome has been measured yet.</p>
         </section>}
-        {data.rows.length ? <div className="prb-grid">{data.rows.map((row) => <RiskLevelCard key={row.product_id} row={row} source={data.source} iconUrl={icons.get(row.symbol)} />)}</div>
+        {data.rows.length ? <>
+          <div className="prb-grid">{visibleRows.map((row) => <RiskLevelCard key={row.product_id} row={row} source={data.source} iconUrl={icons.get(row.symbol)} />)}</div>
+          {dust.length > 0 && <button type="button" className="mw-button mw-button--ghost prb-dust" aria-expanded={showDust}
+            onClick={() => setShowDust(!showDust)}>{showDust ? "Hide" : "Show"} dust ({dust.length})</button>}
+        </>
           : <section className="mw-panel prb-empty"><h2>{data.source === "portfolio" ? "No crypto positions to show" : "No watchlist coins yet"}</h2><p>{data.source === "portfolio" ? "Cash balances do not need crypto risk levels." : "Add coins to your watchlist or connect your Coinbase portfolio."}</p><a href={data.source === "portfolio" ? "/app/portfolio" : "/"} className="mw-button mw-button--ghost">{data.source === "portfolio" ? "Open portfolio" : "Open live board"}</a></section>}
       </>}
     </main>

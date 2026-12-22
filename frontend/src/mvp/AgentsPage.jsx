@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CoinOpen } from "./CoinDetail.jsx";
 import { getBackendBase } from "../config/api.js";
 import PaperExecutionControls from "../components/PaperExecutionControls.jsx";
 import PaperLoopPanel from "../components/PaperLoopPanel.jsx";
@@ -153,7 +154,9 @@ function NeedsYouRow({ observation, label, repeats, icon }) {
   return (
     <li className="mw-needs-you__item">
       <SeverityChip severity={observation.severity} />
-      {observation.symbol ? <CoinMark symbol={observation.symbol} src={icon} /> : <span />}
+      {observation.symbol
+        ? <CoinOpen symbol={observation.symbol} source="agents" mark label={`Open ${observation.symbol} details`}><CoinMark symbol={observation.symbol} src={icon} /></CoinOpen>
+        : <span />}
       <div>
         <strong>{link ? <a href={link.href} aria-label={link.label}>{title}</a> : title}</strong>
         <div className="mw-needs-you__summary">{observation.summary}</div>
