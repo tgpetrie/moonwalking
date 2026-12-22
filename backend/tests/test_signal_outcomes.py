@@ -357,3 +357,16 @@ def test_event_evidence_without_canonical_quote_creates_no_outcome(
 
     assert _row(store, "signal-evidence-only") is None
     assert store.status()["total"] == 0
+
+
+def test_complete_count_matches_status_complete(tmp_path):
+    store = SignalOutcomeStore(tmp_path / "outcomes.sqlite")
+    assert store.complete_count() == 0
+
+    store.observe([_event("signal-done")], {"KITE": 100}, now_ts=1000)
+    store.observe([], {"KITE": 100.5}, now_ts=4600)
+    store.observe([_event("signal-open")], {"KITE": 100.5}, now_ts=4700)
+
+    assert _row(store, "signal-done")["complete"] == 1
+    assert _row(store, "signal-open")["complete"] == 0
+    assert store.complete_count() == 1 == store.status()["complete"]

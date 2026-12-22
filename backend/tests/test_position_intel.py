@@ -353,3 +353,25 @@ def test_summary_keeps_signal_coverage_pure():
     # All three non-cash holdings have a read (1 signal + 2 descriptive).
     assert summary["holdings_with_read"] == 3
     assert summary["read_coverage_pct"] == 100.0
+
+
+def test_enrich_portfolio_counts_outcomes_without_full_status(monkeypatch):
+    """status() scans the whole outcome table (34 s on the production store);
+    the intel summary only needs the finished-row count."""
+    import position_intel
+
+    def full_status():
+        raise AssertionError("enrich_portfolio must not call status()")
+
+    monkeypatch.setattr(position_intel.signal_outcome_store, "status", full_status)
+    monkeypatch.setattr(
+        position_intel.signal_outcome_store, "complete_count", lambda: 1234
+    )
+    snapshot = {
+        "holdings": [_holding("SOL", 150.0, 300.0, 100.0)],
+        "summary": {"holding_count": 1},
+    }
+
+    enriched = enrich_portfolio(snapshot)
+
+    assert enriched["intel_summary"]["outcome_db_size"] == 1234
