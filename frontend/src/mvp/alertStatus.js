@@ -1,4 +1,4 @@
-import { consistentProximityState, deriveProximityState } from "./portfolioRisk.js";
+import { deriveProximityState } from "./portfolioRisk.js";
 import { postureFacts, resolvePosture } from "./postureResolver.js";
 
 // The alert log has no expiry, so an alert is only "live" while the holding it
@@ -11,22 +11,27 @@ const HALT_SECONDS = 24 * 60 * 60;
 
 export const ALERT_STATUS = {
   live: "Active now", moved: "Price has moved on", expired: "Expired", unheld: "Not held",
-  dust: "Dust position", unpriced: "No fresh price", repeat: "Earlier alert",
+  dust: "Dust position", unpriced: "No fresh price", repeat: "Earlier alert", resumed: "Trading again",
 };
 
 function stillTrue(kind, holding, facts, age) {
   const { price, stop, trim, supportLow } = facts;
-  const state = consistentProximityState(holding.reported_proximity_state ?? holding.proximity_state, holding)
-    || deriveProximityState(holding);
+  // The saved state can lag a recovery. The watch's near flags are judged
+  // against the current price; without them, measure it here.
+  const derived = deriveProximityState(holding);
+  const nearStop = holding.briefEntry?.near_stop ?? derived === "NEAR_STOP";
+  const nearTrim = holding.briefEntry?.near_trim ?? derived === "NEAR_TRIM";
+  // Back at or above support is not "near the stop", as in the row's posture.
+  const aboveSupport = supportLow !== null && (stop === null || supportLow > stop) && price >= supportLow;
   const breached = stop !== null && price <= stop;
   const atTrim = trim !== null && price >= trim;
   switch (kind) {
     case "stop_hit": return breached;
-    case "near_stop": return !breached && state === "NEAR_STOP";
+    case "near_stop": return !breached && !aboveSupport && Boolean(nearStop);
     case "support_broken": return !breached && supportLow !== null && price < supportLow;
     case "support_held": return supportLow !== null && price >= supportLow && age <= HALT_SECONDS;
     case "trim_hit": return atTrim;
-    case "near_trim": return !atTrim && state === "NEAR_TRIM";
+    case "near_trim": return !atTrim && Boolean(nearTrim);
     default: return age <= MOVE_SECONDS;
   }
 }
@@ -47,7 +52,8 @@ export function classifyAlerts(alerts, holdings, now = Date.now() / 1000) {
       const { posture } = resolvePosture(holding);
       if (posture === "DUST") return "dust";
       if (repeat) return "repeat";
-      // A halted pair has no price by definition.
+      // A halted pair has no price by definition; a live one is trading again.
+      if (alert.kind === "pair_halted" && holding.briefEntry?.feed_state === "LIVE" && !holding.price_feed_stale) return "resumed";
       if (alert.kind === "pair_halted") return age <= HALT_SECONDS ? "live" : "expired";
       if (posture === "CHECK_DATA") return "unpriced";
       if (stillTrue(alert.kind, holding, postureFacts(holding), age)) return "live";

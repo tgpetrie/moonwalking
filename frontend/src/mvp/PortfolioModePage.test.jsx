@@ -741,6 +741,8 @@ it("adds the header up from the same live prices as the rows, with cash and gaps
   const dollars = (node) => Number(node.textContent.match(/\$([\d,.]+)/)[1].replaceAll(",", ""));
   const pill = (name) => screen.getByRole("button", { name });
   expect(dollars(pill(/^All /)) + dollars(pill(/dust/)) + 500).toBeCloseTo(2600.4, 2);
+  // $100 profit in the snapshot, plus $50 on each of two coins since.
+  expect(screen.getByText("Known unrealized P&L").closest("article")).toHaveTextContent("$200.00");
   const row = screen.getByLabelText("Select ZEC").closest("tr");
   expect(row).toHaveTextContent("$1,100.00");
   expect(row).toHaveTextContent("42.30%");

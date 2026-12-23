@@ -48,7 +48,10 @@ export function portfolioTotals(coins, cashRows = [], summary = {}) {
   const cashValues = cashRows.map((row) => num(row.market_value_usd)).filter((value) => value !== null);
   const cash = cents(cashValues.length ? cashValues.reduce((sum, value) => sum + value, 0) : num(summary.cash_value_usd) ?? 0);
   const held = cents(cents(material) + cents(dust));
+  // Same rule as the server: every row whose cost, and so profit, is known.
+  const profits = [...coins, ...cashRows].map((row) => num(row.unrealized_pnl_usd)).filter((value) => value !== null);
   return {
+    pnl: profits.length ? cents(profits.reduce((sum, value) => sum + value, 0)) : num(summary.known_unrealized_pnl_usd),
     total: cents(held + cash), coins: held, cash, unpriced, stale: cents(stale), staleCount,
     // Nothing could be valued at all: a $0 total would be a false statement.
     known: cashValues.length > 0 || num(summary.cash_value_usd) !== null || unpriced < coins.length,
