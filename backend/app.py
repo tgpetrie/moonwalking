@@ -1284,6 +1284,9 @@ _LEVELS_CANDLE_LOCK = threading.Lock()
 _LEVELS_CANDLE_TTL_S = float(os.environ.get("MW_LEVELS_CANDLE_TTL_S", "300"))
 _LEVELS_GRANULARITY_S = 3600  # 1h candles
 _LEVELS_CANDLE_COUNT = 50  # ~50h swing window
+# Coinbase still serves the old candles of a delisted product. Levels from a
+# market that has not traded for this long describe nothing current.
+_LEVELS_MAX_CANDLE_AGE_S = 48 * 3600
 _LEVELS_FETCH_PER_REQUEST = int(os.environ.get("MW_LEVELS_FETCH_PER_REQUEST", "30"))
 _LEVELS_FETCH_WORKERS = 6
 _LEVELS_PACE_LOCK = threading.Lock()
@@ -1367,6 +1370,17 @@ def _gather_levels_for_symbols(
     fresh_candles: dict = {}
     to_fetch: list[tuple[float, str]] = []
 
+    def _priced(sym):
+        try:
+            price = float(price_by_symbol.get(sym))
+        except (TypeError, ValueError):
+            return False
+        return math.isfinite(price) and price > 0
+
+    # No current price means no market to describe (delisted, halted): never
+    # derive levels from its last close.
+    symbols = {sym for sym in symbols if _priced(sym)}
+
     with _LEVELS_CANDLE_LOCK:
         for sym in sorted(symbols):
             product_id = f"{sym}-USD"
@@ -1418,6 +1432,12 @@ def _gather_levels_for_symbols(
     levels: dict = {}
     for sym, candles in fresh_candles.items():
         try:
+            newest = max(
+                (float(c[0]) for c in candles or [] if c and len(c) >= 6),
+                default=None,
+            )
+            if newest is None or now - newest > _LEVELS_MAX_CANDLE_AGE_S:
+                continue
             if include_chart:
                 # The picture and the plan must use the very same completed bars.
                 candles = [
