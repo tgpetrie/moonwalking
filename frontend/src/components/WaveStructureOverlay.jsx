@@ -1,4 +1,5 @@
 import React from 'react';
+import { LABEL_GAP, placeBoxes, spreadLabels } from './chartSpacing.js';
 
 // SVG overlay for the backend `wave_analysis` payload (elliott_wave_engine),
 // drawn in plain words: (1) the prior move, (2) the shaded pullback zone,
@@ -242,8 +243,18 @@ function StepBadge({ n, cx, cy, color }) {
   );
 }
 
+// Where "Setup breaks …" would sit if nothing else were near it.
+export const breakLabelY = (wave, y) => y(wave.invalidation_price) + (wavePlainLabels(wave).up ? 13 : -5);
+
+// A label moved off its line keeps a thin connector to it.
+function LabelLead({ x, lineY, labelY, color }) {
+  if (Math.abs(labelY - lineY) <= 15) return null;
+  return <line x1={x} x2={x} y1={lineY} y2={labelY - (labelY > lineY ? 8 : 0)} stroke={color} strokeOpacity="0.7" data-testid="label-lead" />;
+}
+
 export default function WaveStructureOverlay({
   wave, x, y, xMin, xMax, firstTime = -Infinity, priceText = defaultPriceText, compact = false,
+  breakY = null, tagsAbove = -Infinity, tagsBelow = Infinity,
 }) {
   if (!waveIsDrawable(wave)) return null;
   const names = wavePlainLabels(wave);
@@ -271,6 +282,15 @@ export default function WaveStructureOverlay({
   // The empty side of a rising leg is its upper left; of a falling leg, its upper right.
   const priorLabelLeft = names.up && priorMid && priorMid.cx - xMin > 96;
 
+  // The chart may lay labels out itself; otherwise keep this overlay's own apart.
+  const rows = spreadLabels([
+    { key: 'breaks', y: breakPrice ? breakY ?? breakLabelY(wave, y) : NaN },
+    ...(!compact && zone ? [{ key: 'zone', y: y(zone.high) + 15.5 }] : []),
+  ], compact ? { gap: 0 } : undefined);
+  // Pinned level tags own the right-hand corners of the plot.
+  const targetY = targetPrice ? y(targetPrice) : NaN;
+  const targetX = targetY < tagsAbove || targetY > tagsBelow ? xMax - 250 : xMax - 9;
+
   return (
     <g className="wave-overlay" data-testid="wave-overlay" aria-label={`Chart setup: ${wave.story?.headline || wavePatternLabel(wave)}`}>
       {zone && (
@@ -286,8 +306,8 @@ export default function WaveStructureOverlay({
             <StepBadge n="2" cx={(zoneX + xMax) / 2} cy={(y(zone.high) + y(zone.low)) / 2} color={WAVE_COLOR} />
           ) : (
             <>
-              <StepBadge n="2" cx={zoneX + 11} cy={y(zone.high) + 12} color={WAVE_COLOR} />
-              <text data-testid="wave-zone-label" x={zoneX + 22} y={y(zone.high) + 15.5} fill={WAVE_COLOR} fontSize={fontSize} fontWeight="700" {...halo}>
+              <StepBadge n="2" cx={zoneX + 11} cy={rows.zone - 3.5} color={WAVE_COLOR} />
+              <text data-testid="wave-zone-label" x={zoneX + 22} y={rows.zone} fill={WAVE_COLOR} fontSize={fontSize} fontWeight="700" {...halo}>
                 {`${names.zone} · ${priceText(zone.low)} to ${priceText(zone.high)}`}
               </text>
             </>
@@ -300,7 +320,7 @@ export default function WaveStructureOverlay({
             <title>{`${names.target}: ${priceText(targetPrice)}, the ${names.up ? 'high' : 'low'} of the last counter-swing (wave B)`}</title>
           </line>
           {compact ? (
-            <StepBadge n="3" cx={xMax - 9} cy={y(targetPrice)} color={WAVE_COLOR} />
+            <StepBadge n="3" cx={targetX} cy={targetY} color={WAVE_COLOR} />
           ) : (
             <>
               <text x={xMax - 4} y={y(targetPrice) - 5} fill={WAVE_COLOR} fontSize={fontSize} fontWeight="700" textAnchor="end" {...halo}>
@@ -316,7 +336,8 @@ export default function WaveStructureOverlay({
           <line x1={xMin} x2={xMax} y1={y(breakPrice)} y2={y(breakPrice)} stroke={WAVE_BREAK_COLOR} strokeWidth="1.2" strokeDasharray="6 4">
             <title>{`This read no longer applies if price trades ${names.side} ${priceText(breakPrice)}`}</title>
           </line>
-          <text x={xMin + 4} y={y(breakPrice) + (names.up ? 13 : -5)} fill={WAVE_BREAK_COLOR} fontSize={fontSize} fontWeight="700" {...halo}>
+          <LabelLead x={xMin + 2} lineY={y(breakPrice)} labelY={rows.breaks} color={WAVE_BREAK_COLOR} />
+          <text data-testid="wave-break-label" x={xMin + 4} y={rows.breaks} fill={WAVE_BREAK_COLOR} fontSize={fontSize} fontWeight="700" {...halo}>
             {`Setup breaks ${names.side} ${priceText(breakPrice)}`}
           </text>
         </g>
@@ -394,7 +415,7 @@ function inspectHandlers(item, onInspect, onHover) {
 // sits inside the multi-year box. Every pivot and level can be inspected.
 export function CycleStructureOverlay({
   anatomy, x, y, xMin, xMax, yTop, yBottom, inView = () => true, priceText = defaultPriceText,
-  currentPrice, selected = null, showPivots = true, showLevels = true, onInspect, onHover,
+  labelRows = null, currentPrice, selected = null, showPivots = true, showLevels = true, onInspect, onHover,
 }) {
   const levels = showLevels ? cycleLevels(anatomy) : [];
   const pivots = showPivots ? cyclePivots(anatomy).filter((p) => inView(p.timestamp)) : [];
@@ -409,6 +430,7 @@ export function CycleStructureOverlay({
     else if (ly > yBottom) below.push(level);
     else drawn.push({ ...level, ly });
   }
+  const rows = labelRows || spreadLabels(drawn.map((level) => ({ key: level.key, y: level.ly - 4 })));
   const halo = { stroke: INK, strokeWidth: 3, paintOrder: 'stroke' };
   const tag = (level, ty, arrow) => {
     const distance = signedPctText(pctFrom(currentPrice, level.price));
@@ -422,43 +444,54 @@ export function CycleStructureOverlay({
       </g>
     );
   };
+  // Pivots can sit days apart on a multi-year view: their badges share the room,
+  // stay inside the plot, and keep a line back to their own candle.
+  const badges = placeBoxes(pivots.map((pivot) => {
+    const high = pivot.kind ? pivot.kind === 'high' : ['peak', 'B', 'D'].includes(pivot.key);
+    const px = x(pivot.timestamp);
+    const py = y(pivot.price);
+    const badge = cyclePivotBadge(pivot.key);
+    const w = badge.length * 6.6 + 9;
+    return { pivot, high, px, py, badge, w, h: 13, x: px - w / 2, y: high ? py - 19 : py + 7 };
+  }), { xMin, xMax, yMin: yTop, yMax: yBottom });
   return (
     <g className="cycle-overlay" data-testid="cycle-overlay">
+      {/* All lines first, so none of them runs through a neighbour's label. */}
       {drawn.map((level) => {
         const active = isSelected('level', level.key);
+        return (
+          <line key={level.key} data-testid="cycle-level-line" x1={xMin} x2={xMax} y1={level.ly} y2={level.ly} stroke={level.color}
+            strokeWidth={active ? 2 : 1.1} strokeDasharray="6 4" strokeOpacity={active ? 1 : 0.85} />
+        );
+      })}
+      {drawn.map((level) => {
         const item = { type: 'level', key: level.key };
         return (
           <g key={level.key} data-testid={`cycle-level-${level.key}`} data-offscale="false" {...inspectHandlers(item, onInspect, onHover)}
             aria-label={`${level.label} ${priceText(level.price)}. Inspect level.`}>
             <line x1={xMin} x2={xMax} y1={level.ly} y2={level.ly} stroke="transparent" strokeWidth="9" />
-            <line x1={xMin} x2={xMax} y1={level.ly} y2={level.ly} stroke={level.color} strokeWidth={active ? 2 : 1.1}
-              strokeDasharray="6 4" strokeOpacity={active ? 1 : 0.85} />
-            <text x={xMin + 4} y={level.ly - 4} fill={level.color} fontSize="10" fontWeight="700" {...halo}>
+            <LabelLead x={xMin + 2} lineY={level.ly} labelY={rows[level.key]} color={level.color} />
+            <text x={xMin + 4} y={rows[level.key]} fill={level.color} fontSize="10" fontWeight="700" {...halo}>
               {`${level.label} ${priceText(level.price)}`}
             </text>
           </g>
         );
       })}
-      {above.map((level, i) => tag(level, yTop + 11 + i * 13, '▲'))}
-      {below.map((level, i) => tag(level, yBottom - 5 - (below.length - 1 - i) * 13, '▼'))}
-      {pivots.map((pivot) => {
-        const high = pivot.kind ? pivot.kind === 'high' : ['peak', 'B', 'D'].includes(pivot.key);
-        const px = x(pivot.timestamp);
-        const py = y(pivot.price);
-        const badge = cyclePivotBadge(pivot.key);
-        const width = badge.length * 6.6 + 9;
-        const by = Math.min(Math.max(high ? py - 19 : py + 7, yTop), yBottom - 13);
+      {above.map((level, i) => tag(level, yTop + 11 + i * LABEL_GAP, '▲'))}
+      {below.map((level, i) => tag(level, yBottom - 5 - (below.length - 1 - i) * LABEL_GAP, '▼'))}
+      {badges.map(({ pivot, px, py, w: width, x: left, y: by, badge }) => {
+        const bx = left + width / 2;
         const active = isSelected('pivot', pivot.key);
         const item = { type: 'pivot', key: pivot.key };
         return (
           <g key={pivot.key} data-testid={`cycle-pivot-${pivot.key}`} {...inspectHandlers(item, onInspect, onHover)}
             aria-label={`${pivot.label || badge}: ${pivot.date || ''} ${priceText(pivot.price)}. Inspect pivot.`}>
             {active && <line x1={px} x2={px} y1={yTop} y2={yBottom} stroke={CYCLE_PIVOT_COLOR} strokeDasharray="2 3" strokeOpacity="0.7" />}
-            <line x1={px} x2={px} y1={py} y2={high ? by + 13 : by} stroke={CYCLE_PIVOT_COLOR} strokeOpacity="0.6" />
+            <line x1={px} x2={bx} y1={py} y2={by + 13 <= py ? by + 13 : by >= py ? by : by + 6.5} stroke={CYCLE_PIVOT_COLOR} strokeOpacity="0.6" />
             <circle cx={px} cy={py} r={active ? 4.6 : 3.4} fill={CYCLE_PIVOT_COLOR} stroke={INK} strokeWidth="1.2" />
-            <rect x={px - width / 2} y={by} width={width} height="13" rx="3" fill={active ? CYCLE_PIVOT_COLOR : INK}
+            <rect x={bx - width / 2} y={by} width={width} height="13" rx="3" fill={active ? CYCLE_PIVOT_COLOR : INK}
               stroke={CYCLE_PIVOT_COLOR} strokeWidth="1" />
-            <text x={px} y={by + 9.6} fill={active ? INK : CYCLE_PIVOT_COLOR} fontSize="9.5" fontWeight="800" textAnchor="middle">{badge}</text>
+            <text x={bx} y={by + 9.6} fill={active ? INK : CYCLE_PIVOT_COLOR} fontSize="9.5" fontWeight="800" textAnchor="middle">{badge}</text>
           </g>
         );
       })}

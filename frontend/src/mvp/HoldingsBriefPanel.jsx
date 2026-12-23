@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ALERT_STATUS, classifyAlerts } from "./alertStatus.js";
 import { fetchHoldingsBrief, PortfolioApiError, sendHoldingsBriefTest } from "./portfolioApi.js";
 import "./HoldingsBriefPanel.css";
 
@@ -39,6 +40,7 @@ function ago(seconds) {
   if (s < 90) return "just now";
   const minutes = Math.round(s / 60);
   if (minutes < 90) return `${minutes} min ago`;
+  if (minutes >= 48 * 60) return `${Math.round(minutes / 1440)} days ago`;
   return `${Math.round(minutes / 60)} h ago`;
 }
 
@@ -83,7 +85,7 @@ function DeliveryChip({ delivery }) {
   return <span className="mw-status-chip" title={`Missing: ${(delivery.missing || []).join(", ")}`}>Telegram not set up</span>;
 }
 
-export default function HoldingsBriefPanel({ onBrief, controls }) {
+export default function HoldingsBriefPanel({ onBrief, controls, holdings }) {
   const [brief, setBrief] = useState(null);
   const [hidden, setHidden] = useState(false);
   const [error, setError] = useState(null);
@@ -130,8 +132,11 @@ export default function HoldingsBriefPanel({ onBrief, controls }) {
   const entries = scope === "watchlist" ? allEntries.filter((entry) => entry.on_watchlist) : allEntries;
   const nearByTier = brief?.thresholds?.near_stop_pct;
   const recent = (brief?.recent_changes || []).slice(0, 5);
-  const alerts = (brief?.recent_alerts || []).slice(0, 8);
   const freshness = brief?.freshness;
+  // With the page's holdings at hand, each alert is checked against them, so
+  // one that has passed never reads as a live call.
+  const alerts = holdings ? classifyAlerts(brief?.recent_alerts, holdings, freshness?.server_now)
+    : (brief?.recent_alerts || []).slice(0, 8);
   const stale = Boolean(freshness?.stale);
   const staleNote = staleText(freshness, brief?.snapshot?.created_ts);
 
@@ -194,12 +199,13 @@ export default function HoldingsBriefPanel({ onBrief, controls }) {
       )}
       {alerts.length ? (
         <div className="mw-holdings-brief__changes mw-holdings-brief__alerts">
-          <h3>Live alerts</h3>
+          <h3>{holdings ? "Alert history" : "Live alerts"}</h3>
           <ul>
             {alerts.map((alert) => (
-              <li key={`${alert.ts}-${alert.symbol}-${alert.kind}`} className={alert.urgent ? "is-urgent" : ""}>
+              <li key={`${alert.ts}-${alert.symbol}-${alert.kind}`} className={alert.urgent && (!alert.status || alert.status === "live") ? "is-urgent" : ""}>
                 <time>{clock(alert.ts)}</time>
-                <span>{alert.text}</span>
+                <span>{alert.text}{alert.status ? <small className="mw-holdings-brief__status" data-status={alert.status}>
+                  {" "}{ALERT_STATUS[alert.status]} · {ago(alert.age)}</small> : null}</span>
                 {alert.delivery === "sent" ? <em>sent</em> : null}
               </li>
             ))}
@@ -294,11 +300,15 @@ export default function HoldingsBriefPanel({ onBrief, controls }) {
     </section>
   );
   if (!controls) return panel;
-  const visible = controls.quiet ? alerts.filter(alert => alert.urgent) : alerts;
+  const live = holdings ? alerts.filter((alert) => alert.status === "live") : alerts;
+  const visible = controls.quiet ? live.filter(alert => alert.urgent) : live;
+  const earlier = alerts.length - live.length;
+  const idle = earlier ? `None active for your holdings · ${earlier} earlier in History` : "No recent alerts";
+  const headline = visible[0] && `${visible[0].text}${visible[0].status ? ` · ${ago(visible[0].age)}` : ""}`;
   const paused = controls.until > Date.now();
   return <details className="desk-log">
     <summary><strong>Live alerts · {visible.length}</strong>
-      <span>{error || (paused ? "Summary snoozed" : visible[0]?.text || (brief ? "No recent alerts" : "Loading…"))}</span>
+      <span>{error || (paused ? "Summary snoozed" : headline || (brief ? idle : "Loading…"))}</span>
       <b>History</b></summary>
     {panel}
   </details>;

@@ -36,6 +36,18 @@ vi.mock("./portfolioApi.js", () => {
   };
 });
 
+// Stands in for the real coin sheet, showing what the page handed it.
+const renderWithSheet = (props = {}) => render(
+  <CoinDetailProvider renderDrawer={({ symbol, context, position, onClose }) => {
+    const levels = position?.risk_levels || {};
+    return (
+      <div role="dialog" aria-label={`${symbol} coin sheet`} data-tab={context?.tab ?? "coin"}>
+        {[levels.stop, levels.support_low, levels.trim, levels.atr, `total ${position?.portfolio_total_usd}`, `cash ${position?.cash_usd}`, position?.owner].join("/")}
+        <button type="button" onClick={onClose}>Close sheet</button>
+      </div>
+    );
+  }}><PortfolioModePage {...props} /></CoinDetailProvider>);
+
 describe("PortfolioModePage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -595,13 +607,13 @@ it("opens a mixed-case deep link and preserves unrelated URL state through close
   window.history.replaceState({}, "", "/app/portfolio?tab=all&focus=aMp#board");
   fetchPortfolioIntel.mockResolvedValue({ holdings: [{ symbol: "AMP", quantity: 1, price_usd: 0.00044658, average_entry_price: 0.0002, risk_levels: { stop: 0.00045, trim: 0.0006 } }] });
   try {
-    render(<PortfolioModePage />);
-    await screen.findByRole("complementary", { name: "AMP coin deep dive" });
+    renderWithSheet();
+    const sheet = await screen.findByRole("dialog", { name: "AMP coin sheet" });
+    expect(sheet).toHaveAttribute("data-tab", "playbook");
     const row = screen.getByTitle("Live $0.00044658").closest("tr");
     expect(row).toHaveAttribute("aria-current", "true");
-    expect(screen.queryByTitle("Avg entry $0.0002")).not.toBeInTheDocument();
-    expect(screen.getByText("Avg Entry")).toHaveTextContent("$0.0002");
-    fireEvent.click(screen.getByRole("button", { name: "Close coin deep dive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close sheet" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(window.location.search).toBe("?tab=all");
     fireEvent.click(row);
     expect(window.location.search).toBe("?tab=all&focus=AMP");
@@ -669,19 +681,92 @@ it("marks the strip degraded, not live, when a refresh fails over a loaded portf
   expect(chip()).toHaveTextContent(/^DEGRADED/);
 });
 
-it("opens the coin drawer from a holding's name without opening the row's deep dive", async () => {
-  fetchPortfolioIntel.mockResolvedValue({ status: "live", holdings: [{ symbol: "ZEC", market_value_usd: 100, price_usd: 600 }] });
+it("opens one sheet, with the same live position, from the symbol, the mark, the row and Open deep dive", async () => {
+  const risk_levels = { stop: 550, support_low: 570, support_high: 580, trim: 700, atr: 12 };
+  fetchPortfolioIntel.mockResolvedValue({ status: "live", summary: { cash_value_usd: 40 }, holdings: [{ symbol: "ZEC", quantity: 1, market_value_usd: 600, price_usd: 600, risk_levels }] });
   try {
-    render(<CoinDetailProvider renderDrawer={({ symbol, context }) =>
-      <div role="dialog" aria-label={`${symbol} coin detail`}>{context?.source}</div>}><PortfolioModePage owner="alpha" /></CoinDetailProvider>);
+    renderWithSheet({ owner: "alpha" });
     const row = (await screen.findByRole("checkbox", { name: "Select ZEC" })).closest("tr");
-    fireEvent.click(within(row).getByRole("button", { name: "ZEC" }));
-    expect(screen.getByRole("dialog", { name: "ZEC coin detail" })).toHaveTextContent("portfolio");
-    expect(screen.queryByRole("complementary", { name: "ZEC coin deep dive" })).toBeNull();
-    expect(window.location.search).not.toContain("focus=");
+    fireEvent.click(screen.getByRole("button", { name: "ZEC details" }));
+    const openers = {
+      coin: [within(row).getByRole("button", { name: "ZEC" }), row.querySelector(".cp-coin-open--mark")],
+      playbook: [row, screen.getByRole("button", { name: "Open ZEC deep dive" })],
+    };
+    for (const [tab, targets] of Object.entries(openers)) {
+      for (const target of targets) {
+        fireEvent.click(target);
+        expect(screen.getAllByRole("dialog")).toHaveLength(1);
+        const sheet = screen.getByRole("dialog", { name: "ZEC coin sheet" });
+        expect(sheet).toHaveAttribute("data-tab", tab);
+        expect(sheet).toHaveTextContent("550/570/700/12/total 640/cash 40/alpha");
+        expect(window.location.search).toBe("?focus=ZEC");
+        expect(document.querySelector(".mw-deep-dive")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Close sheet" }));
+        expect(window.location.search).toBe("");
+      }
+    }
+    // Back and Forward move the same sheet.
+    fireEvent.click(row);
+    window.history.replaceState({}, "", "/");
+    fireEvent.popState(window);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   } finally {
     window.history.replaceState({}, "", "/");
   }
+});
+
+it("adds the header up from the same live prices as the rows, with cash and gaps named", async () => {
+  fetchPortfolioIntel.mockResolvedValue({
+    status: "live",
+    // Coinbase's own snapshot, taken before the live price moved.
+    summary: { total_value_usd: 2500.4, cash_value_usd: 500 },
+    holdings: [
+      { symbol: "ZEC", quantity: 2, price_usd: 500, market_value_usd: 1000, unrealized_pnl_usd: 100, cost_basis: { status: "complete", average_price: 450 } },
+      { symbol: "QNT", quantity: 10, price_usd: 100, market_value_usd: 1000 },
+      { symbol: "BONK", quantity: 1, price_usd: 0.4, market_value_usd: 0.4 },
+      { symbol: "GONE", quantity: 5, price_usd: null, market_value_usd: null },
+      { symbol: "USDC", quantity: 500, market_value_usd: 500, is_cash: true },
+    ],
+  });
+  fetchHoldingsBrief.mockResolvedValue({
+    status: "ok", freshness: { stale: false }, recent_changes: [], recent_alerts: [],
+    snapshot: { created_ts: 1, entries: [{ symbol: "ZEC", price: 550, feed_state: "LIVE" }, { symbol: "QNT", price: 90, feed_state: "STALE_FEED" }] },
+  });
+  render(<PortfolioModePage owner="alpha" />);
+  const title = () => document.querySelector(".desk-title");
+  await waitFor(() => expect(title()).toHaveTextContent("$2,600.40 total"));
+  expect(title()).toHaveTextContent("Coins $2,100.40 + Cash $500.00");
+  expect(title()).toHaveTextContent("includes $1,000.00 in 1 coin at an older price");
+  expect(title()).toHaveTextContent("1 unpriced coin not counted");
+  const dollars = (node) => Number(node.textContent.match(/\$([\d,.]+)/)[1].replaceAll(",", ""));
+  const pill = (name) => screen.getByRole("button", { name });
+  expect(dollars(pill(/^All /)) + dollars(pill(/dust/)) + 500).toBeCloseTo(2600.4, 2);
+  const row = screen.getByLabelText("Select ZEC").closest("tr");
+  expect(row).toHaveTextContent("$1,100.00");
+  expect(row).toHaveTextContent("42.30%");
+});
+
+it("headlines only alerts that are still true of a held position", async () => {
+  const now = 1_800_000_000;
+  fetchPortfolioIntel.mockResolvedValue({ status: "live", holdings: [
+    { symbol: "ALEO", quantity: 1000, price_usd: 0.2, market_value_usd: 200 },
+  ] });
+  const brief = (price) => ({
+    status: "ok", freshness: { stale: false, server_now: now }, recent_changes: [],
+    recent_alerts: [{ ts: now - 7200, symbol: "ALEO", kind: "trim_hit", urgent: false, text: "ALEO reached its first trim" }],
+    snapshot: { created_ts: 1, entries: [{ symbol: "ALEO", available: true, price, feed_state: "LIVE", stop_trigger: 0.18, first_trim: 0.22, support_low: 0.185, support_high: 0.19 }] },
+  });
+  fetchHoldingsBrief.mockResolvedValue(brief(0.2));
+  const { unmount } = render(<PortfolioModePage owner="alpha" />);
+  const strip = () => document.querySelector(".desk-log > summary");
+  await waitFor(() => expect(strip()).toHaveTextContent("Live alerts · 0None active for your holdings · 1 earlier in History"));
+  expect(screen.getByRole("button", { name: /^Trim Zone/ })).toHaveTextContent("Trim Zone 0");
+  expect(screen.getByText(/Price has moved on · 2 h ago/)).toBeInTheDocument();
+  unmount();
+  fetchHoldingsBrief.mockResolvedValue(brief(0.23));
+  render(<PortfolioModePage owner="alpha" />);
+  await waitFor(() => expect(strip()).toHaveTextContent("Live alerts · 1ALEO reached its first trim · 2 h ago"));
+  expect(screen.getByRole("button", { name: /^Trim Zone/ })).toHaveTextContent("Trim Zone 1");
 });
 
 describe("Portfolio triage", () => {

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import ChartReadPanel from "./ChartReadPanel.jsx";
 import RiskLevelsChart from "./RiskLevelsChart.jsx";
 import { chartCandles } from "./ChartReadChart.jsx";
+import { futureSlots } from "./chartSpacing.js";
 import { cycleLevels, cyclePhaseAt, waveIsDrawable, wavePlainLabels, wavePrices } from "./WaveStructureOverlay.jsx";
 import { runLabel, swingColor, SWING_DOWN_COLOR, SWING_UP_COLOR } from "./SwingHistoryOverlay.jsx";
 
@@ -145,7 +146,7 @@ const dailyAnatomy = {
   chart_closes: dailyBars.map((bar) => [bar.timestamp, bar.close]),
   story: [{ step: "base", text: "1-month base $10 – $25" }],
 };
-const SLOT = (652 - 8) / dailyBars.length;
+const SLOT = (652 - 8) / (dailyBars.length + futureSlots(dailyBars.length));
 const candleX = (i) => 8 + (i + 0.5) * SLOT;
 const cycleData = (overrides = {}) => read({
   horizon: "cycle", timeframe: "1d", candles: dailyBars, multiyear_cycle_anatomy: dailyAnatomy,
@@ -250,9 +251,69 @@ describe("interactive chart", () => {
     fireEvent.mouseDown(chart, { button: 0, clientX: 300, clientY: 100 });
     fireEvent.mouseMove(chart, { clientX: 420, clientY: 100 });
     fireEvent.mouseUp(chart);
-    expect(within(chart).getAllByTestId("chart-candle")).toHaveLength(before);
+    // Dragging back in time swaps empty future room for earlier candles.
+    expect(within(chart).getAllByTestId("chart-candle").length).toBeGreaterThan(before);
     fireEvent.click(screen.getByTestId("chart-zoom-reset"));
     expect(range()).toBe("60 of 60 candles");
+  });
+
+  it("opens, resets and fits with empty room between the latest candle and the price axis", () => {
+    for (const horizon of ["short", "swing", "macro", "cycle"]) {
+      const { unmount } = render(<ChartReadPanel data={cycleData({ horizon })} horizon={horizon} cycleAnatomy={dailyAnatomy} />);
+      const chart = screen.getByTestId("chart-read-chart");
+      const lastX = () => Number(within(chart).getAllByTestId("chart-candle").at(-1).querySelector("line").getAttribute("x1"));
+      const room = () => (652 - lastX()) / (652 - 8);
+      const roomy = () => { expect(room()).toBeGreaterThan(0.13); expect(room()).toBeLessThan(0.19); };
+      roomy();
+      fireEvent.click(screen.getByTestId("chart-zoom-in"));
+      roomy();
+      fireEvent.click(screen.getByRole("button", { name: "Pan back in time" }));
+      fireEvent.click(screen.getByTestId("chart-zoom-reset"));
+      roomy();
+      fireEvent.click(screen.getByTestId("chart-zoom-in"));
+      const fit = screen.getByTestId("chart-toggle-fit");
+      if (fit.getAttribute("aria-pressed") === "true") fireEvent.click(fit);
+      fireEvent.click(fit);
+      roomy();
+      expect(screen.getByTestId("chart-read-chart-range").textContent).toBe("60 of 60 candles");
+      unmount();
+    }
+  });
+
+  it("pans past the latest candle with the button, the drag and sideways scrolling, up to 45% of the plot", () => {
+    render(<ChartReadPanel data={cycleData()} horizon="cycle" />);
+    const chart = screen.getByTestId("chart-read-chart");
+    const forward = screen.getByRole("button", { name: "Pan forward in time" });
+    const lastX = () => Number(within(chart).getAllByTestId("chart-candle").at(-1).querySelector("line").getAttribute("x1"));
+    const reset = () => fireEvent.click(screen.getByTestId("chart-zoom-reset"));
+    const furthest = () => { const room = (652 - lastX()) / 644; expect(room).toBeGreaterThan(0.4); expect(room).toBeLessThan(0.48); };
+    for (let i = 0; i < 8 && !forward.disabled; i += 1) fireEvent.click(forward);
+    expect(forward).toBeDisabled();
+    furthest();
+    // The empty room has no candle to read.
+    fireEvent.mouseMove(chart, { clientX: 640, clientY: 100 });
+    expect(within(chart).queryByTestId("chart-crosshair")).toBeNull();
+    reset();
+    fireEvent.mouseDown(chart, { button: 0, clientX: 600, clientY: 100 });
+    fireEvent.mouseMove(chart, { clientX: 20, clientY: 100 });
+    fireEvent.mouseUp(chart);
+    furthest();
+    reset();
+    fireEvent.wheel(chart, { deltaX: 900, deltaY: 0 });
+    furthest();
+  });
+
+  it("keeps the names of close levels apart instead of printing them on top of each other", () => {
+    const close = { ...dailyAnatomy, accumulation_base: { ...dailyAnatomy.accumulation_base, ceiling: 107, floor: 105 } };
+    render(<ChartReadPanel data={read({ horizon: "swing", wave_analysis: wave({ invalidation_price: 106 }) })} horizon="swing" cycleAnatomy={close} />);
+    const ys = [screen.getByTestId("cycle-level-ceiling"), screen.getByTestId("cycle-level-floor")].map((g) => g.querySelector("text"))
+      .concat(screen.getByTestId("wave-break-label")).map((text) => Number(text.getAttribute("y"))).sort((a, b) => a - b);
+    expect(ys[1] - ys[0]).toBeGreaterThanOrEqual(16);
+    expect(ys[2] - ys[1]).toBeGreaterThanOrEqual(16);
+    // Every level line is painted before the first level label.
+    const line = screen.getAllByTestId("cycle-level-line").at(-1);
+    const label = screen.getByTestId("cycle-overlay").querySelector("text");
+    expect(line.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("keeps the multi-year levels on a short-term chart, pinned to the edge with their distance", () => {

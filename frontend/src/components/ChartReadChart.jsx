@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import WaveStructureOverlay, {
-  CycleStructureOverlay, cycleInspection, cycleLevels, cyclePhaseAt, cyclePivotBadge, cyclePivots,
+  CycleStructureOverlay, breakLabelY, cycleInspection, cycleLevels, cyclePhaseAt, cyclePivotBadge, cyclePivots,
   pctFrom, plainPrice, signedPctText, waveIsDrawable, wavePrices,
 } from './WaveStructureOverlay.jsx';
 import SwingHistoryOverlay, { swingsInView } from './SwingHistoryOverlay.jsx';
+import { LABEL_GAP, clampView, maxHi, restView, spreadLabels } from './chartSpacing.js';
 import { getBrowserTimeZone } from '../utils/browserTimeZone.js';
 import '../styles/chart-read-chart.css';
 
@@ -20,6 +21,8 @@ import '../styles/chart-read-chart.css';
  *     date, O/H/L/C, % change, volume, cycle phase and distance to the base
  *   - click or hover any pivot badge or level line to inspect it
  *   - drag to pan, scroll (or the +/− buttons) to zoom, arrow keys to step
+ *   - empty "future" room right of the latest candle, so candles, badges and
+ *     labels are never jammed against the price axis
  *
  * Descriptive only.
  */
@@ -105,13 +108,6 @@ export function volumeText(value) {
   if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
   if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K`;
   return value.toFixed(value >= 10 ? 0 : 2);
-}
-
-function clampView(lo, hi, n) {
-  const span = Math.min(n, Math.max(Math.min(MIN_BARS, n), hi - lo + 1));
-  let start = Math.round(lo);
-  start = Math.max(0, Math.min(start, n - span));
-  return { lo: start, hi: start + span - 1 };
 }
 
 function ToggleButton({ active, onClick, children, label, testId }) {
@@ -221,13 +217,15 @@ export default function ChartReadChart({
   const effectiveMode = closeOnly ? 'line' : mode;
 
   const seriesKey = `${horizon || ''}|${n ? candles[0].t : ''}|${n}`;
-  const [view, setView] = useState(() => ({ lo: 0, hi: Math.max(0, n - 1) }));
+  const [view, setView] = useState(() => restView(n));
   const [viewKey, setViewKey] = useState(seriesKey);
   if (viewKey !== seriesKey) {
     setViewKey(seriesKey);
-    setView({ lo: 0, hi: Math.max(0, n - 1) });
+    setView(restView(n));
   }
-  const { lo, hi } = n ? clampView(view.lo, view.hi, n) : { lo: 0, hi: -1 };
+  // Slots lo..hi are on screen; `last` is the newest one that holds a candle.
+  const { lo, hi } = n ? clampView(view.lo, view.hi, n, MIN_BARS) : { lo: 0, hi: -1 };
+  const last = Math.min(hi, n - 1);
   const span = Math.max(1, hi - lo + 1);
   const slot = (PLOT_R - PLOT_L) / span;
 
@@ -238,6 +236,7 @@ export default function ChartReadChart({
   const clipId = `chart-read-plot-${uid}`;
   const areaId = `chart-read-area-${uid}`;
   const svgRef = useRef(null);
+  const stageRef = useRef(null);
   const dragRef = useRef(null);
   const viewRef = useRef({ lo, hi, n });
   viewRef.current = { lo, hi, n };
@@ -264,7 +263,7 @@ export default function ChartReadChart({
     return finite(i) && i >= lo - 0.5 && i <= hi + 0.5;
   }, [indexOf, lo, hi]);
 
-  const visible = useMemo(() => candles.slice(lo, hi + 1), [candles, lo, hi]);
+  const visible = useMemo(() => candles.slice(lo, last + 1), [candles, lo, last]);
   const firstTime = visible[0]?.t ?? -Infinity;
   const lastBar = n ? candles[n - 1] : null;
   const levels = useMemo(() => (hasAnatomy ? cycleLevels(anatomy) : []), [anatomy, hasAnatomy]);
@@ -293,22 +292,31 @@ export default function ChartReadChart({
     return { y, ticks, volMax };
   }, [visible, drawable, wave, firstTime, history, fitLevels, showLevels, levels, useLog]);
 
-  const zoomBy = useCallback((factor, anchor = 0.5) => {
+  // On a phone the chart is wider than the screen: start at the latest candle.
+  useEffect(() => {
+    if (stageRef.current) stageRef.current.scrollLeft = stageRef.current.scrollWidth;
+  }, [seriesKey]);
+
+  // Without a cursor, zoom holds the latest candle still, so the room to its
+  // right keeps its share of the plot.
+  const zoomBy = useCallback((factor, at = null) => {
     const { lo: l, hi: h, n: count } = viewRef.current;
     if (!count) return false;
     const current = h - l + 1;
-    const next = Math.min(count, Math.max(Math.min(MIN_BARS, count), Math.round(current * factor)));
+    const anchor = at ?? (h >= count - 1 ? (count - 0.5 - l) / current : 0.5);
+    const rest = restView(count);
+    const next = Math.min(rest.hi + 1, Math.max(Math.min(MIN_BARS, count), Math.round(current * factor)));
     if (next === current) return false;
     const pivot = l + anchor * current;
-    setView(clampView(pivot - anchor * next, pivot - anchor * next + next - 1, count));
+    setView(next === rest.hi + 1 ? rest : clampView(pivot - anchor * next, pivot - anchor * next + next - 1, count, MIN_BARS));
     return true;
   }, []);
   const panBy = useCallback((bars) => {
     const { lo: l, hi: h, n: count } = viewRef.current;
     if (!count || !bars) return;
-    setView(clampView(l + bars, h + bars, count));
+    setView(clampView(l + bars, h + bars, count, MIN_BARS));
   }, []);
-  const resetView = useCallback(() => setView({ lo: 0, hi: Math.max(0, viewRef.current.n - 1) }), []);
+  const resetView = useCallback(() => setView(restView(viewRef.current.n)), []);
 
   // Pointer position in viewBox units (falls back to raw client units when the
   // element has no layout, as in tests).
@@ -320,23 +328,36 @@ export default function ChartReadChart({
   };
   const indexAt = (vx) => {
     if (vx < PLOT_L || vx > PLOT_R) return null;
-    return Math.min(hi, Math.max(lo, lo + Math.floor((vx - PLOT_L) / slot)));
+    const i = Math.max(lo, lo + Math.floor((vx - PLOT_L) / slot));
+    return i > last ? null : i; // nothing to read in the future room
   };
 
   // Wheel zoom needs a non-passive listener to keep the modal from scrolling.
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return undefined;
+    let carry = 0;
     const onWheel = (event) => {
-      if (!event.deltaY) return;
       const rect = svg.getBoundingClientRect();
+      // Sideways scrolling (or Shift + wheel) pans; plain scrolling zooms.
+      const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.shiftKey ? event.deltaY : 0;
+      if (sideways) {
+        event.preventDefault();
+        const { lo: l, hi: h } = viewRef.current;
+        carry += sideways * (rect.width ? W / rect.width : 1) * (h - l + 1) / (PLOT_R - PLOT_L);
+        const bars = Math.trunc(carry);
+        carry -= bars;
+        panBy(bars);
+        return;
+      }
+      if (!event.deltaY) return;
       const vx = rect.width ? (event.clientX - rect.left) * W / rect.width : event.clientX;
       const anchor = Math.min(1, Math.max(0, (vx - PLOT_L) / (PLOT_R - PLOT_L)));
       if (zoomBy(event.deltaY > 0 ? 1.2 : 1 / 1.2, anchor)) event.preventDefault();
     };
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
-  }, [zoomBy, n]);
+  }, [zoomBy, panBy, n]);
 
   const onMouseDown = (event) => {
     if (event.button !== 0 || !n) return;
@@ -352,7 +373,7 @@ export default function ChartReadChart({
       if (Math.abs(dx) > 3) drag.moved = true;
       if (drag.moved) {
         const shift = Math.round(-dx / slot);
-        setView(clampView(drag.lo + shift, drag.hi + shift, n));
+        setView(clampView(drag.lo + shift, drag.hi + shift, n, MIN_BARS));
       }
     }
     setHoverIndex(vy > VOL_B + 4 ? null : indexAt(vx));
@@ -366,10 +387,10 @@ export default function ChartReadChart({
   const onKeyDown = (event) => {
     if (!n) return;
     const keys = {
-      ArrowLeft: () => setHoverIndex((i) => Math.max(lo, (i ?? hi) - 1)),
-      ArrowRight: () => setHoverIndex((i) => Math.min(hi, (i ?? hi) + 1)),
+      ArrowLeft: () => setHoverIndex((i) => Math.max(lo, (i ?? last) - 1)),
+      ArrowRight: () => setHoverIndex((i) => Math.min(last, (i ?? last) + 1)),
       Home: () => setHoverIndex(lo),
-      End: () => setHoverIndex(hi),
+      End: () => setHoverIndex(last),
       '+': () => zoomBy(1 / 1.25),
       '=': () => zoomBy(1 / 1.25),
       '-': () => zoomBy(1.25),
@@ -390,17 +411,33 @@ export default function ChartReadChart({
     const pivot = cyclePivots(anatomy).find((p) => p.key === item.key);
     const i = pivot ? indexOf(pivot.timestamp) : NaN;
     if (!finite(i) || i < 0 || i > n - 1 || (i >= lo && i <= hi)) return;
-    setView(clampView(Math.round(i - span / 2), Math.round(i - span / 2) + span - 1, n));
+    setView(clampView(Math.round(i - span / 2), Math.round(i - span / 2) + span - 1, n, MIN_BARS));
   };
 
-  const hoverBar = hoverIndex !== null && hoverIndex >= lo && hoverIndex <= hi ? candles[hoverIndex] : null;
+  const hoverBar = hoverIndex !== null && hoverIndex >= lo && hoverIndex <= last ? candles[hoverIndex] : null;
   const hudIndex = hoverBar ? hoverIndex : n - 1;
   const hudBar = n ? candles[hudIndex] : null;
   const hudPrev = hudIndex > 0 ? candles[hudIndex - 1] : null;
   const currentPrice = lastBar?.c;
   const inspected = hoverItem || selected;
   const info = hasAnatomy ? cycleInspection(anatomy, inspected, currentPrice) : null;
-  const zoomed = n > 0 && (lo > 0 || hi < n - 1);
+  const rest = restView(n);
+  const moved = n > 0 && (lo !== rest.lo || hi !== rest.hi);
+  const viewNote = !moved ? '' : span <= rest.hi ? ' · zoomed' : ' · panned';
+  const atEnd = !n || hi >= maxHi(span, n);
+
+  // Every label that names a horizontal line shares one column, so they are
+  // laid out together, whichever overlay draws them.
+  const labelRows = useMemo(() => {
+    if (!scale) return {};
+    const rows = showLevels ? levels.map((l) => ({ key: l.key, y: scale.y(l.price) }))
+      .filter((row) => row.y >= PRICE_T && row.y <= PRICE_B).map((row) => ({ ...row, y: row.y - 4 })) : [];
+    const breaks = drawable && positive(wave.invalidation_price) ? breakLabelY(wave, scale.y) : NaN;
+    return spreadLabels([...rows, { key: 'breaks', y: breaks }], { min: PRICE_T + 8, max: PRICE_B - 3 });
+  }, [scale, showLevels, levels, drawable, wave]);
+  const offscale = scale && showLevels ? levels.map((l) => scale.y(l.price)) : [];
+  const tagsAbove = offscale.filter((ly) => ly < PRICE_T).length;
+  const tagsBelow = offscale.filter((ly) => ly > PRICE_B).length;
 
   // The candle and volume layers only change with the view, not the cursor.
   const series = useMemo(() => {
@@ -417,7 +454,7 @@ export default function ChartReadChart({
     let price;
     if (effectiveMode === 'line') {
       const pts = visible.map((bar, k) => `${xi(lo + k).toFixed(2)},${y(bar.c).toFixed(2)}`);
-      const area = `${xi(lo).toFixed(2)},${PRICE_B} ${pts.join(' ')} ${xi(hi).toFixed(2)},${PRICE_B}`;
+      const area = `${xi(lo).toFixed(2)},${PRICE_B} ${pts.join(' ')} ${xi(lo + visible.length - 1).toFixed(2)},${PRICE_B}`;
       price = (
         <g data-testid="chart-line">
           <polygon points={area} fill={`url(#${areaId})`} />
@@ -451,10 +488,12 @@ export default function ChartReadChart({
         {price}
       </>
     );
-  }, [scale, visible, slot, xi, lo, hi, effectiveMode, areaId]);
+  }, [scale, visible, slot, xi, lo, effectiveMode, areaId]);
 
   const levelChips = hasAnatomy ? levels : [];
   const pivotChips = hasAnatomy ? cyclePivots(anatomy) : [];
+  // Slots past the latest candle still have a time: the bar step carries on.
+  const slotTime = (i) => (i < n ? candles[i].t : candles[n - 1].t + (i - n + 1) * step);
   const spanSeconds = visible.length > 1 ? visible[visible.length - 1].t - visible[0].t : step;
   const timeTicks = visible.length ? [...new Set(Array.from({ length: 5 }, (_, i) => lo + Math.round((span - 1) * (i + 0.5) / 5)))] : [];
 
@@ -470,25 +509,25 @@ export default function ChartReadChart({
             <ToggleButton active={showLevels} onClick={() => setShowLevels((v) => !v)} label="Show multi-year cycle levels" testId="chart-toggle-levels">Cycle levels</ToggleButton>
           ) : null}
           {hasAnatomy ? (
-            <ToggleButton active={fitLevels} onClick={() => setFitBox(!fitLevels)} label="Fit the multi-year box in view" testId="chart-toggle-fit">Fit box</ToggleButton>
+            <ToggleButton active={fitLevels} onClick={() => { setFitBox(!fitLevels); if (!fitLevels) resetView(); }} label="Fit the multi-year box in view" testId="chart-toggle-fit">Fit box</ToggleButton>
           ) : null}
           <ToggleButton active={useLog} onClick={() => setLogScale(!useLog)} label="Log price scale" testId="chart-toggle-log">Log</ToggleButton>
         </div>
         <div className="mini-toggle" role="group" aria-label="Zoom" style={{ marginTop: 0 }}>
           <button type="button" className="mini-toggle-btn" onClick={() => zoomBy(1.25)} aria-label="Zoom out" data-testid="chart-zoom-out">−</button>
           <button type="button" className="mini-toggle-btn" onClick={() => zoomBy(1 / 1.25)} aria-label="Zoom in" data-testid="chart-zoom-in">+</button>
-          <button type="button" className="mini-toggle-btn" onClick={() => panBy(-Math.max(1, Math.round(span / 4)))} aria-label="Pan back in time" disabled={!zoomed || lo === 0}>‹</button>
-          <button type="button" className="mini-toggle-btn" onClick={() => panBy(Math.max(1, Math.round(span / 4)))} aria-label="Pan forward in time" disabled={!zoomed || hi === n - 1}>›</button>
-          <button type="button" className="mini-toggle-btn" onClick={resetView} aria-label="Reset zoom" disabled={!zoomed} data-testid="chart-zoom-reset">Reset</button>
+          <button type="button" className="mini-toggle-btn" onClick={() => panBy(-Math.max(1, Math.round(span / 4)))} aria-label="Pan back in time" disabled={!n || lo === 0}>‹</button>
+          <button type="button" className="mini-toggle-btn" onClick={() => panBy(Math.max(1, Math.round(span / 4)))} aria-label="Pan forward in time" disabled={atEnd}>›</button>
+          <button type="button" className="mini-toggle-btn" onClick={resetView} aria-label="Reset zoom" disabled={!moved} data-testid="chart-zoom-reset">Reset</button>
         </div>
         <span className="chart-read-chart__meta" data-testid="chart-read-chart-range">
-          {busy ? busyLabel : n ? `${span} of ${n} candles${zoomed ? ' · zoomed' : ''}` : 'No candles for this view yet'}
+          {busy ? busyLabel : n ? `${visible.length} of ${n} candles${viewNote}` : 'No candles for this view yet'}
         </span>
       </div>
 
       <Hud bar={hudBar} prev={hudPrev} latest={!hoverBar} anatomy={hasAnatomy ? anatomy : null} step={step} timeZone={timeZone} />
 
-      <div className="chart-read-chart__stage" style={{ opacity: busy ? 0.55 : 1 }}>
+      <div ref={stageRef} className="chart-read-chart__stage" style={{ opacity: busy ? 0.55 : 1 }}>
         <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="chart-read-chart__svg" role="group" aria-roledescription="interactive chart" tabIndex={0}
           aria-label={`Interactive ${closeOnly ? 'line' : effectiveMode === 'line' ? 'area line' : 'candlestick'} chart${hasAnatomy ? ' with the multi-year cycle structure' : ''}: ${wave?.story?.headline || anatomy?.accumulation_base?.stage_label || 'recent price'}`}
           data-testid="chart-read-chart" data-mode={effectiveMode}
@@ -506,12 +545,15 @@ export default function ChartReadChart({
           {scale ? scale.ticks.map((p, i) => (
             <g key={i}>
               <line x1={PLOT_L} x2={PLOT_R} y1={scale.y(p)} y2={scale.y(p)} stroke={GRID} />
-              <text x={PLOT_R + 6} y={scale.y(p) + 3.5} fill={AXIS_TEXT} fontSize="9.5">{priceText(p)}</text>
+              {/* A price tag owns its spot on the axis. */}
+              {[lastBar, hoverBar].some((bar) => bar && Math.abs(scale.y(p) - scale.y(bar.c)) < 13) ? null : (
+                <text x={PLOT_R + 6} y={scale.y(p) + 3.5} fill={AXIS_TEXT} fontSize="9.5">{priceText(p)}</text>
+              )}
             </g>
           )) : null}
           <line x1={PLOT_L} x2={PLOT_R} y1={VOL_T - 4} y2={VOL_T - 4} stroke={GRID} />
           {timeTicks.map((i) => (
-            <text key={i} x={xi(i)} y={AXIS_Y} fill={AXIS_TEXT} fontSize="9.5" textAnchor="middle">{axisWhen(candles[i].t, step, spanSeconds, timeZone)}</text>
+            <text key={i} x={xi(i)} y={AXIS_Y} fill={AXIS_TEXT} fontSize="9.5" textAnchor="middle">{axisWhen(slotTime(i), step, spanSeconds, timeZone)}</text>
           ))}
 
           <g clipPath={`url(#${clipId})`}>
@@ -519,9 +561,11 @@ export default function ChartReadChart({
             {scale && lastBar ? (
               <line x1={PLOT_L} x2={PLOT_R} y1={scale.y(lastBar.c)} y2={scale.y(lastBar.c)} stroke="#e6edf5" strokeOpacity="0.35" strokeDasharray="1 3" />
             ) : null}
-            {scale ? <SwingHistoryOverlay history={history} x={x} y={scale.y} firstTime={firstTime} xMax={PLOT_R} priceText={priceText} compact /> : null}
+            {scale ? <SwingHistoryOverlay history={history} x={x} y={scale.y} firstTime={firstTime} xMax={PLOT_R} priceText={priceText} compact
+              avoid={Object.values(labelRows)} avoidX={PLOT_L + 175} /> : null}
             {scale && drawable ? (
-              <WaveStructureOverlay wave={wave} x={x} y={scale.y} xMin={PLOT_L} xMax={PLOT_R} firstTime={firstTime} priceText={priceText} compact />
+              <WaveStructureOverlay wave={wave} x={x} y={scale.y} xMin={PLOT_L} xMax={PLOT_R} firstTime={firstTime} priceText={priceText} compact
+                breakY={labelRows.breaks} tagsAbove={PRICE_T + tagsAbove * LABEL_GAP + 8} tagsBelow={PRICE_B - tagsBelow * LABEL_GAP - 8} />
             ) : null}
           </g>
           {scale && lastBar ? (
@@ -543,7 +587,7 @@ export default function ChartReadChart({
 
           {scale && hasAnatomy ? (
             <CycleStructureOverlay anatomy={anatomy} x={x} y={scale.y} xMin={PLOT_L} xMax={PLOT_R} yTop={PRICE_T} yBottom={PRICE_B}
-              inView={inView} priceText={priceText} currentPrice={currentPrice} selected={inspected}
+              inView={inView} priceText={priceText} currentPrice={currentPrice} selected={inspected} labelRows={labelRows}
               showLevels={showLevels} showPivots={showLevels} onInspect={inspect} onHover={setHoverItem} />
           ) : null}
 

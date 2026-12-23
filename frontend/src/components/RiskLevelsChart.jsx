@@ -1,6 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import WaveStructureOverlay, { waveIsDrawable, wavePlainLabels, wavePrices, waveVisibleParts } from './WaveStructureOverlay.jsx';
 import SwingHistoryOverlay from './SwingHistoryOverlay.jsx';
+import { FUTURE_SHARE } from './chartSpacing.js';
+
+// Plot edges in viewBox units; price labels live in their own gutter past 605.
+const PLOT_L = 16;
+const PLOT_R = 580;
+// The latest candle stops here, leaving empty room before the price labels.
+const LAST_X = PLOT_R - (PLOT_R - PLOT_L) * FUTURE_SHARE;
 
 const positive = (value) => typeof value === 'number' && Number.isFinite(value) && value > 0;
 const priceText = (value) => positive(value)
@@ -73,7 +80,7 @@ export default function RiskLevelsChart({ plan, entry, waveAnalysis = null }) {
   const floor = Math.max(0, low - padding);
   const ceiling = high + padding;
   const y = (price) => 24 + (ceiling - price) / (ceiling - floor) * 290;
-  const x = (time) => 22 + (time - firstTime) / Math.max(lastTime - firstTime, 1) * 534;
+  const x = (time) => 22 + (time - firstTime) / Math.max(lastTime - firstTime, 1) * (LAST_X - 22);
   const candleWidth = Math.max(1, Math.min(8, 380 / bars.length));
   // Separate nearby labels without moving the actual price lines.
   const positioned = levels.map((level) => ({ ...level, lineY: y(level.price) })).sort((a, b) => a.lineY - b.lineY);
@@ -118,7 +125,7 @@ export default function RiskLevelsChart({ plan, entry, waveAnalysis = null }) {
           </g>)}
           <text x="16" y="340" fill="#a3acb9" fontSize="10">VOLUME</text>
           <text x="16" y="402" fill="#a3acb9" fontSize="11">{timeText(firstTime)}</text>
-          <text x="580" y="402" fill="#a3acb9" fontSize="11" textAnchor="end">{timeText(lastTime)}</text>
+          <text x={LAST_X} y="402" fill="#a3acb9" fontSize="11" textAnchor="end">{timeText(lastTime)}</text>
         </svg>
       </div>
       <div className="risk-chart__choices" aria-label="Explain a price level">
