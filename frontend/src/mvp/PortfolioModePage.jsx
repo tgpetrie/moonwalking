@@ -477,17 +477,17 @@ function HoldingCard({ holding, liveRow, onCostBasisChange }) {
   );
 }
 
-function OpenOrders({ orders }) {
+function OpenOrders({ orders, known }) {
   return (
     <section className="mw-panel mw-portfolio-orders">
       <div className="mw-panel__header">
         <div><h3>Open Orders</h3><span>Read-only reconciliation</span></div>
-        <span className="mw-status-chip">{orders.length ? `${orders.length} open` : "None open"}</span>
+        <span className="mw-status-chip">{orders.length ? `${orders.length} open` : known ? "None open" : "Unavailable"}</span>
       </div>
       {orders.length ? (
         <div className="mw-table-shell">
           <table className="mw-table">
-            <thead><tr><th>Asset</th><th>Side</th><th>Size</th><th>Limit</th><th>Status</th></tr></thead>
+            <thead><tr><th>Asset</th><th>Side</th><th>Size</th><th>Stop</th><th>Limit</th><th>Status</th></tr></thead>
             <tbody>
               {orders.map((order) => {
                 const intel = order.intel || {};
@@ -501,12 +501,13 @@ function OpenOrders({ orders }) {
                       <td><strong>{order.symbol}</strong><span>{dateTime(order.created_at)}</span></td>
                       <td>{order.side || "Unavailable"}</td>
                       <td>{number(order.base_size ?? order.quote_size)}</td>
+                      <td>{order.stop_price ? unitPrice(order.stop_price) : "—"}</td>
                       <td>{unitPrice(order.limit_price)}</td>
                       <td>{order.status}</td>
                     </tr>
                     {hint || intel.context ? (
                       <tr className="mw-order-intel-row">
-                        <td colSpan={5}>
+                        <td colSpan={6}>
                           {hint ? <span className="mw-order-intel-tag">{hint}</span> : null}
                           {distance !== null ? (
                             <span className="mw-order-intel-distance">
@@ -525,7 +526,7 @@ function OpenOrders({ orders }) {
             </tbody>
           </table>
         </div>
-      ) : <p className="mw-portfolio-empty-copy">No open Coinbase orders were returned for this portfolio.</p>}
+      ) : <p className="mw-portfolio-empty-copy">{known ? "No open Coinbase orders were returned for this portfolio." : "Coinbase open orders could not be checked. Refresh to try again."}</p>}
     </section>
   );
 }
@@ -629,7 +630,9 @@ export default function PortfolioModePage({ owner }) {
   const holdings = Array.isArray(portfolio?.holdings) ? portfolio.holdings : [];
   const cryptoHoldings = holdings.filter((holding) => !holding.is_cash);
   const cashHoldings = holdings.filter((holding) => holding.is_cash);
-  const summary = portfolio?.summary || {};
+  const ordersKnown = portfolio?.orders_known !== false;
+  // A failed order read is not zero orders.
+  const summary = { ...portfolio?.summary, ...(!ordersKnown && { open_order_count: "Unknown" }) };
   const intelSummary = portfolio?.intel_summary || null;
   const intelAvailable = Boolean(portfolio?.intel_available);
   const market = marketContext?.data ?? marketContext;
@@ -789,7 +792,7 @@ export default function PortfolioModePage({ owner }) {
         ) : <article className="mw-panel mw-portfolio-empty-copy">Coinbase returned no non-cash holdings for this portfolio.</article>}
       </section>
 
-      <OpenOrders orders={Array.isArray(portfolio?.open_orders) ? portfolio.open_orders : []} />
+      <OpenOrders orders={Array.isArray(portfolio?.open_orders) ? portfolio.open_orders : []} known={ordersKnown} />
 
       <section className="mw-panel mw-portfolio-proof">
         {(() => {

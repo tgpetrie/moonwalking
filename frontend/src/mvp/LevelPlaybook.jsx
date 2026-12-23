@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { DEFAULT_ASSUMPTIONS, buildPlaybook, loadProductRules, paperPlanFrom } from "./levelPlaybook.js";
+import { orderLines } from "./orderProtection.js";
 import { money, percent, unitPrice } from "./portfolioFormat.js";
 import { savePaperPlan } from "./portfolioPlan.js";
 import "../styles/level-playbook.css";
@@ -31,6 +32,12 @@ function Card({ tone, title, level, note, rows = [], message }) {
   );
 }
 
+/** Orders already resting on Coinbase, or that there are none, or that we could not tell. */
+function orderRows(lines, { empty, partial }) {
+  if (!lines.length) return empty === null ? [] : [["Open on Coinbase", partial ? "Could not be checked" : empty]];
+  return lines.map((line, index) => [index ? `Open on Coinbase (${index + 1})` : "Open on Coinbase", line]);
+}
+
 /**
  * Exact numbers for trimming, protecting or adding a slice, worked out from the
  * levels the table shows. `addOnly` is the buy card alone, for coins not held.
@@ -57,6 +64,7 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
     rules: haveRules ? { price_increment: known, base_increment: holding.base_increment } : fetched || {},
   }), [holding, slicePct, addUsd, assumptions, haveRules, known, fetched]);
   const { trim, protect, add } = playbook;
+  const orders = orderLines(holding);
   const plan = addOnly ? null : paperPlanFrom(playbook, { slicePct, assumptions });
   const planKey = JSON.stringify(plan);
   const assume = (key) => (event) => setAssumptions((current) => ({ ...current, [key]: event.target.value }));
@@ -68,22 +76,22 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
         <div className="playbook-cards">
           <Card tone="warm" title="Trim at" level={unitPrice(trim.target)}
             note={trim.reached ? "Target reached. Using the live price." : away(trim.distancePct)} message={trim.unavailable}
-            rows={trim.unavailable ? [] : [
+            rows={[...orderRows(orders.trims, orders), ...(trim.unavailable ? [] : [
               ["Sell", coins(trim.quantity, symbol)],
               ["Before fee", money(trim.gross)],
               ["Fee", money(trim.fee)],
               ["You keep", money(trim.net)],
               ["Portfolio weight", trim.weightAfter === null ? "Unavailable" : `${percent(trim.weightBefore)} → ${percent(trim.weightAfter)}`],
-            ]} />
+            ])]} />
           <Card tone="hot" title="Protect / stop at" level={unitPrice(protect.trigger)}
             note={[away(protect.distancePct), protect.estimated && "Estimate: support minus 1 ATR"].filter(Boolean).join(" · ")}
             message={protect.unavailable || (protect.breached ? "Price is already under this level. Review your exit." : null)}
-            rows={protect.unavailable ? [] : [
+            rows={[...orderRows(orders.stops, orders), ...(protect.unavailable ? [] : [
               ["Protect", coins(protect.quantity, symbol)],
               [protect.limitFromFeed ? "Suggested limit" : "Suggested limit (0.35% under)", unitPrice(protect.limit)],
               ["Value at risk", protect.atRisk === null ? "Unavailable" : money(protect.atRisk)],
               ...(protect.net === null ? [] : [["You keep if stopped", money(protect.net)]]),
-            ]} />
+            ])]} />
         </div>
       </>}
       <header><h3>{addOnly ? "Buy in the zone" : "Add on a dip"}</h3><Picker label="Amount to add" options={AMOUNTS} value={addUsd} onChange={setAddUsd} format={(v) => `$${v}`} /></header>
