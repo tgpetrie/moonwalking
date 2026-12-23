@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import WaveStructureOverlay, {
-  CycleStructureOverlay, breakLabelY, cycleInspection, cycleLevels, cyclePhaseAt, cyclePivotBadge, cyclePivots,
+  CycleStructureOverlay, breakLabelY, cycleInspection, cycleLevels, cyclePhaseAt, cyclePivotBadge, cyclePivots, placeCycleBadges,
   pctFrom, plainPrice, signedPctText, waveIsDrawable, wavePrices,
 } from './WaveStructureOverlay.jsx';
 import SwingHistoryOverlay, { swingsInView } from './SwingHistoryOverlay.jsx';
@@ -492,6 +492,9 @@ export default function ChartReadChart({
 
   const levelChips = hasAnatomy ? levels : [];
   const pivotChips = hasAnatomy ? cyclePivots(anatomy) : [];
+  const badges = scale && showLevels ? placeCycleBadges(pivotChips.filter((p) => inView(p.timestamp)), x, scale.y,
+    { xMin: PLOT_L, xMax: PLOT_R, yMin: PRICE_T, yMax: PRICE_B }) : [];
+
   // Slots past the latest candle still have a time: the bar step carries on.
   const slotTime = (i) => (i < n ? candles[i].t : candles[n - 1].t + (i - n + 1) * step);
   const spanSeconds = visible.length > 1 ? visible[visible.length - 1].t - visible[0].t : step;
@@ -562,7 +565,7 @@ export default function ChartReadChart({
               <line x1={PLOT_L} x2={PLOT_R} y1={scale.y(lastBar.c)} y2={scale.y(lastBar.c)} stroke="#e6edf5" strokeOpacity="0.35" strokeDasharray="1 3" />
             ) : null}
             {scale ? <SwingHistoryOverlay history={history} x={x} y={scale.y} firstTime={firstTime} xMax={PLOT_R} priceText={priceText} compact
-              avoid={Object.values(labelRows)} avoidX={PLOT_L + 175} /> : null}
+              peakBadge={badges.find(({ pivot }) => pivot.key === 'peak')} avoid={Object.values(labelRows)} avoidX={PLOT_L + 175} /> : null}
             {scale && drawable ? (
               <WaveStructureOverlay wave={wave} x={x} y={scale.y} xMin={PLOT_L} xMax={PLOT_R} firstTime={firstTime} priceText={priceText} compact
                 breakY={labelRows.breaks} tagsAbove={PRICE_T + tagsAbove * LABEL_GAP + 8} tagsBelow={PRICE_B - tagsBelow * LABEL_GAP - 8} />
@@ -587,8 +590,8 @@ export default function ChartReadChart({
 
           {scale && hasAnatomy ? (
             <CycleStructureOverlay anatomy={anatomy} x={x} y={scale.y} xMin={PLOT_L} xMax={PLOT_R} yTop={PRICE_T} yBottom={PRICE_B}
-              inView={inView} priceText={priceText} currentPrice={currentPrice} selected={inspected} labelRows={labelRows}
-              showLevels={showLevels} showPivots={showLevels} onInspect={inspect} onHover={setHoverItem} />
+              badges={badges} priceText={priceText} currentPrice={currentPrice} selected={inspected} labelRows={labelRows}
+              showLevels={showLevels} onInspect={inspect} onHover={setHoverItem} />
           ) : null}
 
           {!n ? (
