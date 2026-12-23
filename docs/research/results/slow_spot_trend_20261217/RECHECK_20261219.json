@@ -1,0 +1,909 @@
+{
+ "note": "Pairs are [saved, corrected]. Trades are confirmed unchanged.",
+ "script_sha256": "ea3902f254fe248bd66e72a239d64a5695708ed479bd113f52361b5eb4119203",
+ "verdicts": {
+  "R1_trend": {
+   "checks": {
+    "1_at_least_30_trades": true,
+    "2_historical_interval_above_zero": false,
+    "3_historical_beats_matched_holding": false,
+    "4_holdout_mean_above_zero": false,
+    "5_holdout_beats_matched_holding": true
+   },
+   "passes": false,
+   "saved_passes": false
+  },
+  "R2_breakout": {
+   "checks": {
+    "1_at_least_30_trades": true,
+    "2_historical_interval_above_zero": false,
+    "3_historical_beats_matched_holding": false,
+    "4_holdout_mean_above_zero": false,
+    "5_holdout_beats_matched_holding": true
+   },
+   "passes": false,
+   "saved_passes": false
+  },
+  "R3_pullback": {
+   "checks": {
+    "1_at_least_30_trades": true,
+    "2_historical_interval_above_zero": false,
+    "3_historical_beats_matched_holding": false,
+    "4_holdout_mean_above_zero": false,
+    "5_holdout_beats_matched_holding": false
+   },
+   "passes": false,
+   "saved_passes": false
+  }
+ },
+ "historical": {
+  "lookahead_check_with_exits": {
+   "R1_trend BTC-USD": {
+    "cuts": 1484,
+    "failures": 0
+   },
+   "R1_trend ETH-USD": {
+    "cuts": 1583,
+    "failures": 0
+   },
+   "R1_trend SOL-USD": {
+    "cuts": 993,
+    "failures": 0
+   },
+   "R2_breakout BTC-USD": {
+    "cuts": 491,
+    "failures": 0
+   },
+   "R2_breakout ETH-USD": {
+    "cuts": 490,
+    "failures": 0
+   },
+   "R2_breakout SOL-USD": {
+    "cuts": 314,
+    "failures": 0
+   },
+   "R3_pullback BTC-USD": {
+    "cuts": 325,
+    "failures": 0
+   },
+   "R3_pullback ETH-USD": {
+    "cuts": 325,
+    "failures": 0
+   },
+   "R3_pullback SOL-USD": {
+    "cuts": 243,
+    "failures": 0
+   }
+  },
+  "rules": {
+   "R1_trend": {
+    "taker": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      1892.7545675525384,
+      1892.7545675525384
+     ],
+     "beats_matched_holding": [
+      false,
+      false
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        2341.41556661203,
+        2341.41556661203
+       ],
+       "buy_and_hold_return": [
+        3235.586530313581,
+        3235.586530313581
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -627.8996836253409,
+        -627.8996836253409
+       ],
+       "buy_and_hold_return": [
+        -0.9490340255854885,
+        -0.949543226635864
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        185.4653232932522,
+        185.4653232932522
+       ],
+       "buy_and_hold_return": [
+        0.3602169447584396,
+        0.3602169447584396
+       ]
+      }
+     }
+    },
+    "maker": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      1895.2452230434994,
+      1895.2452230434994
+     ],
+     "beats_matched_holding": [
+      false,
+      false
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        2341.41556661203,
+        2341.41556661203
+       ],
+       "buy_and_hold_return": [
+        3235.586530313581,
+        3235.586530313581
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -627.8996836253409,
+        -627.8996836253409
+       ],
+       "buy_and_hold_return": [
+        -0.9490340255854885,
+        -0.949543226635864
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        185.4653232932522,
+        185.4653232932522
+       ],
+       "buy_and_hold_return": [
+        0.3602169447584396,
+        0.3602169447584396
+       ]
+      }
+     }
+    },
+    "zero": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      1900.8801874862322,
+      1900.8801874862322
+     ],
+     "beats_matched_holding": [
+      false,
+      false
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        2343.7569821786406,
+        2343.7569821786406
+       ],
+       "buy_and_hold_return": [
+        3235.586530313581,
+        3235.586530313581
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -628.5275833089669,
+        -628.5275833089669
+       ],
+       "buy_and_hold_return": [
+        -0.9490340255854885,
+        -0.949543226635864
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        185.65078861654547,
+        185.65078861654547
+       ],
+       "buy_and_hold_return": [
+        0.3602169447584396,
+        0.3602169447584396
+       ]
+      }
+     }
+    }
+   },
+   "R2_breakout": {
+    "taker": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      1189.350953132725,
+      1189.350953132725
+     ],
+     "beats_matched_holding": [
+      false,
+      false
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        1377.1729788538776,
+        1377.1729788538776
+       ],
+       "buy_and_hold_return": [
+        3235.586530313581,
+        3235.586530313581
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -351.96731941836106,
+        -351.96731941836106
+       ],
+       "buy_and_hold_return": [
+        -0.9490340255854885,
+        -0.949543226635864
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        167.36971638734667,
+        167.36971638734667
+       ],
+       "buy_and_hold_return": [
+        0.3602169447584396,
+        0.3602169447584396
+       ]
+      }
+     }
+    },
+    "maker": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      1190.6407222087817,
+      1190.6407222087817
+     ],
+     "beats_matched_holding": [
+      false,
+      false
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        1377.1729788538776,
+        1377.1729788538776
+       ],
+       "buy_and_hold_return": [
+        3235.586530313581,
+        3235.586530313581
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -351.96731941836106,
+        -351.96731941836106
+       ],
+       "buy_and_hold_return": [
+        -0.9490340255854885,
+        -0.949543226635864
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        167.36971638734667,
+        167.36971638734667
+       ],
+       "buy_and_hold_return": [
+        0.3602169447584396,
+        0.3602169447584396
+       ]
+      }
+     }
+    },
+    "zero": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      1193.7679511986846,
+      1193.7679511986846
+     ],
+     "beats_matched_holding": [
+      true,
+      true
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        1378.5501518327333,
+        1378.5501518327333
+       ],
+       "buy_and_hold_return": [
+        3235.586530313581,
+        3235.586530313581
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -352.3192867377794,
+        -352.3192867377794
+       ],
+       "buy_and_hold_return": [
+        -0.9490340255854885,
+        -0.949543226635864
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        167.53708610373388,
+        167.53708610373388
+       ],
+       "buy_and_hold_return": [
+        0.3602169447584396,
+        0.3602169447584396
+       ]
+      }
+     }
+    }
+   },
+   "R3_pullback": {
+    "taker": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      353.43367482557625,
+      353.43367482557625
+     ],
+     "beats_matched_holding": [
+      false,
+      false
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        426.4339340135851,
+        426.4339340135851
+       ],
+       "buy_and_hold_return": [
+        3235.586530313581,
+        3235.586530313581
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -112.85042084119858,
+        -112.85042084119858
+       ],
+       "buy_and_hold_return": [
+        -0.9490340255854885,
+        -0.949543226635864
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        40.855904842088606,
+        40.855904842088606
+       ],
+       "buy_and_hold_return": [
+        0.3602169447584396,
+        0.3602169447584396
+       ]
+      }
+     }
+    },
+    "maker": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      353.8359721011363,
+      353.8359721011363
+     ],
+     "beats_matched_holding": [
+      false,
+      false
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        426.4339340135851,
+        426.4339340135851
+       ],
+       "buy_and_hold_return": [
+        3235.586530313581,
+        3235.586530313581
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -112.85042084119858,
+        -112.85042084119858
+       ],
+       "buy_and_hold_return": [
+        -0.9490340255854885,
+        -0.949543226635864
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        40.855904842088606,
+        40.855904842088606
+       ],
+       "buy_and_hold_return": [
+        0.3602169447584396,
+        0.3602169447584396
+       ]
+      }
+     }
+    },
+    "zero": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      395.860200415635,
+      395.860200415635
+     ],
+     "beats_matched_holding": [
+      false,
+      false
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        475.3638177599842,
+        475.3638177599842
+       ],
+       "buy_and_hold_return": [
+        3235.586530313581,
+        3235.586530313581
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -125.64485428712487,
+        -125.64485428712487
+       ],
+       "buy_and_hold_return": [
+        -0.9490340255854885,
+        -0.949543226635864
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        46.14123694277549,
+        46.14123694277549
+       ],
+       "buy_and_hold_return": [
+        0.3602169447584396,
+        0.3602169447584396
+       ]
+      }
+     }
+    }
+   }
+  }
+ },
+ "holdout": {
+  "lookahead_check_with_exits": {
+   "R1_trend BTC-USD": {
+    "cuts": 1765,
+    "failures": 0
+   },
+   "R1_trend ETH-USD": {
+    "cuts": 1867,
+    "failures": 0
+   },
+   "R1_trend SOL-USD": {
+    "cuts": 1276,
+    "failures": 0
+   },
+   "R2_breakout BTC-USD": {
+    "cuts": 521,
+    "failures": 0
+   },
+   "R2_breakout ETH-USD": {
+    "cuts": 513,
+    "failures": 0
+   },
+   "R2_breakout SOL-USD": {
+    "cuts": 341,
+    "failures": 0
+   },
+   "R3_pullback BTC-USD": {
+    "cuts": 330,
+    "failures": 0
+   },
+   "R3_pullback ETH-USD": {
+    "cuts": 331,
+    "failures": 0
+   },
+   "R3_pullback SOL-USD": {
+    "cuts": 249,
+    "failures": 0
+   }
+  },
+  "rules": {
+   "R1_trend": {
+    "taker": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      -30.763903194390846,
+      -30.76413658701942
+     ],
+     "beats_matched_holding": [
+      true,
+      true
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        24.089016191406863,
+        24.089016191406863
+       ],
+       "buy_and_hold_return": [
+        0.5697127714648886,
+        0.5697127714648886
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -43.80921741417111,
+        -43.80945080679968
+       ],
+       "buy_and_hold_return": [
+        -0.6502358241212338,
+        -0.6537303180024386
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        -10.018214169485736,
+        -10.018214169485736
+       ],
+       "buy_and_hold_return": [
+        -0.1712500524533942,
+        -0.1712500524533942
+       ]
+      }
+     }
+    },
+    "maker": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      -30.35370807353451,
+      -30.353941466163075
+     ],
+     "beats_matched_holding": [
+      true,
+      true
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        24.089016191406863,
+        24.089016191406863
+       ],
+       "buy_and_hold_return": [
+        0.5697127714648886,
+        0.5697127714648886
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -43.80921741417111,
+        -43.80945080679968
+       ],
+       "buy_and_hold_return": [
+        -0.6502358241212338,
+        -0.6537303180024386
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        -10.018214169485736,
+        -10.018214169485736
+       ],
+       "buy_and_hold_return": [
+        -0.1712500524533942,
+        -0.1712500524533942
+       ]
+      }
+     }
+    },
+    "zero": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      -29.76815380764221,
+      -29.76838743366341
+     ],
+     "beats_matched_holding": [
+      true,
+      true
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        24.113105207598252,
+        24.113105207598252
+       ],
+       "buy_and_hold_return": [
+        0.5697127714648886,
+        0.5697127714648886
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -43.85302663158527,
+        -43.85326025760647
+       ],
+       "buy_and_hold_return": [
+        -0.6502358241212338,
+        -0.6537303180024386
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        -10.028232383655222,
+        -10.028232383655222
+       ],
+       "buy_and_hold_return": [
+        -0.1712500524533942,
+        -0.1712500524533942
+       ]
+      }
+     }
+    }
+   },
+   "R2_breakout": {
+    "taker": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      -35.55139027995468,
+      -35.55279036273573
+     ],
+     "beats_matched_holding": [
+      true,
+      true
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        28.636892448383016,
+        28.636892448383016
+       ],
+       "buy_and_hold_return": [
+        0.5697127714648886,
+        0.5697127714648886
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -51.884031717519186,
+        -51.885431800300246
+       ],
+       "buy_and_hold_return": [
+        -0.6502358241212338,
+        -0.6537303180024386
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        -11.143392031579152,
+        -11.143392031579152
+       ],
+       "buy_and_hold_return": [
+        -0.1712500524533942,
+        -0.1712500524533942
+       ]
+      }
+     }
+    },
+    "maker": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      -35.08704668825893,
+      -35.088446771039976
+     ],
+     "beats_matched_holding": [
+      true,
+      true
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        28.636892448383016,
+        28.636892448383016
+       ],
+       "buy_and_hold_return": [
+        0.5697127714648886,
+        0.5697127714648886
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -51.884031717519186,
+        -51.885431800300246
+       ],
+       "buy_and_hold_return": [
+        -0.6502358241212338,
+        -0.6537303180024386
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        -11.143392031579152,
+        -11.143392031579152
+       ],
+       "buy_and_hold_return": [
+        -0.1712500524533942,
+        -0.1712500524533942
+       ]
+      }
+     }
+    },
+    "zero": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      -34.42492183201609,
+      -34.426323314879916
+     ],
+     "beats_matched_holding": [
+      true,
+      true
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        28.665529340831387,
+        28.665529340831387
+       ],
+       "buy_and_hold_return": [
+        0.5697127714648886,
+        0.5697127714648886
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -51.935915749236706,
+        -51.93731723210053
+       ],
+       "buy_and_hold_return": [
+        -0.6502358241212338,
+        -0.6537303180024386
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        -11.154535423610735,
+        -11.154535423610735
+       ],
+       "buy_and_hold_return": [
+        -0.1712500524533942,
+        -0.1712500524533942
+       ]
+      }
+     }
+    }
+   },
+   "R3_pullback": {
+    "taker": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      -15.95397090715022,
+      -15.955411857476138
+     ],
+     "beats_matched_holding": [
+      false,
+      false
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        11.283688051137482,
+        11.283688051137482
+       ],
+       "buy_and_hold_return": [
+        0.5697127714648886,
+        0.5697127714648886
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -23.511565233951906,
+        -23.51300618427782
+       ],
+       "buy_and_hold_return": [
+        -0.6502358241212338,
+        -0.6537303180024386
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        -3.217487999187593,
+        -3.217487999187593
+       ],
+       "buy_and_hold_return": [
+        -0.1712500524533942,
+        -0.1712500524533942
+       ]
+      }
+     }
+    },
+    "maker": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      -15.75052861709095,
+      -15.751969567416864
+     ],
+     "beats_matched_holding": [
+      false,
+      false
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        11.283688051137482,
+        11.283688051137482
+       ],
+       "buy_and_hold_return": [
+        0.5697127714648886,
+        0.5697127714648886
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -23.511565233951906,
+        -23.51300618427782
+       ],
+       "buy_and_hold_return": [
+        -0.6502358241212338,
+        -0.6537303180024386
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        -3.217487999187593,
+        -3.217487999187593
+       ],
+       "buy_and_hold_return": [
+        -0.1712500524533942,
+        -0.1712500524533942
+       ]
+      }
+     }
+    },
+    "zero": {
+     "trades_unchanged": true,
+     "matched_holding_usd": [
+      -15.388759845194164,
+      -15.390186173406766
+     ],
+     "beats_matched_holding": [
+      true,
+      true
+     ],
+     "by_regime": {
+      "bull": {
+       "matched_holding_usd_before_costs": [
+        11.239158403306392,
+        11.239158403306392
+       ],
+       "buy_and_hold_return": [
+        0.5697127714648886,
+        0.5697127714648886
+       ]
+      },
+      "bear": {
+       "matched_holding_usd_before_costs": [
+        -23.416323030720655,
+        -23.417749358933257
+       ],
+       "buy_and_hold_return": [
+        -0.6502358241212338,
+        -0.6537303180024386
+       ]
+      },
+      "sideways": {
+       "matched_holding_usd_before_costs": [
+        -3.211595217779907,
+        -3.211595217779907
+       ],
+       "buy_and_hold_return": [
+        -0.1712500524533942,
+        -0.1712500524533942
+       ]
+      }
+     }
+    }
+   }
+  }
+ }
+}
