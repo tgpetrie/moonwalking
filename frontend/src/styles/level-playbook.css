@@ -1,0 +1,31 @@
+/* Level & Slice Playbook: what a slice looks like at the levels on screen. */
+.playbook { container-type: inline-size; display: grid; gap: 12px; margin-top: 18px; font-size: 13px; }
+.playbook :is(h3, h4, p, dl, dd) { margin: 0; }
+.playbook > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.playbook h3 { color: var(--mw-text); font-size: 15px; }
+.playbook-picker { display: flex; gap: 6px; }
+.playbook-picker button {
+  min-width: 60px; min-height: 36px; padding: 0 12px; font: inherit; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer;
+  color: var(--mw-muted); background: transparent; border: 1px solid var(--mw-line); border-radius: var(--r-2);
+}
+.playbook-picker button:hover { color: var(--mw-text); }
+.playbook-picker button[aria-pressed="true"] { color: var(--mw-text); background: var(--wash); border-color: var(--mw-signal); }
+.playbook :is(button, input, summary):focus-visible { outline: 2px solid var(--mw-signal); outline-offset: 2px; }
+.playbook-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.playbook-card { padding: 14px; border: 1px solid var(--mw-line); border-left: 3px solid var(--tone); border-radius: var(--r-3); background: var(--glass); }
+.playbook-card[data-tone="warm"] { --tone: var(--caution); }
+.playbook-card[data-tone="hot"] { --tone: var(--danger); }
+.playbook-card[data-tone="cool"] { --tone: var(--status-ok); }
+.playbook-card h4 { color: var(--mw-muted); font-size: 12px; font-weight: 600; }
+.playbook-level strong { display: block; margin: 4px 0 2px; color: var(--mw-text); font-size: 19px; font-variant-numeric: tabular-nums; }
+.playbook-level span, .playbook-message, .playbook footer span, .playbook-assumptions p { color: var(--mw-muted); font-size: 12px; line-height: 1.4; }
+.playbook-card dl { margin-top: 10px; }
+.playbook-card dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 6px 0; border-top: 1px solid var(--mw-line); }
+.playbook-card dt { color: var(--mw-muted); }
+.playbook-card dd { margin-left: auto; color: var(--mw-text); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.playbook footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.playbook-assumptions summary { color: var(--mw-muted); font-size: 12px; cursor: pointer; }
+.playbook-assumptions > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 10px 0; }
+.playbook-assumptions label { display: grid; gap: 5px; color: var(--mw-muted); font-size: 12px; }
+.playbook-assumptions input { box-sizing: border-box; width: 100%; padding: 8px; font: inherit; color: var(--mw-text); background: transparent; border: 1px solid var(--mw-line); border-radius: var(--r-2); }
+@container (max-width: 480px) { .playbook-cards { grid-template-columns: 1fr; } }

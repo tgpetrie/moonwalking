@@ -156,3 +156,20 @@ describe("HoldingsBriefPanel", () => {
     expect(await screen.findByText(/No coin holdings found in Coinbase/)).toBeInTheDocument();
   });
 });
+
+it("keeps loaded levels through a missed refresh and marks them offline after a minute", async () => {
+  vi.useFakeTimers();
+  try {
+    fetchHoldingsBrief.mockReset();
+    fetchHoldingsBrief.mockResolvedValueOnce(BRIEF).mockRejectedValue(new Error("Failed to fetch"));
+    let brief = null;
+    const onBrief = vi.fn((next) => { brief = typeof next === "function" ? next(brief) : next; });
+    render(<HoldingsBriefPanel onBrief={onBrief} />);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(brief).toBe(BRIEF);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(brief).toMatchObject({ offline: true, snapshot: BRIEF.snapshot });
+  } finally {
+    vi.useRealTimers();
+  }
+});

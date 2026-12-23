@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { CoinOpen } from "./CoinDetail.jsx";
-import PaperPlanBuilder from "./PaperPlanBuilder.jsx";
+import LevelPlaybook from "./LevelPlaybook.jsx";
 import { getBackendBase } from "../config/api.js";
 import { deriveAddZone, normalizeCleanZonePayload } from "./portfolioCockpit.js";
 import { deriveProximityState } from "./portfolioRisk.js";
@@ -44,7 +44,7 @@ export function CleanZoneRadar() {
       <p>Stop {price(row.invalidation_stop ?? row.stop)} · Target {price(row.trim_1 ?? row.target)}</p>
       <p>{row.touches ?? row.support_touches ?? "—"} touches · 24h {money(row.volume_24h_usd)}</p>
       {midpoint && <button type="button" onClick={() => setSelected(selected === index ? null : index)}>{selected === index ? "Close preview" : "Preview buy at zone midpoint"}</button>}
-      {selected === index && midpoint && <PaperPlanBuilder buyOnly holding={{ symbol: row.symbol ?? row.product_id, quantity: 0, base_increment: row.base_increment, price_increment: row.price_increment }} levels={{ current: midpoint }} />}
+      {selected === index && midpoint && <LevelPlaybook addOnly holding={{ symbol, quantity: 0, price_usd: midpoint, base_increment: row.base_increment, price_increment: row.price_increment, risk_levels: { support_low: zone.low, support_high: zone.high } }} />}
       </article>; })}</div> : <p className="mw-portfolio-empty-copy">{state.unavailable ? "Clean-Zone Springs is not available yet; the radar will appear when the backend scanner is deployed." : "No regulated clean-zone setups are available right now."}</p>}</section>;
 }
 

@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CoinOpen } from "./CoinDetail.jsx";
-import { CoinMark, Telemetry, useDeskControls } from "./Desk.jsx";
-import { useCoinIconMap } from "../utils/coinIcons.js";
+import { Telemetry, useDeskControls } from "./Desk.jsx";
 import CoinPositioning from "../components/CoinPositioning.jsx";
 import HoldingsBriefPanel from "./HoldingsBriefPanel.jsx";
 import {
@@ -20,14 +19,10 @@ import {
   describeEvidenceTier,
   indexLiveRankings,
 } from "./portfolioSignals.js";
-import {
-  consistentProximityState,
-  deriveProximityState,
-  normalizeRiskLevels,
-  portfolioRiskSummary,
-  selectionTotal,
-  sortHoldingsByUrgency,
-} from "./portfolioRisk.js";
+import { consistentProximityState, portfolioRiskSummary } from "./portfolioRisk.js";
+import { dateTime, money, percent, signClass, unitPrice } from "./portfolioFormat.js";
+import { marketTrend } from "./postureResolver.js";
+import PortfolioTriage from "./PortfolioTriage.jsx";
 import PortfolioDeepDiveDrawer from "./PortfolioDeepDiveDrawer.jsx";
 import { CleanZoneRadar } from "./PortfolioCockpitExtensions.jsx";
 
@@ -35,55 +30,11 @@ const BACKGROUND_RETRY_MS = 20000;
 const BACKGROUND_RETRY_LIMIT = 6;
 
 
-const moneyFormatter = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 2,
-});
-
-function money(value) {
-  if (value === null || value === undefined || value === "") return "Unavailable";
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? moneyFormatter.format(parsed) : "Unavailable";
-}
-
-// Unit prices span orders of magnitude (AMP ~$0.0004, ETH ~$4,000). money() is
-// fixed at 2dp, which collapses every sub-cent price to "$0.00" and makes the
-// levels card unreadable, so per-unit prices use the shared significant-digit
-// formatter. Aggregates (totals, position value, P&L) keep money() for grouped,
-// cents-accurate reads.
-function unitPrice(value) {
-  if (value === null || value === undefined || value === "") return "Unavailable";
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return "Unavailable";
-  // At a dollar and above, money() already reads well and keeps thousands
-  // separators ($4,281.55). Below that it rounds everything to "$0.00", so
-  // hand off to the shared significant-digit formatter.
-  if (Math.abs(parsed) >= 1) return money(parsed);
-  return `$${parsed.toLocaleString("en-US", { maximumFractionDigits: 12 })}`;
-}
-
 function number(value, maximumFractionDigits = 8) {
   if (value === null || value === undefined || value === "") return "Unavailable";
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return "Unavailable";
   return new Intl.NumberFormat("en-US", { maximumFractionDigits }).format(parsed);
-}
-
-function percent(value, { signed = false } = {}) {
-  if (value === null || value === undefined || value === "") return "Unavailable";
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return "Unavailable";
-  return `${signed && parsed > 0 ? "+" : ""}${parsed.toFixed(2)}%`;
-}
-
-// Color class for a signed money/percent result: up amber, down violet,
-// zero or unknown muted. Presentation only; never changes the value shown.
-function signClass(value) {
-  if (value === null || value === undefined || value === "") return "is-neutral";
-  const n = Number(value);
-  if (!Number.isFinite(n) || n === 0) return "is-neutral";
-  return n > 0 ? "is-positive" : "is-negative";
 }
 
 function finiteOrNull(value) {
@@ -105,27 +56,6 @@ function estimated24hPnl(holdings, summary) {
   return total;
 }
 
-function RiskRangeGauge({ holding }) {
-  const levels = normalizeRiskLevels(holding);
-  const values = [levels.stop, levels.supportLow, levels.supportHigh, levels.price, levels.trim].filter((value) => value !== null);
-  if (values.length < 2) return <div className="mw-risk-gauge mw-risk-gauge--empty">Range levels unavailable</div>;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const position = (value) => `${max === min ? 50 : 7 + ((value - min) / (max - min)) * 86}%`;
-  return (
-    <div className="mw-risk-gauge" aria-label={`Stop to trim range for ${holding.symbol}`}>
-      <div className="mw-risk-gauge__track">
-        {levels.supportLow !== null ? (
-          <span className="mw-risk-gauge__support" style={{ left: position(levels.supportLow), width: `${((levels.supportHigh - levels.supportLow) / (max - min || 1)) * 86}%` }} />
-        ) : null}
-        {levels.stop !== null ? <span className="mw-risk-gauge__level is-stop" style={{ left: position(levels.stop) }} title={`Stop ${unitPrice(levels.stop)}`} /> : null}
-        {levels.price !== null ? <span className="mw-risk-gauge__price" style={{ left: position(levels.price) }} title={`Live ${unitPrice(levels.price)}`} /> : null}
-        {levels.trim !== null ? <span className="mw-risk-gauge__level is-trim" style={{ left: position(levels.trim) }} title={`Trim ${unitPrice(levels.trim)}`} /> : null}
-      </div>
-    </div>
-  );
-}
-
 function PortfolioPulseBar({ holdings, summary, marketContext }) {
   const risk = portfolioRiskSummary(holdings);
   const pnl24h = estimated24hPnl(holdings, summary);
@@ -138,83 +68,6 @@ function PortfolioPulseBar({ holdings, summary, marketContext }) {
       <article className="mw-portfolio-pulse__regime"><span>Market regime</span><strong>{typeof regime === "string" ? regime : regime.label ?? "Market regime unavailable"}</strong><small>BTC / ETH correlation {finiteOrNull(marketContext?.btc_eth_correlation)?.toFixed(2) ?? "unavailable"}</small></article>
     </section>
   );
-}
-
-function PortfolioRiskTable({ holdings, onOpen, focusedSymbol }) {
-  const [showDust, setShowDust] = useState(false);
-  const [selected, setSelected] = useState(new Set());
-  const sorted = sortHoldingsByUrgency(holdings);
-  // Keep unpriced positions visible. Only confirmed sub-dollar balances are dust.
-  const material = sorted.filter(h => (finiteOrNull(h.market_value_usd) ?? Infinity) >= 1);
-  const dust = sorted.length - material.length;
-  const rows = showDust ? sorted : material;
-  const icons = useCoinIconMap(rows.map(h => h.symbol));
-  const key = h => h.account_id || h.symbol;
-  const select = (items, checked) => setSelected(previous => {
-    const next = new Set(previous);
-    items.forEach(item => checked ? next.add(key(item)) : next.delete(key(item)));
-    return next;
-  });
-  const selection = selectionTotal(rows, h => selected.has(key(h)));
-  const count = selection.count;
-  return (
-    <section className="desk-book" aria-label="Holdings urgency table">
-      <table role="table" aria-label="Holdings by urgency">
-        <colgroup><col style={{ width: 36 }} /><col style={{ width: "15%" }} />
-          <col /><col /><col style={{ width: "14%" }} /><col /><col style={{ width: "17%" }} />
-          <col style={{ width: "15%" }} /><col style={{ width: 72 }} /></colgroup>
-        <thead role="rowgroup"><tr role="row">
-          <th role="columnheader"><label className="desk-select-all"><input type="checkbox" aria-label="Select visible holdings" disabled={!rows.length}
-            ref={node => { if (node) node.indeterminate = count > 0 && count < rows.length; }}
-            checked={!!count && count === rows.length} onChange={e => select(rows, e.target.checked)} />
-            <span aria-hidden="true">Select all</span></label></th>
-          {["Asset", "Price / 24h", "Stop", "Support zone", "Trim", "Stop → Support → Price → Trim", "Status", "Action"]
-            .map(label => <th role="columnheader" key={label}>{label}</th>)}
-        </tr></thead>
-        <tbody role="rowgroup">{rows.map(h => {
-          const state = h.proximity_state || deriveProximityState(h);
-          const levels = normalizeRiskLevels(h);
-          const label = state === "BROKE_SUPPORT" ? "Do Not Add" : state.toLowerCase().replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase());
-          const checked = selected.has(key(h));
-          return <tr role="row" key={key(h)} aria-current={focusedSymbol === h.symbol.toUpperCase() || undefined}
-            data-checked={checked} onClick={() => onOpen(h.symbol)}>
-            <td role="cell" onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${h.symbol}`}
-              checked={checked} onChange={e => select([h], e.target.checked)} /></td>
-            <th role="rowheader" scope="row"><div className="desk-asset"><CoinOpen symbol={h.symbol} source="portfolio" mark><CoinMark symbol={h.symbol} src={icons.get(h.symbol)} /></CoinOpen>
-              <div><CoinOpen symbol={h.symbol} source="portfolio">{h.symbol}</CoinOpen><small>{h.allocation_pct != null ? percent(h.allocation_pct) : money(h.market_value_usd)}</small></div></div></th>
-            <td role="cell">{unitPrice(levels.price)}<small className={signClass(h.price_change_24h_pct)}>{percent(h.price_change_24h_pct, { signed: true })}</small></td>
-            <td role="cell">{levels.stop == null ? "—" : unitPrice(levels.stop)}
-              {h.levels_stale_as_of !== undefined && levels.stop != null && <small className="desk-stale-levels"
-                title="These levels could not be recalculated this cycle and are carried over">
-                levels from {h.levels_stale_as_of ? dateTime(h.levels_stale_as_of * 1000) : "an earlier brief"}</small>}</td>
-            <td role="cell">{levels.supportLow == null ? "—" : <>{unitPrice(levels.supportLow)}<small>– {unitPrice(levels.supportHigh)}</small></>}</td>
-            <td role="cell">{levels.trim == null ? "—" : unitPrice(levels.trim)}</td>
-            <td role="cell"><RiskRangeGauge holding={h} /></td>
-            <td role="cell"><span className={`mw-risk-state is-${state.toLowerCase()}`}>{label}{h.tier === "large" && ["NEAR_STOP", "STOP_HIT"].includes(state) ? " · Large" : ""}</span>
-              {levels.armed && <small>Paper armed</small>}</td>
-            <td role="cell"><button className="desk-focus" aria-label={`Focus ${h.symbol}`} type="button"
-              onClick={e => { e.stopPropagation(); onOpen(h.symbol); }}>FOCUS</button></td>
-          </tr>;
-        })}</tbody>
-      </table>
-      {!rows.length && <p>No material holdings</p>}
-      {(dust > 0 || count > 0) && <footer>{dust > 0 && <button onClick={() => setShowDust(!showDust)}>{showDust ? "Hide" : "Show"} dust ({dust})</button>}
-        {count > 0 && <span>{count} selected · {selection.total == null ? "—" : money(selection.total)}
-          {selection.unpriced > 0 && ` · ${selection.unpriced} unpriced excluded`}</span>}</footer>}
-    </section>
-  );
-}
-
-function dateTime(value) {
-  if (!value) return "Pending";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "Pending";
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(parsed);
 }
 
 const COST_BASIS_LABELS = {
@@ -776,7 +629,11 @@ export default function PortfolioModePage({ owner }) {
     const levels = holding.risk_levels ?? holding.levels ?? {};
     // The brief carries the live feed price its status was judged against;
     // show that one so the price and the status always agree.
-    const livePrice = row?.feed_state === "LIVE" ? finiteOrNull(row.price) : null;
+    const feedState = brief?.offline && row?.feed_state ? "OFFLINE" : row?.feed_state;
+    const livePrice = feedState === "LIVE" ? finiteOrNull(row.price) : null;
+    // A coin with its own live price is fresh whatever the overall feed says.
+    const priceStale = feedState ? feedState !== "LIVE"
+      : Boolean(brief?.freshness?.price_feed_stale) || portfolio?.status === "stale";
     const merged = {
       ...holding,
       ...(livePrice !== null && { price_usd: livePrice }),
@@ -792,7 +649,9 @@ export default function PortfolioModePage({ owner }) {
         hourly_atr: row.atr ?? levels.hourly_atr, support_touches: row.support_touches ?? levels.support_touches,
       } : levels,
     };
-    merged.proximity_state = consistentProximityState(row?.proximity_state ?? holding.proximity_state, merged);
+    merged.price_feed_stale = priceStale;
+    merged.reported_proximity_state = row?.proximity_state ?? holding.proximity_state;
+    merged.proximity_state = consistentProximityState(merged.reported_proximity_state, merged);
     return merged;
   });
   const focusedHolding = displayedHoldings.find((holding) => String(holding.symbol || "").toUpperCase() === focusedSymbol) || null;
@@ -868,10 +727,11 @@ export default function PortfolioModePage({ owner }) {
       {state.error ? <p className="mw-auth-feedback mw-auth-feedback--error">{state.error.error}</p> : null}
 
       <HoldingsBriefPanel onBrief={setBrief} controls={controls} />
-      <PortfolioRiskTable holdings={displayedHoldings} onOpen={openHolding} focusedSymbol={focusedSymbol} />
+      <PortfolioTriage holdings={displayedHoldings} market={marketTrend(marketContext, cryptoHoldings)}
+        onOpen={openHolding} focusedSymbol={focusedSymbol} />
       <CleanZoneRadar />
       {focusedHolding && <PortfolioDeepDiveDrawer owner={owner} key={focusedHolding.symbol}
-        holding={{ ...focusedHolding, portfolio_total_usd: summary.total_value_usd }} onClose={closeHolding} />}
+        holding={{ ...focusedHolding, portfolio_total_usd: summary.total_value_usd, cash_usd: summary.cash_value_usd }} onClose={closeHolding} />}
       <details className="desk-more"><summary>Portfolio metrics, cost basis &amp; open orders</summary>
       <PortfolioPulseBar holdings={displayedHoldings} summary={summary} marketContext={marketContext} />
       <section className="mw-portfolio-summary" aria-label="Portfolio summary">

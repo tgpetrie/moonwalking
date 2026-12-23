@@ -474,7 +474,7 @@ describe("PortfolioModePage owner table against the holdings brief", () => {
     });
   });
 
-  const solRow = async () => (await screen.findByRole("button", { name: "Focus SOL" })).closest("tr");
+  const solRow = async () => (await screen.findByRole("checkbox", { name: "Select SOL" })).closest("tr");
 
   it("marks carried-over levels with when they were last calculated", async () => {
     fetchHoldingsBrief.mockResolvedValue(briefWith({
@@ -511,7 +511,8 @@ describe("PortfolioModePage owner table against the holdings brief", () => {
     }));
     render(<PortfolioModePage />);
     const row = await solRow();
-    await waitFor(() => expect(row.textContent).toContain("$100"));
+    await waitFor(() => expect(row).toHaveAttribute("data-posture", "CHECK_DATA"));
+    expect(within(row).getByTitle("Stop $100.00")).toBeInTheDocument();
     expect(row.textContent).not.toMatch(/stop hit/i);
   });
 
@@ -535,7 +536,8 @@ describe("PortfolioModePage owner table against the holdings brief", () => {
     }));
     render(<PortfolioModePage />);
     const row = await solRow();
-    await waitFor(() => expect(row.textContent).toContain("$100"));
+    await waitFor(() => expect(row).toHaveAttribute("data-posture", "CHECK_DATA"));
+    expect(within(row).getByTitle("Stop $100.00")).toBeInTheDocument();
     expect(row.textContent).toContain("$104");
     expect(row.textContent).not.toMatch(/stop hit/i);
   });
@@ -637,8 +639,8 @@ it("gives a selection of unpriced holdings no total instead of $0.00", async () 
   });
   render(<PortfolioModePage owner="alpha" />);
   fireEvent.click(await screen.findByLabelText("Select ETH"));
-  const footer = screen.getByText(/1 selected/);
-  expect(footer).toHaveTextContent("1 selected · — · 1 unpriced excluded");
+  const footer = screen.getByText(/^1 selected/);
+  expect(footer).toHaveTextContent("1 selected · Total unavailable (1 unpriced)");
   expect(footer).not.toHaveTextContent("$0.00");
 });
 
@@ -650,7 +652,7 @@ it("keeps every column header and the select-all control in the accessibility tr
   render(<PortfolioModePage owner="alpha" />);
   const table = await screen.findByRole("table", { name: "Holdings by urgency" });
   const headers = within(table).getAllByRole("columnheader").map(th => th.textContent);
-  expect(headers).toEqual(expect.arrayContaining(["Asset", "Price / 24h", "Stop", "Support zone", "Trim", "Status", "Action"]));
+  expect(headers).toEqual(expect.arrayContaining(["Asset", "Value", "Posture", "Stop → Support → Price → Trim", "Details"]));
   expect(within(table).getByRole("checkbox", { name: "Select visible holdings" })).toBeEnabled();
   expect(within(table).getByRole("rowheader", { name: /ZEC/ })).toBeInTheDocument();
 });
@@ -672,7 +674,7 @@ it("opens the coin drawer from a holding's name without opening the row's deep d
   try {
     render(<CoinDetailProvider renderDrawer={({ symbol, context }) =>
       <div role="dialog" aria-label={`${symbol} coin detail`}>{context?.source}</div>}><PortfolioModePage owner="alpha" /></CoinDetailProvider>);
-    const row = (await screen.findByRole("button", { name: "Focus ZEC" })).closest("tr");
+    const row = (await screen.findByRole("checkbox", { name: "Select ZEC" })).closest("tr");
     fireEvent.click(within(row).getByRole("button", { name: "ZEC" }));
     expect(screen.getByRole("dialog", { name: "ZEC coin detail" })).toHaveTextContent("portfolio");
     expect(screen.queryByRole("complementary", { name: "ZEC coin deep dive" })).toBeNull();
@@ -680,4 +682,81 @@ it("opens the coin drawer from a holding's name without opening the row's deep d
   } finally {
     window.history.replaceState({}, "", "/");
   }
+});
+
+describe("Portfolio triage", () => {
+  const levels = { stop: 90, support_low: 95, support_high: 98, trim: 120, hourly_atr: 1, atr: 2, volatility_pct: 1.85 };
+  const holding = (symbol, price_usd, market_value_usd, extra = {}) => ({
+    account_id: `${symbol}-id`, symbol, price_usd, market_value_usd, quantity: price_usd ? market_value_usd / price_usd : 5,
+    allocation_pct: 10, risk_levels: levels, cost_basis: { status: "complete", average_price: 80 }, unrealized_pnl_usd: 50, ...extra,
+  });
+  const symbols = () => [...document.querySelectorAll(".triage-row")].map((row) => row.querySelector("input").getAttribute("aria-label").slice(7));
+  const show = async (holdings, market = { latest_by_symbol: { BTC: { pct_1h: 0.1 } } }) => {
+    fetchPortfolioIntel.mockResolvedValue({ status: "live", cache: "fresh", age_seconds: 0, holdings });
+    fetchPortfolioMarketContext.mockResolvedValue(market);
+    render(<PortfolioModePage owner="alpha" />);
+    await screen.findByRole("table", { name: "Holdings by urgency" });
+  };
+  const book = () => [
+    holding("CALM", 108, 3000),
+    holding("DIP", 96, 400),
+    holding("TOP", 121, 600, { cost_basis: { status: "partial", average_price: 80 } }),
+    holding("TINY", 85, 5),
+    holding("RISK", 90.3, 1000),
+    holding("DARK", null, null),
+    holding("CRUMB", 100, 0.4),
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fetchHoldingsBrief.mockRejectedValue(Object.assign(new Error("forbidden"), { status: 403 }));
+    fetchCoinbaseOAuthStatus.mockResolvedValue({ connected: false });
+  });
+
+  it("sorts by urgency and filters with count and total per bucket", async () => {
+    await show(book());
+    await waitFor(() => expect(symbols()).toEqual(["RISK", "TINY", "TOP", "DARK", "DIP", "CALM"]));
+    const pill = (name) => screen.getByRole("button", { name });
+    expect(pill(/^All 6/)).toHaveTextContent("$5,005.00 · 1 unpriced excluded");
+    expect(pill(/^Protect \/ Set Stop 2/)).toHaveTextContent("$1,005.00");
+    expect(pill(/^Check Data 1/)).toHaveTextContent("Total unavailable (1 unpriced)");
+    fireEvent.click(pill(/^Trim Zone 1/));
+    expect(symbols()).toEqual(["TOP"]);
+    expect(screen.getByText(/Cost basis is incomplete/)).toBeInTheDocument();
+    fireEvent.click(pill(/^Accumulate 1/));
+    expect(symbols()).toEqual(["DIP"]);
+    fireEvent.click(pill(/^Show dust/));
+    expect(symbols()).toEqual(["DIP", "CRUMB"]);
+  });
+
+  it("does not suggest accumulating while BTC is falling", async () => {
+    await show([holding("DIP", 96, 400)], { latest_by_symbol: { BTC: { pct_1h: -2 } } });
+    expect(await screen.findByText("Near support, waiting on BTC/ETH trend.")).toBeInTheDocument();
+  });
+
+  it("opens the risk stats inline without opening the deep dive", async () => {
+    await show([holding("DIP", 96, 400)]);
+    const chevron = screen.getByRole("button", { name: "DIP details" });
+    expect(chevron).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(chevron);
+    expect(chevron).toHaveAttribute("aria-expanded", "true");
+    const details = document.getElementById(chevron.getAttribute("aria-controls"));
+    expect(within(details).getByText("Reward vs risk").nextSibling).toHaveTextContent("4.0x");
+    expect(within(details).getByText("Typical swing (ATR)").nextSibling).toHaveTextContent("$2.00 · 1.85%");
+    expect(window.location.search).not.toContain("focus=");
+    fireEvent.click(chevron);
+    expect(details).not.toBeVisible();
+  });
+
+  it("does not measure distances from a stale price", async () => {
+    fetchHoldingsBrief.mockResolvedValue({
+      status: "live", freshness: { stale: true, price_feed_stale: true },
+      snapshot: { created_ts: 1, entries: [{ symbol: "DIP", available: true, stop_trigger: 90, first_trim: 120, feed_state: "STALE_FEED", price: 85 }] },
+    });
+    await show([holding("DIP", 96, 400)]);
+    expect(await screen.findByText(/Price feed is stale/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "DIP details" }));
+    expect(screen.getByText("Reward vs risk").nextSibling).toHaveTextContent("Unavailable");
+    expect(screen.getByText("Stop level").nextSibling).toHaveTextContent(/^\$90\.00$/);
+  });
 });

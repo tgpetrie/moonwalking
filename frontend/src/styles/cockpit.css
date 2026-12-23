@@ -128,8 +128,6 @@
   --mw-list-cols: var(--cp-gutter) 26px minmax(90px, 1.1fr) minmax(96px, 1fr) repeat(4, minmax(62px, .6fr)) minmax(0, 1.3fr) 20px;
 }
 .mw-member-shell .mw-watchlist-grid--list input.mw-watchlist-select { justify-self: center; }
-.desk-book .desk-select-all { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
-.desk-book .desk-select-all span { display: none; }
 
 /* ---- Honest status labels ---- */
 .cp-status {
@@ -183,27 +181,7 @@
   .mw-member-shell .mw-workspace table:not([role="table"]) { display: block; max-width: 100%; overflow-x: auto; }
 }
 
-/* ---- Holdings table on narrow screens ----
-   The rows become cards, but the header row stays for assistive tech and
-   keeps the select-all control on screen. */
-@media (max-width: 920px) {
-  .desk-book thead { display: block; border-bottom: 1px solid var(--cp-hairline); }
-  .desk-book thead tr { display: flex; align-items: center; min-height: 40px; }
-  .desk-book thead th:first-child { display: flex; align-items: center; padding: 8px 10px; border: 0; background: none; }
-  .desk-book thead th:not(:first-child) {
-    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
-    clip-path: inset(50%); white-space: nowrap; border: 0;
-  }
-  .desk-book .desk-select-all span { display: inline; color: var(--mw-muted); font-size: 12px; font-weight: 650; }
-  .desk-book tbody tr { grid-template-columns: var(--cp-gutter) repeat(3, minmax(0, 1fr)); }
-}
 @media (max-width: 480px) {
-  .desk-book tbody tr { grid-template-columns: var(--cp-gutter) repeat(2, minmax(0, 1fr)); }
-  /* The checkbox cell holds the gutter for the whole card, so every other
-     cell flows into the two value columns beside it. */
-  .desk-book tbody tr > :first-child { grid-row: 1 / span 8; align-self: start; }
-  .desk-book tbody tr > :is(td, th):nth-child(n+2) { grid-column: auto; }
-  .desk-book tbody tr > td:nth-child(7) { grid-column: 2 / -1; }
   .desk .desk-strip { justify-content: flex-start; flex-wrap: wrap; }
 }
 
