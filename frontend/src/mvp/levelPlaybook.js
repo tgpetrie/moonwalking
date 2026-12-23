@@ -97,9 +97,9 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
   return { ...base, trim, protect, add };
 }
 
-/** The saved form of a trim and stop plan, or null while either is missing. */
-export function paperPlanFrom({ trim, protect }, { slicePct, assumptions }) {
-  if (trim.unavailable || protect.unavailable || protect.breached) return null;
+/** The saved form of a trim and stop plan, or null while either is missing or no trusted price can confirm the stop. */
+export function paperPlanFrom({ price, trim, protect }, { slicePct, assumptions }) {
+  if (price === null || trim.unavailable || protect.unavailable || protect.breached) return null;
   return {
     paper: true, action: "exit", status: "preview", errors: [], slice_pct: slicePct,
     fee_pct: Number(assumptions.feePct), spread_pct: Number(assumptions.slippagePct),

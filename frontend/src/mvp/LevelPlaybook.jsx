@@ -102,7 +102,7 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
           onClick={() => { savePaperPlan(symbol, plan, owner); setSaved(planKey); }}>
           {plan && saved === planKey ? "Paper plan saved" : "Save trim + stop as paper plan"}
         </button>}
-        <span>Estimates only. No order is placed.{playbook.rounded ? " Rounded to Coinbase's price steps." : " Not rounded to Coinbase's price steps."}</span>
+        <span>{!addOnly && playbook.price === null ? "Waiting for a live price before a plan can be saved. " : ""}Estimates only. No order is placed.{playbook.rounded ? " Rounded to Coinbase's price steps." : " Not rounded to Coinbase's price steps."}</span>
       </footer>
       <details className="playbook-assumptions">
         <summary>Adjust fee assumptions</summary>

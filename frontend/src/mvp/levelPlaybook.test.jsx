@@ -65,6 +65,17 @@ describe("buildPlaybook", () => {
     expect(add.unavailable).toMatch(/live price/);
   });
 
+  it("will not save a plan while no trusted price can confirm its stop", async () => {
+    const options = { slicePct: 25, assumptions: { feePct: 0.6, slippagePct: 0.1 } };
+    expect(paperPlanFrom(build(), options)).not.toBeNull();
+    // Stale, and already under its stop: the case a live price would have caught.
+    const stale = amp({ price_usd: 0.0004, price_feed_stale: true, ...rules });
+    expect(paperPlanFrom(build(stale), options)).toBeNull();
+    await act(async () => { render(<LevelPlaybook holding={stale} owner="alpha" />); });
+    expect(screen.getByRole("button", { name: "Save trim + stop as paper plan" })).toBeDisabled();
+    expect(screen.getByText(/Waiting for a live price before a plan can be saved/)).toBeInTheDocument();
+  });
+
   it("explains missing levels and rejects a bad fee", () => {
     const bare = build(amp({ briefEntry: null, risk_levels: {} }));
     expect([bare.trim, bare.protect, bare.add].every((card) => card.unavailable)).toBe(true);
