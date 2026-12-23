@@ -37,9 +37,14 @@ describe("Portfolio Risk Board", () => {
     expect(within(summary).getByText("$10.80")).toBeInTheDocument();
     expect(within(summary).getByText(/Excluded from the dollar total: ETH/)).toBeInTheDocument();
     expect(screen.getByText("2 held · $200.00")).toBeInTheDocument();
-    expect(screen.getByText("5.4% below current price")).toBeInTheDocument();
-    expect(screen.getByText("Stop trigger (volatility-derived)")).toBeInTheDocument();
-    expect(screen.getByText(/Wide stop distance — outside this board's actionable-distance convention/)).toBeInTheDocument();
+    expect(screen.getByText("5.4% lower · $94.6")).toBeInTheDocument();
+    expect(screen.getByText("Drop to the stop line (set from volatility)")).toBeInTheDocument();
+    expect(screen.getByText("High risk")).toHaveAttribute("title", "Protect now");
+    expect(screen.getByText("60% of the way from floor to ceiling")).toBeInTheDocument();
+    expect(screen.getByText("12.0% higher")).toBeInTheDocument();
+    expect(within(summary).getByText("If every coin fell to its stop line, you'd lose")).toBeInTheDocument();
+    expect(within(summary).getByText("high risk")).toBeInTheDocument();
+    expect(screen.getByText(/The stop line is far away: more than 6% below the price/)).toBeInTheDocument();
     const thin = screen.getByRole("article", { name: "ETH risk levels" });
     expect(thin).toHaveTextContent(/Not enough completed candle history/);
     expect(within(thin).getByText("Price unavailable")).toBeInTheDocument();

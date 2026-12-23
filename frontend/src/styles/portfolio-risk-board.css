@@ -41,13 +41,21 @@
 .prb-reason, .prb-unavailable { font-size: .83rem; line-height: 1.65; min-height: 44px; }
 .prb-muted { display: block; color: #8f889c; font-size: .76rem; margin-top: 2px; }
 .prb-range { margin: 20px 0; }
-.prb-range__labels { display: flex; justify-content: space-between; font-size: .68rem; color: #b6afc4; }
+.prb-range__labels { display: flex; justify-content: space-between; font-size: .74rem; color: #b6afc4; font-variant-numeric: tabular-nums; }
+.prb-range__labels b { color: #f2ecf8; font-weight: 600; margin-right: 4px; }
 .prb-range__track { height: 5px; position: relative; margin: 12px 3px 8px; background: linear-gradient(90deg, #537e72, #695483); border-radius: var(--r-1, 4px); }
 .prb-range__track span { position: absolute; top: -4px; width: 3px; height: 13px; transform: translateX(-50%); background: #f2e7d2; }
 .prb-range p { font-size: .7rem; margin: 0; }
 .prb-distances { margin: 18px 0; font-size: .8rem; }
 .prb-distances > div { display: flex; justify-content: space-between; gap: 12px; margin: 10px 0; }
-.prb-distances dt { color: #aaa2b6; }
+.prb-distances dt { color: #f2ecf8; font-weight: 600; }
+.prb-glossary { margin-top: 10px; font-size: .8rem; color: #b6afc4; }
+.prb-glossary summary { cursor: pointer; color: #b9a0ff; }
+.prb-glossary dl { margin: 8px 0 0; }
+.prb-glossary dl > div { margin: 6px 0; }
+.prb-glossary dt { display: inline; color: #f2ecf8; font-weight: 600; }
+.prb-glossary dt::after { content: " — "; color: #8f889c; font-weight: 400; }
+.prb-glossary dd { display: inline; margin: 0; }
 .prb-distances dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .prb-card__body { min-width: 0; }
 .prb-toggle { margin-top: 14px; }

@@ -69,7 +69,7 @@ describe("Portfolio Risk Board entry read", () => {
     render(<PortfolioRiskBoard />);
     const card = await screen.findByRole("article", { name: "BTC risk levels" });
 
-    expect(within(card).getByText("No top signal")).toBeInTheDocument();
+    expect(within(card).getByText("Calm")).toHaveAttribute("title", "No top signal");
     expect(within(card).getByText("Support reclaim")).toBeInTheDocument();
     expect(within(card).getByRole("region", { name: "BTC protection read" })).toBeInTheDocument();
     const entryRead = within(card).getByRole("region", { name: "BTC entry read" });

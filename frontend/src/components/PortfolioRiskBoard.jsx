@@ -90,6 +90,24 @@ function statusLine({ error, loading, data, elapsed }) {
   return updated ? `Updated ${updated}` : "";
 }
 
+// Plain words for the downside read. The backend label ("Protect now", "Top
+// watch", "No top signal") stays as the chip's tooltip.
+const RISK_WORDS = {
+  high: { chip: "High risk", count: "high risk" },
+  watch: { chip: "Watch", count: "watch" },
+  clear: { chip: "Calm", count: "calm" },
+  unavailable: { chip: "No read", count: "no data" },
+};
+
+export function rangeWords(position) {
+  if (position == null || !Number.isFinite(position)) return "Floor and ceiling unavailable";
+  if (position < 0) return "Below the floor";
+  if (position > 100) return "Above the ceiling";
+  if (position <= 10) return "Sitting on the floor";
+  if (position >= 90) return "At the ceiling";
+  return `${position.toFixed(0)}% of the way from floor to ceiling`;
+}
+
 export function RiskLevelCard({ row, source, iconUrl }) {
   const [expanded, setExpanded] = useState(false);
   const cardRef = useRef(null);
@@ -110,9 +128,13 @@ export function RiskLevelCard({ row, source, iconUrl }) {
   const entryLabel = entry.available ? entrySignal.label : "Entry read unavailable";
   const entryTone = entry.available ? entrySignal.tone || "neutral" : "neutral";
   const hasZone = zone.low != null && zone.high != null;
+  const support = plan.market_structure?.support;
+  const resistance = plan.market_structure?.resistance;
+  const stopPrice = plan.stop?.trigger_price;
   const stopLabel = plan.stop?.trigger_source === "volatility_reference"
-    ? "Stop trigger (volatility-derived)"
-    : "Stop trigger";
+    ? "Drop to the stop line (set from volatility)"
+    : "Drop to the stop line";
+  const riskWords = RISK_WORDS[plan.available ? row.status : "unavailable"] || RISK_WORDS.unavailable;
   return (
     <article ref={cardRef} className={`mw-panel prb-card prb-card--${row.status}${expanded ? " prb-card--expanded" : ""}`} aria-label={`${row.symbol} risk levels`}>
       <div className="prb-card__body">
@@ -134,8 +156,8 @@ export function RiskLevelCard({ row, source, iconUrl }) {
             : <span className="prb-price">{price(row.price_usd)}</span>}
         </div>
         <div className="prb-chips">
-          <span className={`prb-chip prb-chip--${row.status}`} aria-label={`Protection read: ${plan.available ? signal.label : "Unavailable"}`}>{plan.available ? signal.label : "Unavailable"}</span>
-          <span className={`prb-chip prb-chip--tone-${entryTone}`} aria-label={`Entry read: ${entryLabel}`}>{entryLabel}</span>
+          <span className={`prb-chip prb-chip--${row.status}`} title={plan.available ? signal.label : undefined} aria-label={`Downside risk: ${riskWords.chip}`}>{riskWords.chip}</span>
+          <span className={`prb-chip prb-chip--tone-${entryTone}`} aria-label={`Entry read: ${entryLabel}`}><span className="prb-chip__kind">Entry: </span><span>{entryLabel}</span></span>
         </div>
       </div>
       <p className="prb-position">{source === "portfolio"
@@ -143,19 +165,19 @@ export function RiskLevelCard({ row, source, iconUrl }) {
         : "Watchlist coin · position size unknown"}</p>
       {plan.available ? <>
         <section className="prb-read" aria-label={`${row.symbol} protection read`}>
-          <h4 className="prb-read__title">Protection</h4>
-          <p className="prb-reason">{signal.reasons?.[0] || signal.action || "No elevated risk cue in the available data."}</p>
-          {position != null && Number.isFinite(position) ? <div className="prb-range" role="img" aria-label={`${row.symbol}: ${position.toFixed(0)}% of the recent support-to-resistance range`}>
-            <div className="prb-range__labels"><span>Support</span><span>Resistance</span></div>
+          <h4 className="prb-read__title">Downside risk</h4>
+          <p className="prb-reason">{signal.reasons?.[0] || signal.action || "No warning signs in the available data."}</p>
+          {position != null && Number.isFinite(position) ? <div className="prb-range" role="img" aria-label={`${row.symbol}: ${rangeWords(position)}`}>
+            <div className="prb-range__labels"><span><b>Floor</b> {price(support)}</span><span><b>Ceiling</b> {price(resistance)}</span></div>
             <div className="prb-range__track"><span style={{ left: `${Math.min(100, Math.max(0, position))}%` }} /></div>
-            <p>{position < 0 ? "Below the measured range" : position > 100 ? "Above the measured range" : `${position.toFixed(0)}% through the measured range`}</p>
-          </div> : <p>Range position unavailable</p>}
+            <p>{rangeWords(position)}</p>
+          </div> : <p>Floor and ceiling unavailable</p>}
           <dl className="prb-distances">
-            <div><dt>{stopLabel}</dt><dd>{stopDistance == null ? "Unavailable" : row.trigger_breached ? "Trigger already reached" : `${Math.abs(stopDistance).toFixed(1)}% below current price`}</dd></div>
-            <div><dt>Resistance</dt><dd>{resistanceDistance == null ? "Unavailable" : `${Math.abs(resistanceDistance).toFixed(1)}% ${resistanceDistance >= 0 ? "above" : "below"} current price`}</dd></div>
-            {source === "portfolio" && <div><dt>Value down to trigger</dt><dd>{money(row.capital_to_stop_usd)}</dd></div>}
+            <div><dt>{stopLabel}</dt><dd>{stopDistance == null ? "Unavailable" : row.trigger_breached ? "Already below it" : `${Math.abs(stopDistance).toFixed(1)}% lower${stopPrice != null ? ` · ${price(stopPrice)}` : ""}`}</dd></div>
+            <div><dt>Room up to the ceiling</dt><dd>{resistanceDistance == null ? "Unavailable" : resistanceDistance >= 0 ? `${resistanceDistance.toFixed(1)}% higher` : `Already ${Math.abs(resistanceDistance).toFixed(1)}% above it`}</dd></div>
+            {source === "portfolio" && <div><dt>You&apos;d lose if it drops there</dt><dd>{money(row.capital_to_stop_usd)}</dd></div>}
           </dl>
-          {plan.stop?.structural_actionable === false && <p className="prb-unavailable">Wide stop distance — outside this board's actionable-distance convention. <span className="prb-muted">The 6% boundary is an inherited product convention, not a sizing recommendation.</span></p>}
+          {plan.stop?.structural_actionable === false && <p className="prb-unavailable">The stop line is far away: more than 6% below the price. <span className="prb-muted">6% is this board&apos;s rule of thumb, not a sizing recommendation.</span></p>}
         </section>
         <section className="prb-read prb-read--entry" aria-label={`${row.symbol} entry read`}>
           <h4 className="prb-read__title">Entry</h4>
@@ -248,9 +270,18 @@ export default function PortfolioRiskBoard({ owner = "guest" }) {
       {data?.fallback_reason && <p className="prb-fallback">{data.fallback_reason}</p>}
       {data && <>
         <section className="mw-panel prb-summary" aria-label="Risk summary">
-          <div className="prb-counts"><span><strong>{counts.high || 0}</strong> protect now</span><span><strong>{counts.watch || 0}</strong> watch</span><span><strong>{counts.clear || 0}</strong> clear</span><span><strong>{counts.unavailable || 0}</strong> unavailable</span></div>
-          <div className="prb-total"><span>Value down to stop triggers</span><strong>{data.source === "portfolio" ? money(data.summary.capital_to_stop_usd) : "Position sizes needed"}</strong></div>
-          <p>{data.source === "portfolio" ? `Includes ${data.summary.sized_plan_count} sized positions with available plans. ` : "Watchlist coins have no known position sizes. "}This measures price distance to the triggers, not a guaranteed loss limit. A stop-limit order can remain unfilled.</p>
+          <div className="prb-counts">{["high", "watch", "clear", "unavailable"].map((key) => <span key={key}><strong>{counts[key] || 0}</strong> {RISK_WORDS[key].count}</span>)}</div>
+          <div className="prb-total"><span>If every coin fell to its stop line, you&apos;d lose</span><strong>{data.source === "portfolio" ? money(data.summary.capital_to_stop_usd) : "Position sizes needed"}</strong></div>
+          <p>{data.source === "portfolio" ? `Counts ${data.summary.sized_plan_count} positions with a known size and plan. ` : "Watchlist coins have no known position sizes. "}It&apos;s the drop to each stop line, not a guaranteed loss limit: a stop order can go unfilled.</p>
+          <details className="prb-glossary">
+            <summary>What these words mean</summary>
+            <dl>
+              <div><dt>Floor (support)</dt><dd>The price this coin has recently bounced up from.</dd></div>
+              <div><dt>Ceiling (resistance)</dt><dd>The price where its recent rises have stalled.</dd></div>
+              <div><dt>Stop line (stop trigger)</dt><dd>A little under the floor: the price where the plan treats the drop as real, not a dip. A reference, not an order.</dd></div>
+              <div><dt>High risk · Watch · Calm</dt><dd>How many warning signs the coin shows right now: fading momentum, heavy selling, a reversal warning, or price at or under its floor.</dd></div>
+            </dl>
+          </details>
           {data.summary.excluded_symbols?.length > 0 && <p>Excluded from the dollar total: {data.summary.excluded_symbols.join(", ")}.</p>}
           {data.summary.breached_symbols?.length > 0 && <p>Triggers already reached: {data.summary.breached_symbols.join(", ")}.</p>}
         </section>
