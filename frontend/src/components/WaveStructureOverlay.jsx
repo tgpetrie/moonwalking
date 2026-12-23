@@ -408,18 +408,30 @@ function inspectHandlers(item, onInspect, onHover) {
   };
 }
 
+export function placeCycleBadges(pivots, x, y, bounds) {
+  // Pivots can sit days apart on a multi-year view: their badges share the room,
+  // stay inside the plot, and keep a line back to their own candle.
+  return placeBoxes(pivots.map((pivot) => {
+    const high = pivot.kind ? pivot.kind === 'high' : ['peak', 'B', 'D'].includes(pivot.key);
+    const px = x(pivot.timestamp);
+    const py = y(pivot.price);
+    const badge = cyclePivotBadge(pivot.key);
+    const w = badge.length * 6.6 + 9;
+    return { pivot, high, px, py, badge, w, h: 13, x: px - w / 2, y: high ? py - 19 : py + 7 };
+  }), bounds);
+}
+
 // The multi-year anatomy drawn on any chart: the base's floor and ceiling, the
 // wave B target, and the PEAK/A/B/C/D/E pivots that fall inside the plotted
 // time range. Levels outside the plotted price range are pinned to the top or
 // bottom edge with their distance, so a short-term chart still shows where it
 // sits inside the multi-year box. Every pivot and level can be inspected.
 export function CycleStructureOverlay({
-  anatomy, x, y, xMin, xMax, yTop, yBottom, inView = () => true, priceText = defaultPriceText,
-  labelRows = null, currentPrice, selected = null, showPivots = true, showLevels = true, onInspect, onHover,
+  anatomy, x, y, xMin, xMax, yTop, yBottom, priceText = defaultPriceText,
+  labelRows = null, currentPrice, selected = null, badges = [], showLevels = true, onInspect, onHover,
 }) {
   const levels = showLevels ? cycleLevels(anatomy) : [];
-  const pivots = showPivots ? cyclePivots(anatomy).filter((p) => inView(p.timestamp)) : [];
-  if (!levels.length && !pivots.length) return null;
+  if (!levels.length && !badges.length) return null;
   const isSelected = (type, key) => selected?.type === type && selected?.key === key;
   const above = [];
   const below = [];
@@ -444,16 +456,6 @@ export function CycleStructureOverlay({
       </g>
     );
   };
-  // Pivots can sit days apart on a multi-year view: their badges share the room,
-  // stay inside the plot, and keep a line back to their own candle.
-  const badges = placeBoxes(pivots.map((pivot) => {
-    const high = pivot.kind ? pivot.kind === 'high' : ['peak', 'B', 'D'].includes(pivot.key);
-    const px = x(pivot.timestamp);
-    const py = y(pivot.price);
-    const badge = cyclePivotBadge(pivot.key);
-    const w = badge.length * 6.6 + 9;
-    return { pivot, high, px, py, badge, w, h: 13, x: px - w / 2, y: high ? py - 19 : py + 7 };
-  }), { xMin, xMax, yMin: yTop, yMax: yBottom });
   return (
     <g className="cycle-overlay" data-testid="cycle-overlay">
       {/* All lines first, so none of them runs through a neighbour's label. */}

@@ -38,7 +38,7 @@ export function runLabel(line) {
   return `${line.count} ${noun}${line.count === 1 ? '' : 's'}`;
 }
 
-function RunLine({ line, x, y, firstTime, xMax, compact, avoid, avoidX }) {
+function RunLine({ line, x, y, firstTime, xMax, compact, avoid, avoidX, peakBadge }) {
   const points = (line?.points || []).filter((point) => valid(point) && point.ts >= firstTime);
   if (points.length < 2 || !(line.count >= MIN_RUN)) return null;
   const floor = line.kind === 'rising_floor';
@@ -51,7 +51,9 @@ function RunLine({ line, x, y, firstTime, xMax, compact, avoid, avoidX }) {
   // from (under a rising floor, over a falling ceiling), so the two never cross.
   const first = points[0];
   const startX = x(first.ts);
-  const anchorEnd = startX + text.length * fontSize * 0.58 > xMax;
+  const width = text.length * fontSize * 0.58;
+  let anchorEnd = startX + width > xMax;
+  let labelX = anchorEnd ? x(points[points.length - 1].ts) : startX;
   let labelY = Math.max(12, y(first.price) + offset + (floor ? 13 : -7));
   // Step clear of the level labels in the left-hand column.
   if (!anchorEnd && startX < avoidX) {
@@ -60,12 +62,22 @@ function RunLine({ line, x, y, firstTime, xMax, compact, avoid, avoidX }) {
       labelY = floor || row < 26 ? row + 14 : row - 14;
     }
   }
+  if (!floor && peakBadge) {
+    const { x: left, y: top, w, h } = peakBadge;
+    const right = left + w;
+    const textLeft = anchorEnd ? labelX - width : labelX;
+    if (textLeft < right + 4 && textLeft + width > left - 4
+      && labelY + 4 > top && labelY - fontSize - 2 < top + h) {
+      anchorEnd = right + 5 + width > xMax;
+      labelX = anchorEnd ? left - 5 : right + 5;
+    }
+  }
   return (
     <g data-testid={floor ? 'swing-floor' : 'swing-ceiling'} opacity={line.intact === false ? 0.45 : 1}>
       <polyline fill="none" stroke={color} strokeWidth="1.4" strokeDasharray="1 4" strokeLinecap="round" points={coords}>
         <title>{`${floor ? 'Rising floor' : 'Falling ceiling'}: ${runLabel(line)} in a row${line.intact === false ? ' (price has since moved through the last one)' : ''}`}</title>
       </polyline>
-      <text x={anchorEnd ? x(points[points.length - 1].ts) : startX} y={labelY} fill={color}
+      <text x={labelX} y={labelY} fill={color}
         fontSize={fontSize} fontWeight="700" textAnchor={anchorEnd ? 'end' : 'start'}
         stroke={INK} strokeWidth="3" paintOrder="stroke">
         {text}
@@ -76,7 +88,7 @@ function RunLine({ line, x, y, firstTime, xMax, compact, avoid, avoidX }) {
 
 export default function SwingHistoryOverlay({
   history, x, y, firstTime = -Infinity, xMax = Infinity, priceText = defaultPriceText, compact = false,
-  avoid = [], avoidX = -Infinity,
+  avoid = [], avoidX = -Infinity, peakBadge,
 }) {
   const swings = swingsInView(history, firstTime);
   if (!swings.length) return null;
@@ -84,7 +96,7 @@ export default function SwingHistoryOverlay({
   return (
     <g className="swing-history" data-testid="swing-history" aria-label={history.headline || 'Earlier swing highs and lows'}>
       <RunLine line={history.floor} x={x} y={y} firstTime={firstTime} xMax={xMax} compact={compact} avoid={avoid} avoidX={avoidX} />
-      <RunLine line={history.ceiling} x={x} y={y} firstTime={firstTime} xMax={xMax} compact={compact} avoid={avoid} avoidX={avoidX} />
+      <RunLine peakBadge={peakBadge} line={history.ceiling} x={x} y={y} firstTime={firstTime} xMax={xMax} compact={compact} avoid={avoid} avoidX={avoidX} />
       {swings.map((swing) => {
         const cx = x(swing.ts);
         const low = swing.kind === 'low';

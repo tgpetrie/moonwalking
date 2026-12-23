@@ -154,6 +154,17 @@ const cycleData = (overrides = {}) => read({
 });
 
 describe("interactive chart", () => {
+  it("keeps the falling ceiling label clear of the cycle peak badge", () => {
+    const points = dailyAnatomy.pivots.filter((p) => p.kind === "high")
+      .map((p) => ({ ts: p.timestamp, price: p.price, kind: "high" }));
+    const history = { swings: points, ceiling: { kind: "falling_ceiling", points, count: 2 } };
+    render(<ChartReadPanel data={cycleData({ wave_analysis: { available: false, swing_history: history } })} horizon="cycle" />);
+    const badge = screen.getByTestId("cycle-pivot-peak").querySelector("rect");
+    const label = screen.getByTestId("swing-ceiling").querySelector("text");
+    expect(label.getAttribute("text-anchor")).toBe("start");
+    expect(Number(label.getAttribute("x"))).toBeGreaterThan(Number(badge.getAttribute("x")) + Number(badge.getAttribute("width")));
+  });
+
   it("uses the browser time zone for daily ticks and the candle inspector", () => {
     const timeZone = "America/Los_Angeles";
     const browserZone = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ timeZone });
