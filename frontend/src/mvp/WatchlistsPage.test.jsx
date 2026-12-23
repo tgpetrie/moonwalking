@@ -1,7 +1,8 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
 import { vi, beforeEach, afterEach, expect, test } from "vitest";
-import { WatchlistsPage, buildMarketBySymbol } from "./MvpApp.jsx";
+import { WatchlistsPage, buildMarketBySymbol, watchlistViewsKey } from "./MvpApp.jsx";
+import { CoinDetailProvider } from "./CoinDetail.jsx";
 
 vi.mock("../context/DataContext.jsx", () => ({ DataProvider: ({ children }) => children, useData: () => ({
   connectionStatus: "LIVE", loading: false,
@@ -77,4 +78,40 @@ test("list view shows every window as aligned columns and highlights the sort wi
   // Missing changes are a dash in the table, with the reason on hover.
   expect(card("ETH").textContent).not.toContain("Unavailable");
   expect(card("ETH").querySelector('[title="3 min: change unavailable"]')).not.toBeNull();
+});
+
+test("view settings belong to the account, so a shared browser never mixes them", () => {
+  const first = render(<WatchlistsPage key="a" owner="a@example.test" {...props()} />);
+  fireEvent.click(screen.getByRole("button", { name: "List", exact: true }));
+  expect(JSON.parse(localStorage.getItem(watchlistViewsKey("a@example.test")))).toMatchObject({ one: { view: "list" } });
+  first.unmount();
+
+  const second = render(<WatchlistsPage key="b" owner="b@example.test" {...props()} />);
+  expect(screen.getByRole("button", { name: "Cards", exact: true }).getAttribute("aria-pressed")).toBe("true");
+  second.unmount();
+
+  render(<WatchlistsPage key="a2" owner="a@example.test" {...props()} />);
+  expect(screen.getByRole("button", { name: "List", exact: true }).getAttribute("aria-pressed")).toBe("true");
+});
+
+const withDrawer = (ui) => render(<CoinDetailProvider renderDrawer={({ symbol, context }) =>
+  <div role="dialog" aria-label={`${symbol} coin detail`}>{context?.source}</div>}>{ui}</CoinDetailProvider>);
+
+test.each(["cards", "compact", "list"])("in %s view a coin's name and logo open the coin drawer", (view) => {
+  localStorage.setItem(watchlistViewsKey("guest"), JSON.stringify({ one: { view } }));
+  withDrawer(<WatchlistsPage {...props()} />);
+  fireEvent.click(within(card("BTC")).getByRole("button", { name: "BTC" }));
+  expect(screen.getByRole("dialog", { name: "BTC coin detail" })).toHaveTextContent("watchlists");
+  fireEvent.click(card("ETH").querySelector(".cp-coin-open--mark"));
+  expect(screen.getByRole("dialog", { name: "ETH coin detail" })).toBeInTheDocument();
+});
+
+test("selecting or removing a coin never opens its drawer", () => {
+  const handlers = props();
+  withDrawer(<WatchlistsPage {...handlers} />);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select BTC" }));
+  expect(screen.getByRole("checkbox", { name: "Select BTC" })).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Remove BTC" }));
+  expect(handlers.onRemoveItem).toHaveBeenCalledWith("one", "BTC");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });

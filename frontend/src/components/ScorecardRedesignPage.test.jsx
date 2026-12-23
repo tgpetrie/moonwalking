@@ -1,4 +1,4 @@
-import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import ScorecardRedesignPage, {
   evidenceOf,
@@ -258,6 +258,37 @@ describe("ScorecardRedesignPage – loading and error states", () => {
     await waitFor(() =>
       expect(screen.getByText(/Couldn't load the scorecard/i)).toBeInTheDocument()
     );
+  });
+
+  // One failed minute-poll used to replace the whole page with an error that
+  // never cleared. Keep the numbers; demote the freshness label instead.
+  it("keeps live numbers on a failed refresh and recovers on the next one", async () => {
+    const intervals = vi.spyOn(globalThis, "setInterval");
+    try {
+      const { container } = await renderLoaded();
+      const chip = () => container.querySelector(".cp-status");
+      await waitFor(() => expect(chip()).toHaveTextContent(/^LIVE/));
+      const poll = intervals.mock.calls.find(([, ms]) => ms === 60_000)[0];
+
+      global.fetch = vi.fn().mockRejectedValue(new Error("Network failure"));
+      await act(async () => { poll(); });
+      await waitFor(() => expect(chip()).toHaveTextContent(/^DEGRADED/));
+      expect(screen.queryByText(/Couldn't load the scorecard/i)).not.toBeInTheDocument();
+      expect(container.querySelector(".scr-hero")).toBeTruthy();
+
+      mockFetch(makeResponse());
+      await act(async () => { poll(); });
+      await waitFor(() => expect(chip()).toHaveTextContent(/^LIVE/));
+    } finally {
+      intervals.mockRestore();
+    }
+  });
+
+  it("shows no freshness label on preview samples", async () => {
+    global.fetch = vi.fn().mockRejectedValue(new Error("offline"));
+    const { container } = render(<ScorecardRedesignPage previewMode />);
+    await waitFor(() => expect(container.querySelector(".scr-hero")).toBeTruthy());
+    expect(container.querySelector(".cp-status")).toBeNull();
   });
 
   it("falls back to a sample in preview mode instead of erroring", async () => {

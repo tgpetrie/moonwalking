@@ -210,3 +210,30 @@
 /* ---- Auth views ---- */
 .mw-public-shell :is(.mw-auth-card, .mw-auth-layout) { font-variant-numeric: tabular-nums; }
 .mw-public-shell .mw-auth-feedback { border-color: var(--cp-hairline); }
+
+/* ---- Coin click-through: a coin's name and mark open the coin drawer ----
+   Looks like the text it replaces; amber on hover, visible focus ring. */
+.cp-coin-open {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+.cp-coin-open:hover { color: var(--mw-signal, #ffb347); }
+.cp-coin-open:not(.cp-coin-open--mark):hover { text-decoration: underline; text-underline-offset: 3px; }
+.cp-coin-open:focus-visible {
+  outline: 2px solid var(--mw-signal, #ffb347);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.cp-coin-open--mark { flex: none; line-height: 0; }

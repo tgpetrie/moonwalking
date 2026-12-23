@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CoinOpen } from "../mvp/CoinDetail.jsx";
 import { getBackendBase } from "../config/api.js";
+import { StatusChip, feedStatus } from "../mvp/Desk.jsx";
 import { describeEvidenceTier } from "../mvp/portfolioSignals.js";
 import "../styles/scorecard-redesign.css";
 
@@ -974,6 +976,12 @@ export default function ScorecardRedesignPage({ previewMode = false } = {}) {
   const [error, setError] = useState(null);
   const [showingLive, setShowingLive] = useState(!previewMode);
   const [progress, setProgress] = useState(null);
+  // A failed poll must not blank numbers already on screen; it demotes the
+  // freshness label until a later poll succeeds.
+  const [fetchedAt, setFetchedAt] = useState(null);
+  const [pollFailed, setPollFailed] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const hasLiveData = useRef(false);
   const [order, setOrder] = useState("trust");
   const [coinInput, setCoinInput] = useState(DEFAULT_COIN);
   const [coinHistory, setCoinHistory] = useState(null);
@@ -998,9 +1006,15 @@ export default function ScorecardRedesignPage({ previewMode = false } = {}) {
         if (!previewMode || liveHasData) {
           setData(json);
           setShowingLive(true);
+          hasLiveData.current = true;
         }
+        setError(null);
+        setPollFailed(false);
+        setFetchedAt(Date.now());
       } catch (e) {
-        if (!cancelled && !previewMode) setError(e.message);
+        if (cancelled) return;
+        if (hasLiveData.current) setPollFailed(true);
+        else if (!previewMode) setError(e.message);
       }
     }
     async function loadProgress() {
@@ -1021,9 +1035,11 @@ export default function ScorecardRedesignPage({ previewMode = false } = {}) {
       load();
       loadProgress();
     }, 60_000);
+    const clock = setInterval(() => setNowMs(Date.now()), 15_000);
     return () => {
       cancelled = true;
       clearInterval(interval);
+      clearInterval(clock);
     };
   }, [previewMode]);
 
@@ -1145,7 +1161,7 @@ export default function ScorecardRedesignPage({ previewMode = false } = {}) {
     runCoinLookup(coinInput);
   };
 
-  if (error) {
+  if (error && !data) {
     return (
       <div className="scr-page">
         <div className="scr-error">Couldn&apos;t load the scorecard: {error}</div>
@@ -1183,12 +1199,23 @@ export default function ScorecardRedesignPage({ previewMode = false } = {}) {
       <header className="scr-hero">
         <div className="scr-hero__bar">
           <div className="scr-hero__id">
-            <h2 className="scr-hero__coin">{coinFocus}</h2>
+            <h2 className="scr-hero__coin"><CoinOpen symbol={coinFocus} source="scorecard">{coinFocus}</CoinOpen></h2>
             {/* The chip is the label; the full explanation is a tooltip, not a
                 block of copy occupying the top of the page. */}
             <span className="scr-hero__source" data-source={source.key} title={source.note}>
               {source.chip}
             </span>
+            {source.key === "live" && fetchedAt !== null ? (
+              <StatusChip
+                status={feedStatus({
+                  hasData: true,
+                  ageSeconds: Math.max(0, (nowMs - fetchedAt) / 1000),
+                  failing: pollFailed,
+                })}
+                age={Math.max(0, (nowMs - fetchedAt) / 1000)}
+                title={pollFailed ? "The last refresh failed; these are the last numbers that loaded" : undefined}
+              />
+            ) : null}
           </div>
 
           <form className="scr-coinpicker" onSubmit={loadCoin}>

@@ -1,6 +1,6 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import PortfolioRiskBoard from "./PortfolioRiskBoard.jsx";
+import PortfolioRiskBoard, { cardVerdict } from "./PortfolioRiskBoard.jsx";
 
 vi.mock("../config/api.js", () => ({ getBackendBase: () => "" }));
 vi.mock("../context/WatchlistContext.jsx", () => ({ readGuestItems: () => [{ symbol: "BTC" }, { symbol: "SOL" }] }));
@@ -62,33 +62,40 @@ function payload(overrides = {}) {
 }
 function respond(body) { return Promise.resolve({ ok: true, json: async () => body }); }
 afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
+const openCard = async (name) => {
+  const card = await screen.findByRole("article", { name });
+  fireEvent.click(within(card).getByRole("button", { name: "Details" }));
+  return card;
+};
 
 describe("Portfolio Risk Board entry read", () => {
   it("shows the protection read and the entry read on the same card", async () => {
     vi.stubGlobal("fetch", vi.fn(() => respond(payload())));
     render(<PortfolioRiskBoard />);
-    const card = await screen.findByRole("article", { name: "BTC risk levels" });
+    const card = await openCard("BTC risk levels");
 
-    expect(within(card).getByText("No top signal")).toBeInTheDocument();
+    expect(within(card).getByLabelText("Verdict: Worth a look, Clean R:R")).toBeInTheDocument();
+    expect(within(card).getByText("Calm")).toHaveAttribute("title", "No top signal");
     expect(within(card).getByText("Support reclaim")).toBeInTheDocument();
     expect(within(card).getByRole("region", { name: "BTC protection read" })).toBeInTheDocument();
     const entryRead = within(card).getByRole("region", { name: "BTC entry read" });
     expect(within(entryRead).getByText(/bottom 15% of its recent candle range/)).toBeInTheDocument();
     expect(within(entryRead).getByText("$94.8 to $95.5")).toBeInTheDocument();
     expect(within(entryRead).getByText(/^\$95 .* 5\.0% under price$/)).toBeInTheDocument();
-    expect(within(entryRead).getByText("2.4x to $112")).toBeInTheDocument();
-    expect(within(entryRead).getByText("6 of 10 declared cues")).toBeInTheDocument();
+    expect(within(entryRead).getByText("Clean · 2.4x to $112")).toBeInTheDocument();
+    expect(within(entryRead).getByText("6 of 10")).toBeInTheDocument();
   });
 
   it("never invents an entry band or a reward it cannot measure", async () => {
     vi.stubGlobal("fetch", vi.fn(() => respond(payload())));
     render(<PortfolioRiskBoard />);
-    const card = await screen.findByRole("article", { name: "SOL risk levels" });
+    const card = await openCard("SOL risk levels");
     const entryRead = within(card).getByRole("region", { name: "SOL entry read" });
 
     expect(within(card).getByText("Too extended")).toBeInTheDocument();
-    expect(within(entryRead).getByText("No honest entry band here")).toBeInTheDocument();
-    expect(within(entryRead).getByText("No overhead reference to measure")).toBeInTheDocument();
+    expect(within(card).getByLabelText("Verdict: Watch, Some warning signs")).toBeInTheDocument();
+    expect(within(entryRead).getByText("No clean entry zone")).toBeInTheDocument();
+    expect(within(entryRead).getByText("No ceiling to measure against")).toBeInTheDocument();
   });
 
   it("counts entry states without turning them into advice", async () => {
@@ -107,11 +114,30 @@ describe("Portfolio Risk Board entry read", () => {
     vi.stubGlobal("fetch", vi.fn(() => respond(payload({ rows: [withoutEntry, unavailable], summary: { ...payload().summary, entry_counts: { unavailable: 2 } } }))));
     render(<PortfolioRiskBoard />);
 
-    const missing = await screen.findByRole("article", { name: "BTC risk levels" });
+    const missing = await openCard("BTC risk levels");
     expect(within(missing).getByText("Entry read unavailable")).toBeInTheDocument();
     expect(within(missing).getByText(/Not enough history for an entry read yet/)).toBeInTheDocument();
-    const stale = screen.getByRole("article", { name: "SOL risk levels" });
+    const stale = await openCard("SOL risk levels");
     expect(within(stale).getByText(/A fresh quote is unavailable/)).toBeInTheDocument();
-    expect(within(stale).queryByText(/declared cues/)).not.toBeInTheDocument();
+    expect(within(stale).queryByText("Entry signs")).not.toBeInTheDocument();
+  });
+});
+
+describe("cardVerdict", () => {
+  const base = { price_usd: 100, status: "clear", plan: { available: true, market_structure: { range_position_pct: 50 } } };
+  const withEntry = (status, rr = null, label = "") => ({ ...base, entry: { available: true, entry_signal: { status, label }, target_reference: { reward_risk_ratio: rr } } });
+  it.each([
+    [{ ...base, plan: { available: false }, price_usd: null }, "No read", "No price"],
+    [{ ...base, trigger_breached: true }, "Check now", "Below the stop line"],
+    [{ ...base, status: "high", plan: { available: true, market_structure: { range_position_pct: -3 } } }, "Check now", "Below support"],
+    [withEntry("entry_watch", 2.4), "Worth a look", "Clean R:R"],
+    [withEntry("entry_watch", 1.2), "Watch", "Near support"],
+    [withEntry("pullback"), "Watch", "Pulling back"],
+    [withEntry("invalidated"), "Skip", "Below support"],
+    [withEntry("extended", 0.8, "Poor reward from here"), "Skip", "Poor R:R"],
+    [withEntry("extended", null, "Too extended"), "Skip", "Too extended"],
+    [withEntry("clear"), "Skip", "No clean entry"],
+  ])("reads %# as %s · %s", (row, word, reason) => {
+    expect(cardVerdict(row)).toMatchObject({ word, reason });
   });
 });

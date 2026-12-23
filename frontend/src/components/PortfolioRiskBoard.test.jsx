@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import PortfolioRiskBoard from "./PortfolioRiskBoard.jsx";
+import { CoinDetailProvider } from "../mvp/CoinDetail.jsx";
 
 vi.mock("../config/api.js", () => ({ getBackendBase: () => "" }));
 vi.mock("../context/WatchlistContext.jsx", () => ({ readGuestItems: () => [{ symbol: "BTC" }, { symbol: "ETH" }] }));
@@ -25,22 +26,37 @@ function payload(overrides = {}) {
 }
 function respond(body) { return Promise.resolve({ ok: true, json: async () => body }); }
 afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
+const openDetails = (card) => fireEvent.click(within(card).getByRole("button", { name: "Details" }));
 
 describe("Portfolio Risk Board", () => {
   it("shows real sizes and separately names positions excluded from the dollar total", async () => {
     const fetcher = vi.fn(() => respond(payload()));
     vi.stubGlobal("fetch", fetcher);
     render(<PortfolioRiskBoard />);
-    await screen.findByRole("article", { name: "BTC risk levels" });
+    const btc = await screen.findByRole("article", { name: "BTC risk levels" });
     const summary = screen.getByRole("region", { name: "Risk summary" });
     expect(within(summary).getByText("$10.80")).toBeInTheDocument();
+    // Collapsed by default: one verdict line, the stop distance and the value.
+    expect(within(btc).getByLabelText("Verdict: Check now, Warning signs")).toBeInTheDocument();
+    expect(within(btc).getByText("Stop 5.4% down")).toBeInTheDocument();
+    expect(within(btc).getByText("$200.00 held")).toBeInTheDocument();
+    expect(within(btc).queryByRole("region", { name: "BTC protection read" })).not.toBeInTheDocument();
+    openDetails(btc);
+    expect(within(btc).getByRole("button", { name: "Less" })).toHaveAttribute("aria-expanded", "true");
     expect(within(summary).getByText(/Excluded from the dollar total: ETH/)).toBeInTheDocument();
     expect(screen.getByText("2 held · $200.00")).toBeInTheDocument();
-    expect(screen.getByText("5.4% below current price")).toBeInTheDocument();
-    expect(screen.getByText("Stop trigger (volatility-derived)")).toBeInTheDocument();
-    expect(screen.getByText(/Wide stop distance — outside this board's actionable-distance convention/)).toBeInTheDocument();
+    expect(screen.getByText("5.4% lower · $94.6")).toBeInTheDocument();
+    expect(screen.getByText("Drop to the stop line (set from volatility)")).toBeInTheDocument();
+    expect(screen.getByText("High risk")).toHaveAttribute("title", "Protect now");
+    expect(screen.getByText("60% of the way from floor to ceiling")).toBeInTheDocument();
+    expect(screen.getByText("12.0% higher")).toBeInTheDocument();
+    expect(within(summary).getByText("If every coin fell to its stop line, you'd lose")).toBeInTheDocument();
+    expect(within(summary).getByText("high risk")).toBeInTheDocument();
+    expect(screen.getByText(/The stop line is far away: more than 6% below the price/)).toBeInTheDocument();
     const thin = screen.getByRole("article", { name: "ETH risk levels" });
+    expect(within(thin).getByLabelText("Verdict: No read, No price")).toBeInTheDocument();
     expect(thin).toHaveTextContent(/Not enough completed candle history/);
+    openDetails(thin);
     expect(within(thin).getByText("Price unavailable")).toBeInTheDocument();
     expect(within(thin).queryByRole("button", { name: "Explore levels" })).not.toBeInTheDocument();
     expect(fetcher.mock.calls[0][0]).toContain("symbols=BTC%2CETH");
@@ -50,8 +66,8 @@ describe("Portfolio Risk Board", () => {
   it("expands the existing interactive chart in place and collapses it", async () => {
     vi.stubGlobal("fetch", vi.fn(() => respond(payload())));
     render(<PortfolioRiskBoard />);
-    const expand = await screen.findByRole("button", { name: "Explore levels" });
-    fireEvent.click(expand);
+    openDetails(await screen.findByRole("article", { name: "BTC risk levels" }));
+    fireEvent.click(screen.getByRole("button", { name: "Explore levels" }));
     expect(screen.getByRole("button", { name: "Hide chart" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("button", { name: /^Suggested stop trigger/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Suggested sell limit/ }));
@@ -65,6 +81,7 @@ describe("Portfolio Risk Board", () => {
     vi.stubGlobal("fetch", vi.fn(() => respond(payload({ source: "watchlist", fallback_reason: "Showing your saved watchlist without position sizes.", rows: [{ ...row, quantity: null, market_value_usd: null, capital_to_stop_usd: null }], summary: { counts: { high: 1 }, capital_to_stop_usd: null, sized_plan_count: 0, excluded_symbols: [] } }))));
     render(<PortfolioRiskBoard />);
     expect(await screen.findByText("Position sizes needed")).toBeInTheDocument();
+    openDetails(screen.getByRole("article", { name: "BTC risk levels" }));
     expect(screen.getByText("Watchlist coin · position size unknown")).toBeInTheDocument();
     expect(screen.queryByText("$0.00")).not.toBeInTheDocument();
   });
@@ -120,5 +137,58 @@ describe("Portfolio Risk Board", () => {
     expect(await screen.findByRole("heading", { name: "No watchlist coins yet" })).toBeInTheDocument();
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open live board" })).toHaveAttribute("href", "/");
+  });
+
+  it("drops a saved snapshot when the session is no longer allowed", async () => {
+    sessionStorage.setItem("mw_risk_board_snapshot:a@example.test", JSON.stringify(payload({ updated_at: Date.now() / 1000 - 60 })));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 401, json: async () => ({}) })));
+    render(<PortfolioRiskBoard owner="a@example.test" />);
+    expect(await screen.findByText("Sign in again to see your risk levels.")).toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: "BTC risk levels" })).not.toBeInTheDocument();
+    expect(sessionStorage.getItem("mw_risk_board_snapshot:a@example.test")).toBeNull();
+  });
+
+  it("keeps sub-dollar positions behind a dust toggle but never hides unpriced ones", async () => {
+    const dust = { ...row, product_id: "SHIB-USD", symbol: "SHIB", market_value_usd: 0.42 };
+    vi.stubGlobal("fetch", vi.fn(() => respond(payload({ rows: [row, unavailable, dust] }))));
+    render(<PortfolioRiskBoard />);
+    await screen.findByRole("article", { name: "BTC risk levels" });
+    expect(screen.getByRole("article", { name: "ETH risk levels" })).toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: "SHIB risk levels" })).not.toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: "Show dust (1)" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(screen.getByRole("article", { name: "SHIB risk levels" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide dust (1)" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("never treats watchlist coins as dust", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => respond(payload({ source: "watchlist", rows: [{ ...row, market_value_usd: 0.5 }] }))));
+    render(<PortfolioRiskBoard />);
+    expect(await screen.findByRole("article", { name: "BTC risk levels" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /dust/ })).not.toBeInTheDocument();
+  });
+
+  it("opens the coin drawer from a card's name or logo", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => respond(payload())));
+    render(<CoinDetailProvider renderDrawer={({ symbol, context }) =>
+      <div role="dialog" aria-label={`${symbol} coin detail`}>{context?.source}</div>}><PortfolioRiskBoard /></CoinDetailProvider>);
+    const btc = await screen.findByRole("article", { name: "BTC risk levels" });
+    expect(within(btc).getByRole("heading", { name: "BTC" })).toBeInTheDocument();
+    fireEvent.click(within(btc).getByRole("button", { name: "BTC" }));
+    expect(screen.getByRole("dialog", { name: "BTC coin detail" })).toHaveTextContent("risk_board");
+    const eth = screen.getByRole("article", { name: "ETH risk levels" });
+    fireEvent.click(eth.querySelector(".cp-coin-open--mark"));
+    expect(screen.getByRole("dialog", { name: "ETH coin detail" })).toBeInTheDocument();
+  });
+
+  it("keeps the chart disclosure separate from the coin drawer", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => respond(payload())));
+    render(<CoinDetailProvider renderDrawer={({ symbol }) => <div role="dialog" aria-label={`${symbol} coin detail`} />}><PortfolioRiskBoard /></CoinDetailProvider>);
+    openDetails(await screen.findByRole("article", { name: "BTC risk levels" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Explore levels" }));
+    expect(screen.getByRole("button", { name: "Hide chart" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

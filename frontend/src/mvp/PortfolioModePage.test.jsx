@@ -2,6 +2,7 @@ import { render, screen, waitFor, fireEvent, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import PortfolioModePage from "./PortfolioModePage.jsx";
+import { CoinDetailProvider } from "./CoinDetail.jsx";
 import {
   fetchHoldingsBrief,
   fetchPortfolioIntel,
@@ -664,4 +665,19 @@ it("marks the strip degraded, not live, when a refresh fails over a loaded portf
   fireEvent.click(screen.getByRole("button", { name: "Refresh Coinbase" }));
   await waitFor(() => expect(chip()).toHaveAttribute("data-status", "degraded"));
   expect(chip()).toHaveTextContent(/^DEGRADED/);
+});
+
+it("opens the coin drawer from a holding's name without opening the row's deep dive", async () => {
+  fetchPortfolioIntel.mockResolvedValue({ status: "live", holdings: [{ symbol: "ZEC", market_value_usd: 100, price_usd: 600 }] });
+  try {
+    render(<CoinDetailProvider renderDrawer={({ symbol, context }) =>
+      <div role="dialog" aria-label={`${symbol} coin detail`}>{context?.source}</div>}><PortfolioModePage owner="alpha" /></CoinDetailProvider>);
+    const row = (await screen.findByRole("button", { name: "Focus ZEC" })).closest("tr");
+    fireEvent.click(within(row).getByRole("button", { name: "ZEC" }));
+    expect(screen.getByRole("dialog", { name: "ZEC coin detail" })).toHaveTextContent("portfolio");
+    expect(screen.queryByRole("complementary", { name: "ZEC coin deep dive" })).toBeNull();
+    expect(window.location.search).not.toContain("focus=");
+  } finally {
+    window.history.replaceState({}, "", "/");
+  }
 });

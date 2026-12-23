@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AgentsPage, { ago } from "./AgentsPage.jsx";
+import { CoinDetailProvider } from "./CoinDetail.jsx";
 
 vi.mock("../config/api.js", () => ({ getBackendBase: () => "" }));
 
@@ -163,6 +164,25 @@ describe("AgentsPage", () => {
     expect(within(findings).getByText("distance_to_stop_pct")).toBeInTheDocument();
     expect(within(findings).getByText("4.1")).toBeInTheDocument();
     expect(within(findings).getByRole("link", { name: "Risk Board" })).toHaveAttribute("href", "/app/risk-board");
+  });
+
+  it("opens the coin drawer from a finding's symbol and a needs-you coin mark", async () => {
+    mockApi(statusPayload([summary("portfolio_watch", "Portfolio Watch", "idle")]), [
+      obs(1, "portfolio_watch", "warning", "AMP is near its stop.", { kind: "holding_protection_watch", symbol: "AMP" }),
+    ]);
+    render(<CoinDetailProvider renderDrawer={({ symbol, context, onClose }) =>
+      <div role="dialog" aria-label={`${symbol} coin detail`}>{context?.source}<button type="button" onClick={onClose}>Close</button></div>}>
+      <AgentsPage />
+    </CoinDetailProvider>);
+    const findings = await screen.findByRole("region", { name: "Findings" });
+    fireEvent.click(within(findings).getByRole("button", { name: "AMP" }));
+    expect(screen.getByRole("dialog", { name: "AMP coin detail" })).toHaveTextContent("agents");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    const needs = screen.getByRole("region", { name: "Needs you" });
+    fireEvent.click(within(needs).getByRole("button", { name: "Open AMP details" }));
+    expect(screen.getByRole("dialog", { name: "AMP coin detail" })).toBeInTheDocument();
+    // The row's own link to Portfolio is untouched.
+    expect(within(needs).getByRole("link", { name: "Open AMP in Portfolio" })).toHaveAttribute("href", "/app/portfolio?focus=AMP");
   });
 
   it("filters by severity and hides expired findings unless asked", async () => {
