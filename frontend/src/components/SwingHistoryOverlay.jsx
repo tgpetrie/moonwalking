@@ -38,7 +38,7 @@ export function runLabel(line) {
   return `${line.count} ${noun}${line.count === 1 ? '' : 's'}`;
 }
 
-function RunLine({ line, x, y, firstTime, xMax, compact }) {
+function RunLine({ line, x, y, firstTime, xMax, compact, avoid, avoidX }) {
   const points = (line?.points || []).filter((point) => valid(point) && point.ts >= firstTime);
   if (points.length < 2 || !(line.count >= MIN_RUN)) return null;
   const floor = line.kind === 'rising_floor';
@@ -52,7 +52,14 @@ function RunLine({ line, x, y, firstTime, xMax, compact }) {
   const first = points[0];
   const startX = x(first.ts);
   const anchorEnd = startX + text.length * fontSize * 0.58 > xMax;
-  const labelY = Math.max(12, y(first.price) + offset + (floor ? 13 : -7));
+  let labelY = Math.max(12, y(first.price) + offset + (floor ? 13 : -7));
+  // Step clear of the level labels in the left-hand column.
+  if (!anchorEnd && startX < avoidX) {
+    for (let i = 0; i < avoid.length && avoid.some((row) => Math.abs(row - labelY) < 13); i += 1) {
+      const row = avoid.find((value) => Math.abs(value - labelY) < 13);
+      labelY = floor || row < 26 ? row + 14 : row - 14;
+    }
+  }
   return (
     <g data-testid={floor ? 'swing-floor' : 'swing-ceiling'} opacity={line.intact === false ? 0.45 : 1}>
       <polyline fill="none" stroke={color} strokeWidth="1.4" strokeDasharray="1 4" strokeLinecap="round" points={coords}>
@@ -69,14 +76,15 @@ function RunLine({ line, x, y, firstTime, xMax, compact }) {
 
 export default function SwingHistoryOverlay({
   history, x, y, firstTime = -Infinity, xMax = Infinity, priceText = defaultPriceText, compact = false,
+  avoid = [], avoidX = -Infinity,
 }) {
   const swings = swingsInView(history, firstTime);
   if (!swings.length) return null;
   const size = compact ? 3.4 : 4.2;
   return (
     <g className="swing-history" data-testid="swing-history" aria-label={history.headline || 'Earlier swing highs and lows'}>
-      <RunLine line={history.floor} x={x} y={y} firstTime={firstTime} xMax={xMax} compact={compact} />
-      <RunLine line={history.ceiling} x={x} y={y} firstTime={firstTime} xMax={xMax} compact={compact} />
+      <RunLine line={history.floor} x={x} y={y} firstTime={firstTime} xMax={xMax} compact={compact} avoid={avoid} avoidX={avoidX} />
+      <RunLine line={history.ceiling} x={x} y={y} firstTime={firstTime} xMax={xMax} compact={compact} avoid={avoid} avoidX={avoidX} />
       {swings.map((swing) => {
         const cx = x(swing.ts);
         const low = swing.kind === 'low';

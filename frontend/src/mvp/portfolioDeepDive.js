@@ -1,49 +1,5 @@
-const finite = (value) => {
-  const parsed = Number(value);
-  return value === null || value === undefined || value === "" || !Number.isFinite(parsed) ? null : parsed;
-};
-
 export function chartCandles(payload) {
   return (Array.isArray(payload?.candles) ? payload.candles : []).map((bar) => Array.isArray(bar) ? bar : [bar?.timestamp, bar?.low, bar?.high, bar?.open, bar?.close, bar?.volume]).filter((candle) => Array.isArray(candle) && candle.length >= 6 && candle.slice(0, 6).every(Number.isFinite));
-}
-
-export function averageTrueRange(candles, period = 14) {
-  const rows = chartCandles({ candles });
-  if (!rows.length) return null;
-  const ranges = rows.map((bar, index) => {
-    const previous = rows[index - 1]?.[4] ?? bar[3];
-    return Math.max(bar[2], previous) - Math.min(bar[1], previous);
-  }).slice(-period);
-  return ranges.reduce((sum, range) => sum + range, 0) / ranges.length;
-}
-
-function zone(payload, key) {
-  const values = payload?.[key]?.zone;
-  return Array.isArray(values) && values.length >= 2 ? { low: finite(values[0]), high: finite(values[1]) } : null;
-}
-
-export function computeDeepDiveLevels({ holding, chart, mode = "intraday" }) {
-  const candles = chartCandles(chart);
-  const current = finite(holding?.price_usd ?? holding?.current_price) ?? finite(candles.at(-1)?.[4]);
-  const support = zone(chart, "lower_area");
-  const resistance = zone(chart, "upper_area");
-  const source = holding?.risk_levels || holding?.levels || {};
-  const atr = averageTrueRange(candles);
-  const stopSource = mode === "intraday" ? source.stop ?? source.stop_price : null;
-  const trimSource = mode === "intraday" ? source.trim ?? source.trim_price : null;
-  const stop = finite(stopSource) ?? (support && atr !== null ? support.low - atr : null);
-  const trim = finite(trimSource) ?? resistance?.high ?? null;
-  const entry = finite(holding?.average_entry_price ?? holding?.cost_basis?.average_price);
-  const risk = current !== null && stop !== null ? current - stop : null;
-  const reward = current !== null && trim !== null ? trim - current : null;
-  return { current, stop, trim, entry, atr, support, resistance, rewardRisk: risk > 0 && reward !== null ? reward / risk : null };
-}
-
-export function supportTouchCount(chart) {
-  const support = zone(chart, "lower_area");
-  const zones = chart?.multi_year_context?.major_historical_zones || [];
-  const match = zones.find((candidate) => candidate?.kind === "support" && support && Number(candidate.high) >= support.low && Number(candidate.low) <= support.high);
-  return finite(match?.touches);
 }
 
 function correlation(left, right) {

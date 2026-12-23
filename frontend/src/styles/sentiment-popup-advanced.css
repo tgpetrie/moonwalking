@@ -149,7 +149,8 @@
     --popup-padding: 1rem;
     --section-gap: 1rem;
     background:
-        linear-gradient(160deg, rgba(0, 0, 0, 0.92), rgba(6, 3, 10, 0.94) 55%, rgba(12, 6, 18, 0.9));
+        linear-gradient(160deg, rgba(0, 0, 0, 0.92), rgba(6, 3, 10, 0.94) 55%, rgba(12, 6, 18, 0.9)),
+        var(--surface-void); /* solid: the page behind must not show through the numbers */
     border: 1px solid var(--sentiment-border);
     border-radius: 0;
     box-shadow:
@@ -4164,4 +4165,33 @@ a.news-item-title:hover {
     .cp-tape-posture__columns {
         grid-template-columns: 1fr;
     }
+}
+
+/* Chart and playbook are two views of the one sheet. */
+.coin-sheet-tabs { display: flex; gap: 6px; margin: 12px 0; }
+.coin-sheet-tabs button {
+  flex: 0 1 auto; min-height: 40px; padding: 0 16px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+  color: color-mix(in srgb, var(--text-primary) 62%, transparent); background: transparent;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 13%, transparent); border-radius: var(--r-2);
+}
+.coin-sheet-tabs button[aria-selected="true"] { color: var(--text-primary); border-color: var(--bh-gain, #ffb347); background: color-mix(in srgb, var(--bh-gain, #ffb347) 9%, transparent); }
+.coin-sheet-tabs button:focus-visible { outline: 2px solid var(--bh-gain, #ffb347); outline-offset: 2px; }
+@media (max-width: 480px) { .coin-sheet-tabs button { flex: 1; padding: 0 8px; } }
+
+/* Phones: the sheet takes the whole screen and its header stays short. */
+@media (max-width: 480px) {
+  .sentiment-overlay:has(> .sentiment-popup[data-sentiment-symbol]) { padding: 0; }
+  .sentiment-popup[data-sentiment-symbol] { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  .sentiment-popup[data-sentiment-symbol] .popup-header { padding: 10px 12px; gap: 8px; }
+  .sentiment-popup[data-sentiment-symbol] .popup-header .header-left { padding-right: 44px; }
+  .sentiment-popup[data-sentiment-symbol] .popup-header .header-text p { display: none; }
+  .sentiment-popup[data-sentiment-symbol] .popup-header .header-right { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; width: 100%; }
+  .sentiment-popup[data-sentiment-symbol] .popup-header .header-right > .data-link-state { display: none; }
+  .sentiment-popup[data-sentiment-symbol] .popup-header .cp-identity__score { flex: 0 0 auto; min-width: 0; margin: 0; padding-inline: 8px; }
+  .sentiment-popup[data-sentiment-symbol] .popup-header .coinbase-trade-cta { flex: 1 1 0; width: auto; min-width: 0; min-height: 44px; padding: 6px; gap: 5px; font-size: 0.68rem; letter-spacing: 0; }
+  .sentiment-popup[data-sentiment-symbol] .coinbase-trade-cta > :first-child { flex: none; }
+  .sentiment-popup[data-sentiment-symbol] .coinbase-trade-cta > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sentiment-popup[data-sentiment-symbol] .popup-header .close-btn { position: absolute; top: 10px; right: 12px; }
+  .sentiment-popup[data-sentiment-symbol] .tab-content { padding-inline: 12px; }
+  .sentiment-popup[data-sentiment-symbol] .popup-footer { padding: 8px 12px; }
 }

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import React, { Suspense, lazy, useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { getBrowserTimeZone } from '../utils/browserTimeZone.js';
 import { useMarketHeat } from '../hooks/useMarketHeat';
 import { useData } from '../context/DataContext';
@@ -20,7 +20,11 @@ import ChartReadPanel from './ChartReadPanel.jsx';
 import CoinHeaderStrip from './CoinHeaderStrip.jsx';
 import PaperExecutionControls from './PaperExecutionControls.jsx';
 import RiskLevelsChart from './RiskLevelsChart.jsx';
+import { riskLevelsForPosition } from '../mvp/positionLevels.js';
 import '../styles/sentiment-popup-advanced.css';
+
+// Only a held coin needs it, so the live board never downloads it.
+const PositionPlaybook = lazy(() => import('../mvp/PositionPlaybook.jsx'));
 
 // The Coin Dossier chart opens on the multi-year cycle: PEAK → A → B → C → D → E,
 // the accumulation base and the upside targets are the first thing on screen.
@@ -37,6 +41,7 @@ const normalizeTab = (value) => {
   if (raw === 'pulse' || raw === 'market') return 'pulse';
   if (raw === 'levels' || raw === 'risk' || raw === 'sell') return 'levels';
   if (raw === 'intel' || raw === 'sources') return 'intel';
+  if (raw === 'playbook' || raw === 'position') return 'playbook';
   return 'coin';
 };
 
@@ -1183,7 +1188,7 @@ export function CoinDossierScore({ trigger, sentiment, ...inputs }) {
   );
 }
 
-const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', launchContext = null }) => {
+const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', launchContext = null, position = null }) => {
   const {
     error,
     refresh,
@@ -1241,7 +1246,9 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
   const [coinHistoryLoading, setCoinHistoryLoading] = useState(false);
   const [coinHistoryError, setCoinHistoryError] = useState(null);
 
-  const [riskLevels, setRiskLevels] = useState(null);
+  const [ownRiskLevels, setRiskLevels] = useState(null);
+  // A held coin shows its portfolio row's levels everywhere in this sheet.
+  const riskLevels = useMemo(() => riskLevelsForPosition(ownRiskLevels, position), [ownRiskLevels, position]);
   const [riskLevelsLoading, setRiskLevelsLoading] = useState(false);
   const [riskLevelsError, setRiskLevelsError] = useState(null);
 
@@ -2372,6 +2379,7 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
 
   if (!isOpen) return null;
 
+  const showPlaybook = Boolean(position) && activeTab === 'playbook';
   const dossierInputs = {
     change1m, change3m, ranking: coinLiveRanking,
     cycle: chartReads.cycle?.multi_year_context || swingChartRead?.multi_year_context,
@@ -2466,6 +2474,30 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
                 <div className="tab-empty tab-empty--compact">Choose a coin from the board to load its local state.</div>
               ) : (
                 <>
+                  {position ? (
+                    <div className="coin-sheet-tabs" role="tablist" aria-label={`${coinSymbol} views`}>
+                      {[['coin', 'Chart & read'], ['playbook', 'Position Playbook']].map(([key, name]) => {
+                        const selected = (activeTab === 'playbook') === (key === 'playbook');
+                        return (
+                          <button key={key} type="button" role="tab" id={`coin-sheet-tab-${key}`} aria-selected={selected}
+                            aria-controls="coin-sheet-view" tabIndex={selected ? 0 : -1} onClick={() => setActiveTab(key)}
+                            onKeyDown={(event) => {
+                              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                              const other = key === 'coin' ? 'playbook' : 'coin';
+                              setActiveTab(other);
+                              document.getElementById(`coin-sheet-tab-${other}`)?.focus();
+                            }}>{name}</button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+
+                  <div id="coin-sheet-view" {...(position && { role: 'tabpanel', 'aria-labelledby': `coin-sheet-tab-${showPlaybook ? 'playbook' : 'coin'}` })}>
+                  {showPlaybook ? (
+                    <Suspense fallback={<div className="risk-levels-loading">Loading your position…</div>}>
+                      <PositionPlaybook position={position} plan={ownRiskLevels?.plan} />
+                    </Suspense>
+                  ) : <>
                   <CoinDossierScore
                     {...dossierInputs}
                     trigger={simpleCoinRead.upgrade} sentiment={intelHero.detail}
@@ -2508,7 +2540,7 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
                         <RiskLevelsPanel
                           data={riskLevels}
                           loading={riskLevelsLoading}
-                          error={riskLevelsError}
+                          error={riskLevels?.plan?.from_position ? null : riskLevelsError}
                           compact
                           onOpen={() => setActiveTab('levels')}
                         />
@@ -2546,6 +2578,8 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
                       />
                     </div>
                   </section>
+                  </>}
+                  </div>
 
                   <details className="cp-evidence-drawer">
                     <summary>See the evidence</summary>
@@ -2710,7 +2744,7 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
                 <RiskLevelsPanel
                   data={riskLevels}
                   loading={riskLevelsLoading}
-                  error={riskLevelsError}
+                  error={riskLevels?.plan?.from_position ? null : riskLevelsError}
                   waveAnalysis={swingChartRead?.wave_analysis}
                 />
               )}

@@ -88,7 +88,6 @@
 }
 .mw-member-shell .mw-member-header { backdrop-filter: none; }
 .mw-member-shell :is(.mw-portfolio-command, .mw-panel--hero) { background: var(--cp-surface); }
-.mw-member-shell .mw-deep-dive,
 .mw-member-shell [role="dialog"] {
   max-width: 100vw;
   background: var(--cp-drawer);

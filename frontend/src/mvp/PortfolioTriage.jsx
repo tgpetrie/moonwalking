@@ -94,7 +94,7 @@ function RowDetails({ holding, read, onOpen }) {
         {note ? `${note} ` : ""}{levelPrice(stop) !== "—" ? "Dollars at risk is the drop to the stop level, or the whole position once price is under it. " : ""}
         Levels describe recent prices. They are not proven to predict anything.
       </p>
-      <button type="button" className="desk-focus" aria-label={`Focus ${holding.symbol}`} onClick={() => onOpen(holding.symbol)}>
+      <button type="button" className="desk-focus" aria-label={`Open ${holding.symbol} deep dive`} aria-haspopup="dialog" onClick={() => onOpen(holding.symbol)}>
         Open deep dive
       </button>
     </>

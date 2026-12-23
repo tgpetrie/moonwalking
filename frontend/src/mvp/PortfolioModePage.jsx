@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CoinOpen } from "./CoinDetail.jsx";
+import { CoinOpen, useCoinPositions, useOpenCoin } from "./CoinDetail.jsx";
 import { Telemetry, useDeskControls } from "./Desk.jsx";
 import CoinPositioning from "../components/CoinPositioning.jsx";
 import HoldingsBriefPanel from "./HoldingsBriefPanel.jsx";
@@ -23,7 +23,7 @@ import { consistentProximityState, portfolioRiskSummary } from "./portfolioRisk.
 import { dateTime, money, percent, signClass, unitPrice } from "./portfolioFormat.js";
 import { marketTrend } from "./postureResolver.js";
 import PortfolioTriage from "./PortfolioTriage.jsx";
-import PortfolioDeepDiveDrawer from "./PortfolioDeepDiveDrawer.jsx";
+import { portfolioTotals, revalue, withAllocation } from "./portfolioTotals.js";
 import { CleanZoneRadar } from "./PortfolioCockpitExtensions.jsx";
 
 const BACKGROUND_RETRY_MS = 20000;
@@ -56,13 +56,24 @@ function estimated24hPnl(holdings, summary) {
   return total;
 }
 
-function PortfolioPulseBar({ holdings, summary, marketContext }) {
+function TotalBreakdown({ totals }) {
+  const { coins, cash, unpriced, stale, staleCount } = totals;
+  return (
+    <small className="desk-total-parts">
+      Coins {money(coins)} + Cash {money(cash)}
+      {staleCount > 0 && ` · includes ${money(stale)} in ${staleCount} coin${staleCount === 1 ? "" : "s"} at an older price`}
+      {unpriced > 0 && ` · ${unpriced} unpriced coin${unpriced === 1 ? "" : "s"} not counted`}
+    </small>
+  );
+}
+
+function PortfolioPulseBar({ holdings, summary, total, marketContext }) {
   const risk = portfolioRiskSummary(holdings);
   const pnl24h = estimated24hPnl(holdings, summary);
   const regime = marketContext?.market_regime || marketContext?.regime || summary?.market_regime || "Market regime unavailable";
   return (
     <section className="mw-portfolio-pulse" aria-label="Portfolio pulse">
-      <article><span>Total portfolio value</span><strong>{money(summary.total_value_usd)}</strong></article>
+      <article><span>Total portfolio value</span><strong>{money(total)}</strong></article>
       <article><span>24h P&amp;L</span><strong className={pnl24h < 0 ? "is-negative" : "is-positive"}>{money(pnl24h)}</strong></article>
       <article><span>Value at risk to stop</span><strong>{money(risk.risk)}</strong><small>Known stop levels only</small></article>
       <article className="mw-portfolio-pulse__regime"><span>Market regime</span><strong>{typeof regime === "string" ? regime : regime.label ?? "Market regime unavailable"}</strong><small>BTC / ETH correlation {finiteOrNull(marketContext?.btc_eth_correlation)?.toFixed(2) ?? "unavailable"}</small></article>
@@ -622,7 +633,7 @@ export default function PortfolioModePage({ owner }) {
   const intelSummary = portfolio?.intel_summary || null;
   const intelAvailable = Boolean(portfolio?.intel_available);
   const market = marketContext?.data ?? marketContext;
-  const displayedHoldings = cryptoHoldings.map((holding) => {
+  const pricedHoldings = cryptoHoldings.map((holding) => {
     const plan = armedPlans[String(holding.symbol || "").toUpperCase()];
     const row = brief?.snapshot?.entries?.find(entry => entry.symbol === holding.symbol);
     const quote = market?.quotes?.[holding.symbol] ?? market?.latest_by_symbol?.[holding.symbol];
@@ -635,8 +646,7 @@ export default function PortfolioModePage({ owner }) {
     const priceStale = feedState ? feedState !== "LIVE"
       : Boolean(brief?.freshness?.price_feed_stale) || portfolio?.status === "stale";
     const merged = {
-      ...holding,
-      ...(livePrice !== null && { price_usd: livePrice }),
+      ...revalue(holding, livePrice),
       volume_24h_usd: holding.volume_24h_usd ?? quote?.volume_24h_usd,
       volume_24h: holding.volume_24h ?? quote?.volume_24h,
       briefEntry: row, tier: row?.tier ?? holding.tier,
@@ -654,23 +664,36 @@ export default function PortfolioModePage({ owner }) {
     merged.proximity_state = consistentProximityState(merged.reported_proximity_state, merged);
     return merged;
   });
-  const focusedHolding = displayedHoldings.find((holding) => String(holding.symbol || "").toUpperCase() === focusedSymbol) || null;
+  const totals = portfolioTotals(pricedHoldings, cashHoldings, summary);
+  const portfolioTotal = totals.known ? totals.total : null;
+  const displayedHoldings = withAllocation(pricedHoldings, totals.total);
+  const positions = new Map();
+  for (const holding of displayedHoldings) {
+    const symbol = String(holding.symbol || "").toUpperCase();
+    if (!positions.has(symbol)) positions.set(symbol, { ...holding, owner, portfolio_total_usd: portfolioTotal, cash_usd: totals.cash });
+  }
 
-  const openHolding = (symbol) => {
-    const normalized = String(symbol || "").trim().toUpperCase();
-    if (!normalized) return;
+  // One coin sheet for the whole page. Whatever opens it (mark, symbol, row or
+  // "Open deep dive"), a held coin is kept in ?focus= so it can be linked to.
+  const openCoin = useOpenCoin();
+  const shown = useRef(null);
+  const showCoin = useCoinPositions(positions, (symbol) => {
+    const next = symbol && positions.has(symbol) ? symbol : null;
+    shown.current = next;
+    if (next === focusedSymbol) return;
     const url = new URL(window.location.href);
-    if (focusedSymbol === normalized) return;
-    url.searchParams.set("focus", normalized);
+    if (next) url.searchParams.set("focus", next); else url.searchParams.delete("focus");
     window.history.pushState(window.history.state, "", url);
-    setFocusedSymbol(normalized);
-  };
-  const closeHolding = () => {
-    const url = new URL(window.location.href);
-    url.searchParams.delete("focus");
-    window.history.pushState(window.history.state, "", url);
-    setFocusedSymbol(null);
-  };
+    setFocusedSymbol(next);
+  });
+  const openHolding = (symbol) => openCoin?.(symbol, { source: "portfolio", symbol, tab: "playbook" });
+  // Deep links and Back/Forward: the address decides what is open.
+  const linked = focusedSymbol && positions.has(focusedSymbol) ? focusedSymbol : null;
+  useEffect(() => {
+    if (linked === shown.current) return;
+    shown.current = linked;
+    showCoin?.(linked, { source: "portfolio", symbol: linked, tab: "playbook" });
+  }, [linked, showCoin]);
 
   useEffect(() => {
     const syncFocus = () => setFocusedSymbol(new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
@@ -701,12 +724,13 @@ export default function PortfolioModePage({ owner }) {
   }
 
   return (
-    <div className={`desk mw-portfolio-mode${focusedHolding ? " has-focus" : ""}`}>
+    <div className="desk mw-portfolio-mode">
       <Telemetry controls={controls} onChange={setControls} market={marketContext} brief={brief} snapshot={portfolio}
         failing={Boolean(state.error && portfolio)} />
       <section className="desk-title">
         <div><h1>Portfolio Cockpit</h1>
-          <span>{money(summary.total_value_usd)} total · {cryptoHoldings.length} assets · View only</span>
+          <span>{money(portfolioTotal)} total · {cryptoHoldings.length} coins · View only</span>
+          {totals.known && <TotalBreakdown totals={totals} />}
         </div>
         <div className="mw-portfolio-command__refresh">
           <span>
@@ -726,16 +750,14 @@ export default function PortfolioModePage({ owner }) {
 
       {state.error ? <p className="mw-auth-feedback mw-auth-feedback--error">{state.error.error}</p> : null}
 
-      <HoldingsBriefPanel onBrief={setBrief} controls={controls} />
+      <HoldingsBriefPanel onBrief={setBrief} controls={controls} holdings={displayedHoldings} />
       <PortfolioTriage holdings={displayedHoldings} market={marketTrend(marketContext, cryptoHoldings)}
         onOpen={openHolding} focusedSymbol={focusedSymbol} />
       <CleanZoneRadar />
-      {focusedHolding && <PortfolioDeepDiveDrawer owner={owner} key={focusedHolding.symbol}
-        holding={{ ...focusedHolding, portfolio_total_usd: summary.total_value_usd, cash_usd: summary.cash_value_usd }} onClose={closeHolding} />}
       <details className="desk-more"><summary>Portfolio metrics, cost basis &amp; open orders</summary>
-      <PortfolioPulseBar holdings={displayedHoldings} summary={summary} marketContext={marketContext} />
+      <PortfolioPulseBar holdings={displayedHoldings} summary={summary} total={portfolioTotal} marketContext={marketContext} />
       <section className="mw-portfolio-summary" aria-label="Portfolio summary">
-        <article className="mw-panel mw-portfolio-stat"><span>Cash available</span><strong>{money(summary.cash_value_usd)}</strong><small>{cashHoldings.map((holding) => holding.symbol).join(" · ") || "No cash balance"}</small></article>
+        <article className="mw-panel mw-portfolio-stat"><span>Cash available</span><strong>{money(totals.cash)}</strong><small>{cashHoldings.map((holding) => holding.symbol).join(" · ") || "No cash balance"}</small></article>
         <article className="mw-panel mw-portfolio-stat"><span>Known unrealized P&amp;L</span><strong className={signClass(summary.known_unrealized_pnl_usd)}>{money(summary.known_unrealized_pnl_usd)}</strong><small>Only complete cost basis included</small></article>
         <article className="mw-panel mw-portfolio-stat"><span>Cost-basis coverage</span><strong>{percent(summary.cost_basis_coverage_pct)}</strong><small>{summary.open_order_count || 0} open orders</small></article>
       </section>
