@@ -18,6 +18,12 @@ describe("portfolio totals", () => {
     expect(revalue(row(), null)).toEqual(row());
   });
 
+  it("adds up profit from the repriced rows, not the older snapshot", () => {
+    const rows = [revalue({ quantity: 2, market_value_usd: 200, unrealized_pnl_usd: 40 }, 110), { market_value_usd: 50, unrealized_pnl_usd: -5 }, { market_value_usd: 9 }];
+    expect(portfolioTotals(rows, [], { known_unrealized_pnl_usd: 35 }).pnl).toBe(55);
+    expect(portfolioTotals([{ market_value_usd: 9 }]).pnl).toBeNull();
+  });
+
   it("never states a total when nothing could be valued", () => {
     expect(portfolioTotals([{ market_value_usd: null }]).known).toBe(false);
     expect(portfolioTotals([{ market_value_usd: null }], [], { cash_value_usd: 5 })).toMatchObject({ known: true, total: 5, unpriced: 1 });
@@ -39,6 +45,28 @@ describe("alert status", () => {
     expect(status({ kind: "trim_hit" }, row({ price_usd: 121, price_feed_stale: true }))).toBe("unpriced");
     expect(status({ kind: "sharp_drop" }, row())).toBe("live");
     expect(status({ kind: "sharp_drop", ts: now - 7200 }, row())).toBe("expired");
+  });
+
+  it("drops a near-level alert once the price has left it, even if the saved state lags", () => {
+    const lagging = (state, extra) => row({ reported_proximity_state: state, ...extra });
+    // Recovered to 110, well over support at 95-97.
+    expect(status({ kind: "near_stop" }, lagging("NEAR_STOP", { price_usd: 110 }))).toBe("moved");
+    expect(status({ kind: "near_trim" }, lagging("NEAR_TRIM", { price_usd: 110 }))).toBe("moved");
+    expect(status({ kind: "near_stop" }, lagging("NEAR_STOP", { price_usd: 90.3 }))).toBe("live");
+    expect(status({ kind: "near_trim" }, lagging("NEAR_TRIM", { price_usd: 119.8 }))).toBe("live");
+    // The watch's own fresh flag decides when it is there.
+    expect(status({ kind: "near_stop" }, row({ price_usd: 92, briefEntry: { near_stop: true } }))).toBe("live");
+    expect(status({ kind: "near_trim" }, lagging("NEAR_TRIM", { price_usd: 119.8, briefEntry: { near_trim: false } }))).toBe("moved");
+    expect(status({ kind: "near_stop" }, row({ price_usd: 96, briefEntry: { near_stop: true } }))).toBe("moved");
+  });
+
+  it("ends a halt alert when the pair trades again, and only then", () => {
+    const feed = (feed_state, extra) => row({ briefEntry: { feed_state }, ...extra });
+    expect(status({ kind: "pair_halted" }, feed("LIVE"))).toBe("resumed");
+    expect(status({ kind: "pair_halted" }, feed("PAIR_HALTED", { price_feed_stale: true }))).toBe("live");
+    // An offline page still holds the last LIVE reading; that proves nothing.
+    expect(status({ kind: "pair_halted" }, feed("LIVE", { price_feed_stale: true }))).toBe("live");
+    expect(status({ kind: "pair_halted", ts: now - 90000 }, feed("PAIR_HALTED"))).toBe("expired");
   });
 
   it("counts one alert per coin and kind, newest first", () => {

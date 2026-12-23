@@ -758,7 +758,7 @@ export default function PortfolioModePage({ owner }) {
       <PortfolioPulseBar holdings={displayedHoldings} summary={summary} total={portfolioTotal} marketContext={marketContext} />
       <section className="mw-portfolio-summary" aria-label="Portfolio summary">
         <article className="mw-panel mw-portfolio-stat"><span>Cash available</span><strong>{money(totals.cash)}</strong><small>{cashHoldings.map((holding) => holding.symbol).join(" · ") || "No cash balance"}</small></article>
-        <article className="mw-panel mw-portfolio-stat"><span>Known unrealized P&amp;L</span><strong className={signClass(summary.known_unrealized_pnl_usd)}>{money(summary.known_unrealized_pnl_usd)}</strong><small>Only complete cost basis included</small></article>
+        <article className="mw-panel mw-portfolio-stat"><span>Known unrealized P&amp;L</span><strong className={signClass(totals.pnl)}>{money(totals.pnl)}</strong><small>Only complete cost basis included</small></article>
         <article className="mw-panel mw-portfolio-stat"><span>Cost-basis coverage</span><strong>{percent(summary.cost_basis_coverage_pct)}</strong><small>{summary.open_order_count || 0} open orders</small></article>
       </section>
 
