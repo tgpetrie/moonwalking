@@ -76,9 +76,15 @@ export function postureFacts(holding) {
     ? ((price - support) / (resistance - support)) * 100 : num(raw.range_position_pct);
   const atrPct = num(holding?.briefEntry?.atr_pct ?? raw.volatility_pct);
   const atr = num(raw.atr) ?? (atrPct !== null && price !== null ? (price * atrPct) / 100 : null);
+  // No stop on file: one ATR under support is a stand-in, always labelled as an estimate.
+  const derivedStop = stop === null && levels.supportLow !== null && atr > 0 && levels.supportLow > atr
+    ? levels.supportLow - atr : null;
+  const reported = String(holding?.reported_proximity_state ?? "").toUpperCase();
+  const priceTrusted = price > 0 && !holding?.price_feed_stale
+    && !(reported === "STOP_HIT" && (stop === null || price > stop));
   const basisStatus = String(holding?.cost_basis?.status || "unavailable");
   return {
-    ...levels, marketValue, value, units, rewardRisk, resistance, rangePct, atr, atrPct, basisStatus,
+    ...levels, marketValue, value, units, rewardRisk, resistance, rangePct, atr, atrPct, basisStatus, derivedStop, priceTrusted,
     basisVerified: VERIFIED_BASIS.has(basisStatus),
   };
 }

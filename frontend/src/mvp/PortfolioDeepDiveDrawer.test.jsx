@@ -25,3 +25,23 @@ describe("PortfolioDeepDiveDrawer", () => {
     await waitFor(() => expect(fetchPortfolioChart).toHaveBeenCalledWith("AMP", "swing"));
   });
 });
+
+it("renders the server's catalyst object as text instead of crashing the page", async () => {
+  fetchPortfolioChart.mockResolvedValue({ ...chart, catalyst_sentiment: { status: "live", summary: { mentions_24h: 3, catalyst_tone: "mixed", catalysts: [], fear_greed: { value: 10, label: "Extreme Fear" } } } });
+  fetchCoinIntel.mockResolvedValue({});
+  render(<PortfolioDeepDiveDrawer holding={{ symbol: "QNT", price_usd: 120 }} onClose={() => {}} />);
+  expect(await screen.findByText("3 news or social mentions in 24h. Catalyst tone: mixed. Market mood: 10/100 (Extreme Fear).")).toBeInTheDocument();
+});
+
+it("shows the row's levels even when the chart cannot load", async () => {
+  fetchPortfolioChart.mockRejectedValue(new Error("Failed to fetch"));
+  fetchCoinIntel.mockRejectedValue(new Error("Failed to fetch"));
+  render(<PortfolioDeepDiveDrawer onClose={() => {}} holding={{ symbol: "AMP", quantity: 4500000, price_usd: 0.000445, market_value_usd: 2002.5,
+    levels: { support: 0.0004346, resistance: 0.0004818, atr: 0.00000491 } }} />);
+  expect(await screen.findByText(/price chart could not load/i)).toBeInTheDocument();
+  expect(screen.queryByText("Failed to fetch")).toBeNull();
+  expect(screen.getByText("Trim target")).toHaveTextContent("$0.0004818");
+  expect(screen.getByText("Estimated stop")).toHaveTextContent("$0.00042969");
+  expect(screen.getByRole("region", { name: "Trim at" })).toHaveTextContent("$0.0004818");
+  expect(screen.getByRole("region", { name: "Protect / stop at" })).toHaveTextContent("Estimate: support minus 1 ATR");
+});

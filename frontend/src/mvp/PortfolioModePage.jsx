@@ -629,9 +629,10 @@ export default function PortfolioModePage({ owner }) {
     const levels = holding.risk_levels ?? holding.levels ?? {};
     // The brief carries the live feed price its status was judged against;
     // show that one so the price and the status always agree.
-    const livePrice = row?.feed_state === "LIVE" ? finiteOrNull(row.price) : null;
+    const feedState = brief?.offline && row?.feed_state ? "OFFLINE" : row?.feed_state;
+    const livePrice = feedState === "LIVE" ? finiteOrNull(row.price) : null;
     // A coin with its own live price is fresh whatever the overall feed says.
-    const priceStale = row?.feed_state ? row.feed_state !== "LIVE"
+    const priceStale = feedState ? feedState !== "LIVE"
       : Boolean(brief?.freshness?.price_feed_stale) || portfolio?.status === "stale";
     const merged = {
       ...holding,
@@ -730,7 +731,7 @@ export default function PortfolioModePage({ owner }) {
         onOpen={openHolding} focusedSymbol={focusedSymbol} />
       <CleanZoneRadar />
       {focusedHolding && <PortfolioDeepDiveDrawer owner={owner} key={focusedHolding.symbol}
-        holding={{ ...focusedHolding, portfolio_total_usd: summary.total_value_usd }} onClose={closeHolding} />}
+        holding={{ ...focusedHolding, portfolio_total_usd: summary.total_value_usd, cash_usd: summary.cash_value_usd }} onClose={closeHolding} />}
       <details className="desk-more"><summary>Portfolio metrics, cost basis &amp; open orders</summary>
       <PortfolioPulseBar holdings={displayedHoldings} summary={summary} marketContext={marketContext} />
       <section className="mw-portfolio-summary" aria-label="Portfolio summary">

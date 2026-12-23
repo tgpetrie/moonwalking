@@ -73,7 +73,8 @@ function RowDetails({ holding, read, onOpen }) {
   const note = basisNote(facts);
   const stats = [
     ["Price / 24h", <>{unitPrice(price)} <span className={signClass(holding.price_change_24h_pct)}>{percent(holding.price_change_24h_pct, { signed: true })}</span></>],
-    ["Stop level", level(stop)],
+    ["Stop level", stop === null && facts.derivedStop !== null
+      ? `${level(facts.derivedStop)} · estimate: support minus 1 ATR` : level(stop)],
     ["Support zone", supportLow === null ? "Unavailable" : `${unitPrice(supportLow)} – ${unitPrice(supportHigh)}${away(supportHigh)}`],
     ["Trim target", level(trim)],
     ...(resistance !== null && resistance !== trim ? [["Resistance", level(resistance)]] : []),

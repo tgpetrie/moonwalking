@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchHoldingsBrief, PortfolioApiError, sendHoldingsBriefTest } from "./portfolioApi.js";
 import "./HoldingsBriefPanel.css";
 
 const REFRESH_MS = 8 * 1000;
+const OFFLINE_AFTER_MS = 60 * 1000;
 
 const TEST_RESULT = {
   sent: "Test message sent. Check Telegram.",
@@ -89,18 +90,23 @@ export default function HoldingsBriefPanel({ onBrief, controls }) {
   const [testState, setTestState] = useState(null);
   const [scope, setScope] = useState("all");
 
+  const lastLoaded = useRef(0);
   const load = useCallback(async () => {
     try {
       const payload = await fetchHoldingsBrief();
+      lastLoaded.current = Date.now();
       setBrief(payload);
       onBrief?.(payload);
       setError(null);
     } catch (err) {
-      onBrief?.(null);
       if (err instanceof PortfolioApiError && (err.status === 401 || err.status === 403)) {
+        onBrief?.(null);
         setHidden(true);
         return;
       }
+      // A failed refresh must not wipe levels already loaded. One missed poll
+      // changes nothing; after a minute its prices can no longer be called live.
+      if (Date.now() - lastLoaded.current > OFFLINE_AFTER_MS) onBrief?.((last) => last && { ...last, offline: true });
       setError(err?.message || "The holdings brief is unavailable.");
     }
   }, [onBrief]);
