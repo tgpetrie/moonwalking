@@ -1,3 +1,4 @@
+import { FULL_COVER_PCT, orderProtection } from "./orderProtection.js";
 import { consistentProximityState, deriveProximityState, normalizeRiskLevels } from "./portfolioRisk.js";
 
 // One plain-English posture per holding. Rules run strictly top-down, so bad
@@ -9,12 +10,14 @@ export const DUST_USD = 1;
 // A stop on a few dollars is still worth showing, but it must not outrank a
 // real position just because the whole few dollars are already below the stop.
 export const SMALL_POSITION_USD = 25;
+// Share of the portfolio at which having no stop at all is worth a line.
+export const LARGE_POSITION_PCT = 5;
 export const MIN_REWARD_RISK = 1.5;
 const RANGE_TOP_PCT = 90;
 const MARKET_DOWN_24H_PCT = -3;
 const MARKET_DOWN_1H_PCT = -1;
 
-const SORT = { SET_STOP: 10, SET_STOP_SMALL: 15, TRIM: 20, CHECK_DATA: 30, ACCUMULATE: 40, HOLD: 50, NO_MARKET: 60, DUST: 90 };
+const SORT = { SET_STOP: 10, SET_STOP_SMALL: 15, TRIM: 20, CHECK_DATA: 30, STOP_ARMED: 35, ACCUMULATE: 40, HOLD: 50, NO_MARKET: 60, DUST: 90 };
 const VERIFIED_BASIS = new Set(["complete", "manual", "blended"]);
 
 const num = (value) => {
@@ -98,6 +101,28 @@ function tripwireFor({ price, stop, trim }) {
   return parts.length ? `Watch ${parts.join(" or ")}` : null;
 }
 
+/** What Coinbase's own open orders change about a position pressing its stop. */
+function orderBrief({ known, stopPrice, passed, nearCoveredPct, nearStopPrice }, { breached, broke, gap }) {
+  if (passed.length) return `Your Coinbase stop at ${levelPrice(passed[0].stop_price)} was reached. Check whether it filled.`;
+  if (nearCoveredPct > 0) return `Your Coinbase stop at ${levelPrice(nearStopPrice)} covers only ${Math.floor(nearCoveredPct + 0.05)}% of this.`;
+  if (stopPrice !== null) return `Your Coinbase stop at ${levelPrice(stopPrice)} is far below this level.`;
+  if (known !== true) return null;
+  if (breached) return "Unprotected: price is under the stop level with no Coinbase stop open.";
+  if (broke) return "Unprotected: support has broken with no Coinbase stop open.";
+  return gap ? `Unprotected: ${gap} above the stop level with no Coinbase stop open.`
+    : "Unprotected: pressing the stop level with no Coinbase stop open.";
+}
+
+/** One short order note for rows whose posture does not already say it. */
+export function orderNote(holding, read) {
+  if (["DUST", "CHECK_DATA", "SET_STOP", "STOP_ARMED"].includes(read.posture)) return null;
+  const { price } = postureFacts(holding);
+  const { known, stops, stopPrice, coveredPct, passed } = orderProtection(holding, { price });
+  if (passed.length) return "Coinbase stop reached, check whether it filled";
+  if (stops.length) return `Coinbase stop ${levelPrice(stopPrice)} covers ${Math.floor(coveredPct + 0.05)}%`;
+  return known === true && num(holding.allocation_pct) >= LARGE_POSITION_PCT ? "No Coinbase stop open" : null;
+}
+
 export function resolvePosture(holding, { market = null } = {}) {
   const facts = postureFacts(holding);
   const { price, stop, trim, supportLow, supportHigh, value, units, rewardRisk, rangePct } = facts;
@@ -133,13 +158,21 @@ export function resolvePosture(holding, { market = null } = {}) {
 
   if (breached || state === "NEAR_STOP" || state === "BROKE_SUPPORT") {
     const small = value !== null && value < SMALL_POSITION_USD;
-    const brief = breached
+    const protection = orderProtection(holding, { price, level: stop ?? supportLow });
+    if (!protection.passed.length && protection.nearCoveredPct >= FULL_COVER_PCT) {
+      return result("STOP_ARMED", "armed", "Stop armed",
+        `Coinbase stop at ${levelPrice(protection.nearStopPrice)} covers ${Math.floor(protection.nearCoveredPct + 0.05)}%.`,
+        SORT.STOP_ARMED, { tripwire, dollarAtRisk: breached || stop === null ? value : toStop });
+    }
+    const brief = orderBrief(protection, {
+      breached, broke: state === "BROKE_SUPPORT", gap: stop === null ? null : gapPct(price, stop),
+    }) ?? (breached
       ? "Stop hit: price is under the stop level. Review your exit."
       : state === "BROKE_SUPPORT"
         ? stop === null ? "Support has broken and no stop level is set."
           : `Support has broken. The stop level is ${gapPct(price, stop)} below.`
         : stop === null ? "Price is pressing the stop level. Check your stop order."
-          : `Only ${gapPct(price, stop)} above the stop level. Check your stop order.`;
+          : `Only ${gapPct(price, stop)} above the stop level. Check your stop order.`);
     return result("SET_STOP", "hot", "Set stop", brief, small ? SORT.SET_STOP_SMALL : SORT.SET_STOP, {
       tripwire, dollarAtRisk: breached || stop === null ? value : toStop,
     });

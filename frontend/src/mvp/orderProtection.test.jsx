@@ -1,0 +1,100 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import LevelPlaybook from "./LevelPlaybook.jsx";
+import { orderLines } from "./orderProtection.js";
+import { orderNote, resolvePosture, sortByPosture } from "./postureResolver.js";
+
+vi.mock("./levelPlaybook.js", async (original) => ({ ...(await original()), loadProductRules: async () => ({}) }));
+
+const stop = (overrides = {}) => ({
+  side: "SELL", order_type: "stop_limit", stop_price: 89.5, limit_price: 89, covered_pct_of_holding: 100,
+  protects_downside: true, stop_triggered: false, pending_cancel: false, ...overrides,
+});
+// Level stop 90, support 95-98, trim 120; price 90.4 is pressing the stop.
+const coin = (open_orders = [], overrides = {}) => ({
+  symbol: "SOL", quantity: 10, price_usd: 90.4, market_value_usd: 904, allocation_pct: 10,
+  cost_basis: { status: "complete", average_price: 80 },
+  risk_levels: { stop: 90, support_low: 95, support_high: 98, trim: 120, hourly_atr: 1 },
+  orders_known: true, open_orders, ...overrides,
+});
+const read = (...args) => resolvePosture(coin(...args), { market: "ok" });
+
+describe("posture with Coinbase orders", () => {
+  it("is calm once a resting stop covers the position", () => {
+    expect(read([stop()])).toMatchObject({ posture: "STOP_ARMED", tempTone: "armed", brief: "Coinbase stop at $89.50 covers 100%." });
+    expect(read([stop({ covered_pct_of_holding: 60 }), stop({ stop_price: 88, covered_pct_of_holding: 40 })]))
+      .toMatchObject({ posture: "STOP_ARMED", brief: "Coinbase stop at $88.00 covers 100%." });
+  });
+
+  it.each([
+    ["no order", [], /^Unprotected: 0\.4% above the stop level/],
+    ["a trim order only", [stop({ order_type: "limit", stop_price: null, limit_price: 120, protects_downside: false })], /^Unprotected/],
+    ["half covered", [stop({ covered_pct_of_holding: 50.1 })], /covers only 50% of this/],
+    ["a stop far under the level", [stop({ stop_price: 40 })], /\$40\.00 is far below this level/],
+    ["a stop price has already passed", [stop({ stop_price: 90.5 })], /was reached. Check whether it filled/],
+    ["a triggered, unfilled stop", [stop({ stop_triggered: true, protects_downside: false })], /was reached/],
+    ["a stop being cancelled", [stop({ pending_cancel: true, protects_downside: false })], /^Unprotected/],
+  ])("stays urgent with %s", (_name, orders, brief) => {
+    const result = read(orders);
+    expect(result).toMatchObject({ posture: "SET_STOP", tempTone: "hot" });
+    expect(result.brief).toMatch(brief);
+    expect(result.brief.split(/\s+/).length).toBeLessThanOrEqual(14);
+  });
+
+  it("never says unprotected when the orders could not be read", () => {
+    for (const orders_known of [false, undefined]) {
+      const result = read([], { orders_known });
+      expect(result.posture).toBe("SET_STOP");
+      expect(result.brief).toMatch(/Check your stop order/);
+      expect(result.brief).not.toMatch(/unprotected/i);
+    }
+  });
+
+  it("does not trust an armed stop on a stale price", () => {
+    expect(read([stop()], { price_feed_stale: true }).posture).toBe("CHECK_DATA");
+  });
+
+  it("keeps every unprotected brief short", () => {
+    for (const extra of [{ price_usd: 85 }, { price_usd: 94, proximity_state: "BROKE_SUPPORT" }]) {
+      const { posture, brief } = read([], extra);
+      expect(posture).toBe("SET_STOP");
+      expect(brief).toMatch(/^Unprotected/);
+      expect(brief.split(/\s+/).length).toBeLessThanOrEqual(14);
+    }
+  });
+
+  it("sorts an armed position below an unprotected one and above a calm one", () => {
+    const rows = [coin([], { symbol: "CALM", price_usd: 108 }), coin([stop()], { symbol: "ARMED" }), coin([], { symbol: "BARE" })]
+      .map((holding) => ({ holding, read: resolvePosture(holding) }));
+    expect(sortByPosture(rows).map((row) => row.holding.symbol)).toEqual(["BARE", "ARMED", "CALM"]);
+  });
+
+  it("notes a stop, or a large position without one, on calm rows", () => {
+    const note = (orders, extra) => {
+      const holding = coin(orders, { price_usd: 108, ...extra });
+      return orderNote(holding, resolvePosture(holding));
+    };
+    expect(note([stop({ covered_pct_of_holding: 50.1 })])).toBe("Coinbase stop $89.50 covers 50%");
+    expect(note([])).toBe("No Coinbase stop open");
+    expect(note([], { allocation_pct: 1 })).toBeNull();
+    expect(note([], { orders_known: false })).toBeNull();
+  });
+});
+
+describe("order lines", () => {
+  it("shows a bracket as both a stop and a target", () => {
+    expect(orderLines(coin([stop({ order_type: "bracket", limit_price: 130 })])))
+      .toMatchObject({ stops: ["Stop $89.50 · covers 100%"], trims: ["Sell at $130.00 · covers 100%"] });
+  });
+
+  it("puts resting orders on the matching playbook card", async () => {
+    render(<LevelPlaybook holding={coin([stop({ covered_pct_of_holding: 50.1 })])} owner="alpha" />);
+    expect(await screen.findByRole("region", { name: "Protect / stop at" })).toHaveTextContent("Open on CoinbaseStop $89.50, limit $89.00 · covers 50%");
+    expect(screen.getByRole("region", { name: "Trim at" })).toHaveTextContent("Open on CoinbaseNone open");
+  });
+
+  it("says so when orders could not be checked, and nothing when none were sent", () => {
+    expect(orderLines(coin([], { orders_known: false })).empty).toBe("Could not be checked");
+    expect(orderLines({ symbol: "SOL" }).empty).toBeNull();
+  });
+});

@@ -4,12 +4,14 @@ import { CoinMark } from "./Desk.jsx";
 import { useCoinIconMap } from "../utils/coinIcons.js";
 import { dateTime, money, percent, signClass, unitPrice } from "./portfolioFormat.js";
 import { deriveProximityState, normalizeRiskLevels, selectionTotal } from "./portfolioRisk.js";
-import { levelPrice, postureFacts, resolvePosture, sortByPosture } from "./postureResolver.js";
+import { orderLines } from "./orderProtection.js";
+import { levelPrice, orderNote, postureFacts, resolvePosture, sortByPosture } from "./postureResolver.js";
 import "../styles/portfolio-triage.css";
 
 const BUCKETS = [
   { key: "all", label: "All", has: () => true },
   { key: "protect", label: "Protect / Set Stop", tone: "hot", has: (p) => p === "SET_STOP" },
+  { key: "armed", label: "Stop Armed", tone: "armed", has: (p) => p === "STOP_ARMED", optional: true },
   { key: "trim", label: "Trim Zone", tone: "warm", has: (p) => p === "TRIM" || p === "REVIEW_RESISTANCE" },
   { key: "accumulate", label: "Accumulate", tone: "cool", has: (p) => p === "ACCUMULATE" },
   { key: "hold", label: "Hold", tone: "neutral", has: (p) => p === "HOLD" },
@@ -71,6 +73,8 @@ function RowDetails({ holding, read, onOpen }) {
   const structure = state === "BROKE_SUPPORT" ? "Below support: do not add"
     : state.charAt(0) + state.slice(1).toLowerCase().replaceAll("_", " ");
   const note = basisNote(facts);
+  const orders = orderLines(holding);
+  const resting = [...orders.stops, ...orders.trims];
   const stats = [
     ["Price / 24h", <>{unitPrice(price)} <span className={signClass(holding.price_change_24h_pct)}>{percent(holding.price_change_24h_pct, { signed: true })}</span></>],
     ["Stop level", stop === null && facts.derivedStop !== null
@@ -81,6 +85,10 @@ function RowDetails({ holding, read, onOpen }) {
     ["Reward vs risk", trusted && facts.rewardRisk !== null ? `${facts.rewardRisk.toFixed(1)}x` : "Unavailable"],
     ["Typical swing (ATR)", facts.atr === null ? "Unavailable" : `${unitPrice(facts.atr)}${facts.atrPct === null ? "" : ` · ${percent(facts.atrPct)}`}`],
     ["Dollars at risk", read.dollarAtRisk === null ? "Unavailable" : money(read.dollarAtRisk)],
+    ...(orders.empty === null ? [] : [["Open Coinbase orders", resting.length
+      ? <>{resting.map((line, index) => <span className="triage-order" key={index}>{line}</span>)}
+        {orders.partial && <span className="triage-order">Some orders could not be checked</span>}</>
+      : orders.empty]]),
     ["Structure", trusted ? structure : "Not judged until data is fresh"],
     ["Unrealized result", facts.basisVerified && holding.unrealized_pnl_usd != null
       ? <span className={signClass(holding.unrealized_pnl_usd)}>{money(holding.unrealized_pnl_usd)}</span> : "Unknown"],
@@ -104,6 +112,7 @@ function RowDetails({ holding, read, onOpen }) {
 function TriageRow({ holding, read, icon, checked, onSelect, open, onToggle, onOpen, focused }) {
   const detailsId = useId();
   const { price, armed } = normalizeRiskLevels(holding);
+  const orders = orderNote(holding, read);
   return (
     <Fragment>
       <tr role="row" className="triage-row" data-tone={read.tempTone} data-posture={read.posture} data-checked={checked}
@@ -133,6 +142,7 @@ function TriageRow({ holding, read, icon, checked, onSelect, open, onToggle, onO
               title="These levels could not be recalculated this cycle and are carried over">
               {read.tripwire ? " · " : ""}levels from {holding.levels_stale_as_of ? dateTime(holding.levels_stale_as_of * 1000) : "an earlier brief"}</span>}
             {armed && `${read.tripwire ? " · " : ""}Paper armed`}
+            {orders && <span className="triage-orders">{orders}</span>}
           </small>
         </td>
         <td role="cell" className="triage-range"><RangeTrack holding={holding} /></td>

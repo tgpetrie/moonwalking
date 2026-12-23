@@ -7,6 +7,7 @@
 }
 .triage [data-tone="hot"] { --tone: var(--danger); }
 .triage [data-tone="warm"] { --tone: var(--caution); }
+.triage [data-tone="armed"] { --tone: var(--status-ok); }
 .triage [data-tone="cool"] { --tone: var(--status-ok); }
 .triage :is([data-tone="neutral"], [data-tone="muted"]) { --tone: var(--white-35); }
 
@@ -39,6 +40,8 @@
 .triage-row[aria-current="true"] { box-shadow: inset 0 0 0 1px var(--mw-signal); }
 .triage-row small { display: block; margin-top: 2px; color: var(--mw-muted); font-size: 11px; font-weight: 500; line-height: 1.3; }
 .triage-row small .desk-stale-levels { color: var(--mw-signal); }
+.triage-row small .triage-orders { display: block; }
+.triage-order { display: block; overflow-wrap: anywhere; }
 .triage-asset > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .triage-asset > div > div { min-width: 0; font-weight: 700; }
 .triage .desk-coin { width: 26px; height: 26px; }
