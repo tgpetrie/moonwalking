@@ -14,7 +14,7 @@ const RANGE_TOP_PCT = 90;
 const MARKET_DOWN_24H_PCT = -3;
 const MARKET_DOWN_1H_PCT = -1;
 
-const SORT = { SET_STOP: 10, SET_STOP_SMALL: 15, TRIM: 20, CHECK_DATA: 30, ACCUMULATE: 40, HOLD: 50, DUST: 90 };
+const SORT = { SET_STOP: 10, SET_STOP_SMALL: 15, TRIM: 20, CHECK_DATA: 30, ACCUMULATE: 40, HOLD: 50, NO_MARKET: 60, DUST: 90 };
 const VERIFIED_BASIS = new Set(["complete", "manual", "blended"]);
 
 const num = (value) => {
@@ -106,7 +106,12 @@ export function resolvePosture(holding, { market = null } = {}) {
   // Bad data: say so and stop. No tripwire either, since it cannot be judged.
   const check = (brief) => result("CHECK_DATA", "muted", "Check data", brief, SORT.CHECK_DATA);
   const reported = String(holding?.reported_proximity_state ?? holding?.proximity_state ?? "").toUpperCase();
-  if (price === null || price <= 0) return check("No live price. Check this coin on Coinbase.");
+  if (price === null || price <= 0) {
+    // No price and no levels means nothing trades here, usually a delisted coin.
+    // It cannot be acted on, so it must not push real positions down the page.
+    const noMarket = stop === null && trim === null && supportLow === null;
+    return { ...check("No live price. Check this coin on Coinbase."), ...(noMarket && { sortRank: SORT.NO_MARKET }) };
+  }
   if (holding?.price_feed_stale) return check("Price feed is stale. Wait for a fresh price before acting.");
   if (reported === "STOP_HIT" && (stop === null || price > stop)) {
     return check("Stop signal and live price disagree. Check before acting.");
@@ -165,6 +170,8 @@ export function resolvePosture(holding, { market = null } = {}) {
   }
 
   if (stop === null && trim === null && supportLow === null) return hold("No price levels yet, so nothing to act on.");
+  // Levels load after the holdings do, so never call a coin calm without its stop.
+  if (stop === null) return hold("No stop level yet, so downside is not checked.");
   if (nearTop) return hold("Close to the trim level. No trigger yet.");
   if (state === "TESTING_SUPPORT") return hold("Just above support. No trigger yet.");
   return hold("Between levels. Nothing to do right now.");

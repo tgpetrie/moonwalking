@@ -131,9 +131,23 @@ describe("resolvePosture precedence", () => {
   });
 });
 
+it("does not call a coin calm before its stop level is known", () => {
+  const result = resolvePosture({ symbol: "SOL", quantity: 1, price_usd: 108, market_value_usd: 108, levels: { support: 95, resistance: 120 } }, { market: "ok" });
+  expect(result).toMatchObject({ posture: "HOLD", brief: "No stop level yet, so downside is not checked." });
+});
+
 describe("sortByPosture", () => {
   const order = (...holdings) => sortByPosture(holdings.map((holding) => ({ holding, read: resolvePosture(holding, ok) })))
     .map((row) => row.holding.symbol);
+
+  it("sorts coins with no market below real positions, but not a priced-out coin that has levels", () => {
+    const gone = { price_usd: null, market_value_usd: null };
+    expect(order(
+      coin({ symbol: "DELISTED", ...gone, levels: {}, risk_levels: {}, briefEntry: null }),
+      coin({ symbol: "CALM" }),
+      coin({ symbol: "BLIP", ...gone }),
+    )).toEqual(["BLIP", "CALM", "DELISTED"]);
+  });
 
   it("ranks a $1,000 position near its stop above a breached $5 balance and a calm $3,000 hold", () => {
     expect(order(
