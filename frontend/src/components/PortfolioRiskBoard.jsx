@@ -14,6 +14,8 @@ import "../styles/portfolio-risk-board.css";
 
 const money = (value) => value == null ? "Unavailable" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const price = (value) => value == null ? "Unavailable" : formatPrice(value, { fallback: "Unavailable" });
+// Mirrors entry_signal_intelligence.STRONG_REWARD_RISK.
+const STRONG_REWARD_RISK = 2.0;
 const cadence = deriveDashboardCadence(import.meta.env).PUBLISH_BANNER_MS;
 // The board can take half a minute to build (portfolio read plus candle history
 // per coin), so keep the last good answer for this tab and show it at once.
@@ -108,7 +110,47 @@ export function rangeWords(position) {
   return `${position.toFixed(0)}% of the way from floor to ceiling`;
 }
 
+// The one-line "worth looking?" read for a collapsed card. Downside warnings on
+// a coin come first; then the entry read. These describe the measured levels;
+// they are not orders or instructions.
+export function cardVerdict(row) {
+  const plan = row.plan || {};
+  const entry = row.entry || {};
+  const signal = entry.entry_signal || {};
+  const rr = entry.target_reference?.reward_risk_ratio;
+  if (!plan.available) return { tone: "muted", word: "No read", reason: row.price_usd == null ? "No price" : "Not enough history" };
+  if (row.trigger_breached) return { tone: "negative", word: "Check now", reason: "Below the stop line" };
+  if (row.status === "high") return { tone: "negative", word: "Check now", reason: (plan.market_structure?.range_position_pct ?? 1) <= 0 ? "Below support" : "Warning signs" };
+  if (entry.available) {
+    const clean = rr != null && rr >= STRONG_REWARD_RISK;
+    if ((signal.status === "breakout" || signal.status === "entry_watch") && clean) return { tone: "positive", word: "Worth a look", reason: "Clean R:R" };
+    if (signal.status === "entry_watch") return { tone: "caution", word: "Watch", reason: "Near support" };
+    if (signal.status === "breakout") return { tone: "caution", word: "Watch", reason: "Breakout forming" };
+    if (signal.status === "pullback") return { tone: "caution", word: "Watch", reason: "Pulling back" };
+  }
+  if (row.status === "watch") return { tone: "caution", word: "Watch", reason: "Some warning signs" };
+  if (!entry.available) return { tone: "muted", word: "Skip", reason: "No entry read" };
+  if (signal.status === "invalidated") return { tone: "muted", word: "Skip", reason: "Below support" };
+  if (signal.status === "extended") return { tone: "muted", word: "Skip", reason: signal.label === "Too extended" ? "Too extended" : "Poor R:R" };
+  return { tone: "muted", word: "Skip", reason: "No clean entry" };
+}
+
+function rewardWords(signal, target) {
+  if (signal.status === "invalidated") return "No clean entry";
+  const rr = target.reward_risk_ratio;
+  if (rr == null) return "No ceiling to measure against";
+  const quality = rr >= STRONG_REWARD_RISK ? "Clean" : rr < 1 ? "Poor" : "Thin";
+  return `${quality} · ${rr}x to ${price(target.first_resistance)}`;
+}
+
+function stopWords(row) {
+  if (row.trigger_breached) return "Below the stop line";
+  if (row.distance_to_stop_pct == null) return "Stop unavailable";
+  return `Stop ${Math.abs(row.distance_to_stop_pct).toFixed(1)}% down`;
+}
+
 export function RiskLevelCard({ row, source, iconUrl }) {
+  const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const cardRef = useRef(null);
   // Expanding moves the card onto its own full-width row, so bring it back into view.
@@ -135,8 +177,10 @@ export function RiskLevelCard({ row, source, iconUrl }) {
     ? "Drop to the stop line (set from volatility)"
     : "Drop to the stop line";
   const riskWords = RISK_WORDS[plan.available ? row.status : "unavailable"] || RISK_WORDS.unavailable;
+  const verdict = cardVerdict(row);
+  const detailsId = `risk-details-${row.product_id || row.symbol}`;
   return (
-    <article ref={cardRef} className={`mw-panel prb-card prb-card--${row.status}${expanded ? " prb-card--expanded" : ""}`} aria-label={`${row.symbol} risk levels`}>
+    <article ref={cardRef} className={`mw-panel prb-card prb-card--${row.status}${open ? " prb-card--open" : ""}${expanded ? " prb-card--expanded" : ""}`} aria-label={`${row.symbol} risk levels`}>
       <div className="prb-card__body">
       <div className="prb-card__heading">
         <div className="prb-card__title">
@@ -155,10 +199,19 @@ export function RiskLevelCard({ row, source, iconUrl }) {
             ? <span className="prb-price prb-price--missing">Price unavailable</span>
             : <span className="prb-price">{price(row.price_usd)}</span>}
         </div>
-        <div className="prb-chips">
-          <span className={`prb-chip prb-chip--${row.status}`} title={plan.available ? signal.label : undefined} aria-label={`Downside risk: ${riskWords.chip}`}>{riskWords.chip}</span>
-          <span className={`prb-chip prb-chip--tone-${entryTone}`} aria-label={`Entry read: ${entryLabel}`}><span className="prb-chip__kind">Entry: </span><span>{entryLabel}</span></span>
-        </div>
+        <span className={`prb-verdict prb-verdict--${verdict.tone}`} aria-label={`Verdict: ${verdict.word}, ${verdict.reason}`}><b>{verdict.word}</b> · {verdict.reason}</span>
+      </div>
+      <div className="prb-card__line">
+        <span>{plan.available ? stopWords(row) : (plan.reason || "Not enough history yet.")}</span>
+        {source === "portfolio" && row.market_value_usd != null && <span>{money(row.market_value_usd)} held</span>}
+        <button type="button" className="prb-more" aria-expanded={open} aria-controls={detailsId} onClick={() => { setOpen(!open); if (open) setExpanded(false); }}>
+          {open ? "Less" : "Details"}
+        </button>
+      </div>
+      {open && <div id={detailsId} className="prb-details">
+      <div className="prb-chips">
+        <span className={`prb-chip prb-chip--${row.status}`} title={plan.available ? signal.label : undefined} aria-label={`Downside risk: ${riskWords.chip}`}>{riskWords.chip}</span>
+        <span className={`prb-chip prb-chip--tone-${entryTone}`} aria-label={`Entry read: ${entryLabel}`}><span className="prb-chip__kind">Entry: </span><span>{entryLabel}</span></span>
       </div>
       <p className="prb-position">{source === "portfolio"
         ? `${row.quantity == null ? "Unknown quantity" : row.quantity.toLocaleString(undefined, { maximumFractionDigits: 8 }) + " held"} · ${money(row.market_value_usd)}`
@@ -184,10 +237,10 @@ export function RiskLevelCard({ row, source, iconUrl }) {
           {entry.available ? <>
             <p className="prb-reason">{entrySignal.reasons?.[0] || entrySignal.action || "No entry pattern in the measured levels."}</p>
             <dl className="prb-distances">
-              <div><dt>{hasZone ? zone.label : "Watch zone"}</dt><dd>{hasZone ? `${price(zone.low)} to ${price(zone.high)}` : "No honest entry band here"}</dd></div>
-              <div><dt>Invalidation</dt><dd>{invalidation.price == null ? "Unavailable" : invalidation.distance_pct == null ? price(invalidation.price) : `${price(invalidation.price)} · ${Math.abs(invalidation.distance_pct).toFixed(1)}% ${invalidation.distance_pct >= 0 ? "above" : "under"} price`}</dd></div>
-              <div><dt>Reward to risk</dt><dd>{entrySignal.status === "invalidated" ? "Withheld — entry invalidated" : target.reward_risk_ratio == null ? "No overhead reference to measure" : `${target.reward_risk_ratio}x to ${price(target.first_resistance)}`}</dd></div>
-              <div><dt>Entry evidence</dt><dd>{`${entrySignal.score ?? 0} of 10 declared cues`}</dd></div>
+              <div><dt>{hasZone ? zone.label : "Entry zone"}</dt><dd>{hasZone ? `${price(zone.low)} to ${price(zone.high)}` : "No clean entry zone"}</dd></div>
+              <div><dt>Setup fails at</dt><dd>{invalidation.price == null ? "Unavailable" : invalidation.distance_pct == null ? price(invalidation.price) : `${price(invalidation.price)} · ${Math.abs(invalidation.distance_pct).toFixed(1)}% ${invalidation.distance_pct >= 0 ? "above" : "under"} price`}</dd></div>
+              <div><dt>Reward vs risk</dt><dd>{rewardWords(entrySignal, target)}</dd></div>
+              <div><dt>Entry signs</dt><dd>{`${entrySignal.score ?? 0} of 10`}</dd></div>
             </dl>
             <p className="prb-entry-note">{entrySignal.action}</p>
           </> : <p className="prb-unavailable">{entry.reason || "Not enough history for an entry read yet."}</p>}
@@ -196,8 +249,9 @@ export function RiskLevelCard({ row, source, iconUrl }) {
           {expanded ? "Hide chart" : "Explore levels"}
         </button>
       </> : <p className="prb-unavailable">{plan.reason || "Not enough history yet."}</p>}
+      </div>}
       </div>
-      {plan.available && expanded && <div id={`risk-chart-${row.product_id}`} className="prb-expanded"><RiskLevelsChart plan={plan} entry={entry} /></div>}
+      {plan.available && open && expanded && <div id={`risk-chart-${row.product_id}`} className="prb-expanded"><RiskLevelsChart plan={plan} entry={entry} /></div>}
     </article>
   );
 }

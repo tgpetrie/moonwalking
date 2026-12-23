@@ -85,3 +85,27 @@
 @keyframes prb-pulse { 50% { opacity: .3; } }
 @keyframes prb-shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .prb-update--busy::before, .prb-card--skeleton span { animation: none; } }
+
+/* Collapsed card: coin, price, one-line verdict, stop distance, Details. */
+.prb-card { padding: 14px 16px; }
+.prb-card--open { padding: 20px; }
+.prb-card .prb-card__heading { align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.prb-card .prb-card__title { flex-wrap: nowrap; white-space: nowrap; }
+.prb-card h3 { margin: 0; }
+.prb-price { font-size: 1.05rem; }
+.prb-verdict { font-size: .74rem; white-space: nowrap; padding: 5px 9px; border-radius: var(--r-1, 4px); background: #ffffff0a; color: #c5bfce; }
+.prb-verdict b { font-weight: 700; }
+.prb-verdict--positive { color: #a5d0c4; background: #84b7a914; }
+.prb-verdict--caution { color: #e9c991; background: #dfba7714; }
+.prb-verdict--negative { color: #f4a7ae; background: #e7959c14; }
+.prb-verdict--muted { color: #a29bb0; }
+.prb-card__line { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: .78rem; color: #b6afc4; font-variant-numeric: tabular-nums; }
+.prb-more { margin-left: auto; padding: 4px 8px; border: 1px solid #ffffff1f; border-radius: var(--r-1, 4px); background: transparent; color: #d9d2e4; font: inherit; font-size: .74rem; cursor: pointer; }
+.prb-more:hover { border-color: #b9a0ff80; color: #fff; }
+.prb-more:focus-visible { outline: 2px solid #b9a0ff; outline-offset: 2px; }
+.prb-details { margin-top: 14px; border-top: 1px solid #ffffff12; padding-top: 12px; }
+.prb-details .prb-chips { flex-direction: row; flex-wrap: wrap; align-items: flex-start; }
+@media (max-width: 520px) {
+  .prb-card .prb-card__heading { flex-direction: row; flex-wrap: wrap; }
+  .prb-verdict { white-space: normal; }
+}
