@@ -1,0 +1,187 @@
+import { describe, expect, it } from "vitest";
+import { levelPrice, marketTrend, postureFacts, resolvePosture, sortByPosture } from "./postureResolver.js";
+
+// Stop 90, support 95-98, trim 120. Mid-range at 108.
+const coin = (overrides = {}) => ({
+  symbol: "SOL",
+  quantity: 10,
+  price_usd: 108,
+  market_value_usd: 1080,
+  cost_basis: { status: "complete", average_price: 80 },
+  risk_levels: { stop: 90, support_low: 95, support_high: 98, trim: 120, hourly_atr: 1 },
+  ...overrides,
+});
+const ok = { market: "ok" };
+const read = (overrides, context = ok) => resolvePosture(coin(overrides), context);
+
+describe("resolvePosture precedence", () => {
+  it("folds only priced sub-dollar holdings into dust, before anything else", () => {
+    expect(read({ market_value_usd: 0.99, price_usd: 80 }).posture).toBe("DUST");
+    expect(read({ market_value_usd: 0.5, price_feed_stale: true }).posture).toBe("DUST");
+    expect(read({ market_value_usd: 1 }).posture).not.toBe("DUST");
+    expect(read({ market_value_usd: null, price_usd: null }).posture).toBe("CHECK_DATA");
+  });
+
+  it.each([
+    ["no price", { price_usd: null }],
+    ["zero price", { price_usd: 0 }],
+    ["stale feed below the stop", { price_usd: 80, price_feed_stale: true }],
+    ["stale feed at the trim", { price_usd: 125, price_feed_stale: true }],
+    ["stale feed in support", { price_usd: 96, price_feed_stale: true }],
+    ["STOP_HIT above the stop", { price_usd: 96, proximity_state: "STOP_HIT" }],
+    ["reported STOP_HIT already corrected for display", { proximity_state: "ABOVE_SUPPORT", reported_proximity_state: "STOP_HIT" }],
+    ["STOP_HIT with no stop to compare", { proximity_state: "STOP_HIT", risk_levels: { trim: 120 } }],
+  ])("never turns bad data into a trade call: %s", (_name, overrides) => {
+    const result = read(overrides);
+    expect(result).toMatchObject({ posture: "CHECK_DATA", tempTone: "muted", tripwire: null, dollarAtRisk: null });
+    expect(result.brief).not.toMatch(/stop hit/i);
+  });
+
+  it("puts the whole position at risk once the stop is breached", () => {
+    expect(read({ price_usd: 89, market_value_usd: 890 })).toMatchObject({ posture: "SET_STOP", tempTone: "hot", dollarAtRisk: 890 });
+    expect(read({ price_usd: 90, market_value_usd: 900 }).dollarAtRisk).toBe(900);
+  });
+
+  it("counts only the distance to the stop while price is above it", () => {
+    const near = read({ price_usd: 90.4, market_value_usd: 904 });
+    expect(near.posture).toBe("SET_STOP");
+    expect(near.dollarAtRisk).toBeCloseTo(4);
+    expect(read({ price_usd: 94, market_value_usd: 940 })).toMatchObject({ posture: "SET_STOP", dollarAtRisk: 40 });
+  });
+
+  it("trusts the live price over a saved state that lags it", () => {
+    expect(read({ price_usd: 85, proximity_state: "ABOVE_SUPPORT" }).posture).toBe("SET_STOP");
+    expect(read({ price_usd: 108, proximity_state: "TRIM_HIT" }).posture).toBe("HOLD");
+    expect(read({ price_usd: 108, proximity_state: "BROKE_SUPPORT" }).posture).toBe("HOLD");
+    expect(read({ price_usd: 94.95, proximity_state: "BROKE_SUPPORT" }).posture).toBe("SET_STOP");
+  });
+
+  it("trims at the target only when cost basis is verified", () => {
+    expect(read({ price_usd: 120 })).toMatchObject({ posture: "TRIM", tempTone: "warm" });
+    for (const status of ["manual", "blended"]) {
+      expect(read({ price_usd: 121, cost_basis: { status, average_price: 80 } }).posture).toBe("TRIM");
+    }
+    for (const cost_basis of [{ status: "partial", average_price: 80 }, { status: "unavailable" }, undefined]) {
+      const result = read({ price_usd: 121, cost_basis, unrealized_pnl_usd: 400 });
+      expect(result.posture).toBe("REVIEW_RESISTANCE");
+      expect(result.brief).toMatch(/basis is incomplete/);
+      expect(result.brief).not.toMatch(/taking some profit/);
+    }
+  });
+
+  it("does not claim a profit on a verified losing position", () => {
+    expect(read({ price_usd: 121, cost_basis: { status: "complete", average_price: 200 } }).brief).toMatch(/below cost/);
+  });
+
+  it("needs fading momentum to trim below the target", () => {
+    const top = { price_usd: 119.8 };
+    expect(read(top).posture).toBe("HOLD");
+    expect(read({ ...top, intel: { posture: "momentum_favorable" } }).posture).toBe("HOLD");
+    expect(read({ ...top, intel: { posture: "momentum_fading" } }).posture).toBe("TRIM");
+    expect(read({ ...top, risk_levels: { ...coin().risk_levels, momentum_1h_pct: -0.4 } }).posture).toBe("TRIM");
+  });
+
+  it("accumulates only inside a valid zone with clean reward, no reversal and fresh levels", () => {
+    const inZone = { price_usd: 96 };
+    expect(read(inZone)).toMatchObject({ posture: "ACCUMULATE", tempTone: "cool" });
+    expect(read({ price_usd: 98.5 }).posture).toBe("HOLD");
+    expect(read({ ...inZone, risk_levels: { ...coin().risk_levels, trim: 104 } }).brief).toMatch(/reward is thin/);
+    expect(read({ ...inZone, intel: { posture: "momentum_fading" } }).posture).toBe("HOLD");
+    expect(read({ ...inZone, intel: { posture: "pressure_adverse" } }).posture).toBe("HOLD");
+    expect(read({ ...inZone, levels_stale_as_of: null }).posture).toBe("HOLD");
+  });
+
+  it("accepts exactly 1.5x reward for risk", () => {
+    expect(read({ price_usd: 96, risk_levels: { ...coin().risk_levels, trim: 105 } }).posture).toBe("ACCUMULATE");
+  });
+
+  it("downgrades to HOLD when BTC/ETH is down or unknown", () => {
+    expect(read({ price_usd: 96 }, { market: "down" })).toMatchObject({ posture: "HOLD", brief: "Near support, waiting on BTC/ETH trend." });
+    expect(resolvePosture(coin({ price_usd: 96 })).posture).toBe("HOLD");
+  });
+
+  it("holds mid-range with a tripwire, and says so when there are no levels", () => {
+    expect(read()).toMatchObject({ posture: "HOLD", tempTone: "neutral", tripwire: "Watch < $90.00 stop or > $120.00 trim" });
+    expect(read({ risk_levels: {} })).toMatchObject({ posture: "HOLD", tripwire: null, brief: expect.stringMatching(/No price levels/) });
+  });
+
+  it("watches only levels price has not crossed", () => {
+    expect(read({ price_usd: 85 }).tripwire).toBe("Stop level $90.00");
+    expect(read({ price_usd: 121 }).tripwire).toBe("Watch < $90.00 stop");
+  });
+
+  it("keeps every brief to 14 plain words with no internal jargon", () => {
+    const zone = coin().risk_levels;
+    const cases = [
+      ...[0.5, null].map((market_value_usd) => ({ market_value_usd })), { price_usd: null }, { price_feed_stale: true },
+      { proximity_state: "STOP_HIT" }, { price_usd: 85 }, { price_usd: 90.4 }, { price_usd: 94 },
+      { price_usd: 94, proximity_state: "BROKE_SUPPORT", risk_levels: { support_low: 95, support_high: 98 } },
+      { price_usd: 121 }, { price_usd: 121, cost_basis: { status: "partial" } },
+      { price_usd: 121, cost_basis: { status: "complete", average_price: 200 } }, { price_usd: 121, cost_basis: { status: "complete" } },
+      { price_usd: 119.8, intel: { posture: "momentum_fading" } },
+      { price_usd: 119.8, intel: { posture: "momentum_fading" }, cost_basis: { status: "partial" } },
+      { price_usd: 119.8 }, { price_usd: 96 }, { price_usd: 98.4 }, { price_usd: 96, risk_levels: { ...zone, trim: 99 } },
+      { price_usd: 96, risk_levels: { ...zone, trim: null } }, { price_usd: 96, levels_stale_as_of: 1 }, {}, { risk_levels: {} },
+    ];
+    for (const overrides of cases) for (const market of ["ok", "down", null]) {
+      const { brief, label } = read(overrides, { market });
+      expect(brief.split(/\s+/).length, brief).toBeLessThanOrEqual(14);
+      expect(`${label} ${brief}`).not.toMatch(/_|ATR|R:R|proximity|NaN|null|undefined/);
+    }
+  });
+});
+
+describe("sortByPosture", () => {
+  const order = (...holdings) => sortByPosture(holdings.map((holding) => ({ holding, read: resolvePosture(holding, ok) })))
+    .map((row) => row.holding.symbol);
+
+  it("ranks a $1,000 position near its stop above a breached $5 balance and a calm $3,000 hold", () => {
+    expect(order(
+      coin({ symbol: "CALM", quantity: 27.8, market_value_usd: 3000 }),
+      coin({ symbol: "TINY", quantity: 0.06, price_usd: 85, market_value_usd: 5 }),
+      coin({ symbol: "PROTECT", quantity: 11.1, price_usd: 90.2, market_value_usd: 1000 }),
+    )).toEqual(["PROTECT", "TINY", "CALM"]);
+  });
+
+  it("orders one bucket by dollars at risk, counting an unknown stop as the whole position", () => {
+    expect(order(
+      coin({ symbol: "SMALL", quantity: 1, market_value_usd: 108 }),
+      coin({ symbol: "BIG", quantity: 20, market_value_usd: 2160 }),
+      coin({ symbol: "NOSTOP", market_value_usd: 1080, risk_levels: {} }),
+    )).toEqual(["NOSTOP", "BIG", "SMALL"]);
+  });
+
+  it("puts dust last", () => {
+    expect(order(coin({ symbol: "DUST", market_value_usd: 0.2 }), coin(), coin({ symbol: "BAD", price_usd: null })))
+      .toEqual(["BAD", "SOL", "DUST"]);
+  });
+});
+
+describe("marketTrend", () => {
+  it("reads labels, 24h moves, the owner's own BTC row and 1h moves", () => {
+    expect(marketTrend({ market_regime: "Risk-off" })).toBe("down");
+    expect(marketTrend({ data: { quotes: { ETH: { pct_24h: -4 } } } })).toBe("down");
+    expect(marketTrend({}, [{ symbol: "BTC", price_change_24h_pct: -3.5 }])).toBe("down");
+    expect(marketTrend({ latest_by_symbol: { BTC: { pct_1h: -1.2 } } })).toBe("down");
+    expect(marketTrend({ latest_by_symbol: { BTC: { pct_1h: 0.2 } } })).toBe("ok");
+  });
+
+  it("is unknown, not fine, when nothing is reported", () => {
+    expect(marketTrend(null)).toBeNull();
+    expect(marketTrend({ latest_by_symbol: { BTC: { price: 90000 } } })).toBeNull();
+  });
+});
+
+describe("facts and formatting", () => {
+  it("measures reward for risk only between the stop and the trim", () => {
+    expect(postureFacts(coin({ price_usd: 100 })).rewardRisk).toBeCloseTo(2);
+    expect(postureFacts(coin({ price_usd: 121 })).rewardRisk).toBeNull();
+    expect(postureFacts(coin({ price_usd: 85 })).rewardRisk).toBeNull();
+  });
+
+  it("keeps real digits for sub-cent levels", () => {
+    expect(levelPrice(0.00044658)).toBe("$0.00044658");
+    expect(levelPrice(4281.5)).toBe("$4,281.50");
+    expect(levelPrice(null)).toBe("—");
+  });
+});
