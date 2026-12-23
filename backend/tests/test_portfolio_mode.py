@@ -94,7 +94,7 @@ class FakeCoinbaseClient:
     def list_fills(self):
         return PageResult([_fill(size="2", price="100", commission="2")])
 
-    def list_orders(self):
+    def list_open_orders(self):
         return PageResult(
             [
                 {
@@ -241,3 +241,133 @@ def test_list_products_sends_ids_in_chunks_of_100():
         ("/api/v3/brokerage/products", 50, 50),
     ]
     assert set(found) == {"C0-USD", "C100-USD"}
+
+
+def _order(config, *, size="1", product_id="BTC-USD", side="SELL", **extra):
+    name, prices = config
+    return {
+        "order_id": "o",
+        "product_id": product_id,
+        "side": side,
+        "status": "OPEN",
+        "order_configuration": {name: {"base_size": size, **prices}},
+        **extra,
+    }
+
+
+def _stop(price="120", **kwargs):
+    direction = kwargs.pop("direction", "STOP_DIRECTION_STOP_DOWN")
+    prices = {"stop_price": price, "limit_price": "119", "stop_direction": direction}
+    return _order(("stop_limit_stop_limit_gtc", prices), **kwargs)
+
+
+class OrdersClient(FakeCoinbaseClient):
+    """Holds 2 BTC, of which ``hold`` are locked by orders."""
+
+    def __init__(self, orders=(), *, hold="0", complete=True, error=None):
+        super().__init__()
+        self.orders, self.hold = list(orders), hold
+        self.complete, self.error = complete, error
+
+    def list_accounts(self):
+        page = super().list_accounts()
+        page.items[0]["hold"] = {"value": self.hold}
+        page.items[0]["available_balance"] = {"value": str(2 - float(self.hold))}
+        return page
+
+    def list_open_orders(self):
+        if self.error:
+            raise self.error
+        return PageResult(self.orders, complete=self.complete)
+
+
+def _btc(client):
+    snapshot = PortfolioService(client).snapshot()
+    return snapshot, next(h for h in snapshot["holdings"] if h["symbol"] == "BTC")
+
+
+def test_a_resting_stop_is_attached_with_its_coverage():
+    _, btc = _btc(OrdersClient([_stop(size="1.5", filled_size="0.5")], hold="1"))
+    (order,) = btc["open_orders"]
+    assert btc["orders_known"] is True
+    assert order["order_type"] == "stop_limit"
+    assert (order["stop_price"], order["limit_price"]) == (120.0, 119.0)
+    assert order["remaining_size"] == 1.0
+    assert order["covered_pct_of_holding"] == 50.0
+    assert order["protects_downside"] is True
+
+
+def test_a_bracket_is_both_a_stop_and_a_target():
+    prices = {"limit_price": "200", "stop_trigger_price": "120"}
+    _, btc = _btc(
+        OrdersClient([_order(("trigger_bracket_gtc", prices), size="2")], hold="2")
+    )
+    (order,) = btc["open_orders"]
+    assert order["order_type"] == "bracket"
+    assert (order["stop_price"], order["limit_price"]) == (120.0, 200.0)
+    assert order["protects_downside"] is True
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        _order(("limit_limit_gtc", {"limit_price": "180"})),
+        _stop(direction="STOP_DIRECTION_STOP_UP"),
+        _stop(trigger_status="STOP_TRIGGERED"),
+        _stop(pending_cancel=True),
+    ],
+)
+def test_orders_that_do_not_protect_are_listed_but_not_called_protection(order):
+    _, btc = _btc(OrdersClient([order], hold="1"))
+    assert [o["protects_downside"] for o in btc["open_orders"]] == [False]
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        _stop(side="BUY"),
+        _stop(product_id="BTC-27DEC26-CDE"),
+        _stop(product_id="ETH-USD"),
+        _stop(product_id="BTC-EUR"),
+    ],
+)
+def test_other_markets_and_buys_never_count_for_a_holding(order):
+    _, btc = _btc(OrdersClient([order]))
+    assert btc["open_orders"] == []
+
+
+def test_failed_orders_leave_balances_up_and_protection_unknown():
+    error = portfolio_module.CoinbaseRequestError("Coinbase did not respond in time.")
+    snapshot, btc = _btc(OrdersClient(error=error))
+    assert snapshot["status"] == "live"
+    assert btc["market_value_usd"] == 300.0
+    assert snapshot["orders_known"] is False and snapshot["open_orders"] == []
+    assert btc["orders_known"] is False and btc["open_orders"] == []
+    assert snapshot["summary"]["open_order_count"] is None
+
+
+def test_a_cut_short_order_list_is_not_called_known():
+    _, btc = _btc(OrdersClient(complete=False))
+    assert btc["orders_known"] is False
+
+
+def test_coins_locked_by_an_order_we_cannot_see_are_unknown_not_unprotected():
+    _, btc = _btc(OrdersClient(hold="2"))
+    assert btc["orders_known"] is False
+    _, free = _btc(OrdersClient())
+    assert free["orders_known"] is True
+
+
+def test_open_orders_are_filtered_at_coinbase_with_a_short_timeout():
+    calls = []
+
+    class Recording(portfolio_module.CoinbaseAdvancedTradeClient):
+        def get(self, path, *, params=None, timeout=None):
+            calls.append((path, params, timeout))
+            return {"orders": [], "has_next": False}
+
+    assert Recording("k", "s").list_open_orders().complete is True
+    ((path, params, timeout),) = calls
+    assert path == "/api/v3/brokerage/orders/historical/batch"
+    assert params["order_status"] == ["OPEN"]
+    assert timeout == portfolio_module.OPEN_ORDERS_TIMEOUT_S

@@ -31,6 +31,10 @@ COINBASE_HOST = "api.coinbase.com"
 COINBASE_BASE_URL = f"https://{COINBASE_HOST}"
 OPEN_ORDER_STATUSES = {"PENDING", "OPEN", "QUEUED", "CANCEL_QUEUED", "EDIT_QUEUED"}
 USD_EQUIVALENTS = {"USD", "USDC"}
+# Open orders only decorate holdings, so a slow answer is dropped early.
+OPEN_ORDERS_TIMEOUT_S = 5.0
+# Coins locked beyond what the visible sell orders explain (share of holding).
+UNEXPLAINED_HOLD_TOLERANCE = Decimal("0.01")
 
 
 def _decimal(value: Any) -> Decimal:
@@ -161,7 +165,13 @@ class CoinbaseAdvancedTradeClient:
             )
         )
 
-    def get(self, path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def get(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         deadline = self.request_deadline_monotonic
         try:
             if self.auth_method == "oauth":
@@ -169,7 +179,7 @@ class CoinbaseAdvancedTradeClient:
             else:
                 auth_header = f"Bearer {self._jwt('GET', path)}"
 
-            timeout = self.timeout
+            timeout = self.timeout if timeout is None else timeout
             if deadline is not None:
                 timeout = min(timeout, deadline - time.monotonic())
                 if timeout <= 0:
@@ -219,7 +229,9 @@ class CoinbaseAdvancedTradeClient:
         max_pages: int = 5,
         require_complete: bool = False,
         filters: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> PageResult:
+        request_options = {} if timeout is None else {"timeout": timeout}
         if max_pages < 1:
             raise ValueError("pagination requires at least one page")
         cursor = ""
@@ -230,7 +242,7 @@ class CoinbaseAdvancedTradeClient:
             params: dict[str, Any] = {**(filters or {}), "limit": limit}
             if cursor:
                 params["cursor"] = cursor
-            payload = self.get(path, params=params)
+            payload = self.get(path, params=params, **request_options)
             page_items = payload.get(field)
             if require_complete and (
                 not isinstance(page_items, list)
@@ -305,11 +317,20 @@ class CoinbaseAdvancedTradeClient:
             filters={"asset_filters": [asset]} if asset else None,
         )
 
-    def list_orders(self) -> PageResult:
+    def list_open_orders(self) -> PageResult:
+        """Resting orders only.
+
+        Filtering at Coinbase matters: an unfiltered read pages newest first,
+        so an old stop could sit past the page limit and look like no stop.
+        """
         return self._pages(
             "/api/v3/brokerage/orders/historical/batch",
             "orders",
             limit=250,
+            max_pages=4,
+            require_complete=True,
+            filters={"order_status": ["OPEN"]},
+            timeout=OPEN_ORDERS_TIMEOUT_S,
         )
 
     def get_product(self, product_id: str) -> dict[str, Any]:
@@ -558,19 +579,120 @@ def _order_value(order: dict[str, Any], keys: tuple[str, ...]) -> Any:
     return None
 
 
+def _order_type(order: dict[str, Any]) -> str:
+    configuration = order.get("order_configuration")
+    name = next(iter(configuration), "") if isinstance(configuration, dict) else ""
+    for prefix, label in (
+        ("trigger_bracket", "bracket"),
+        ("stop_limit", "stop_limit"),
+        ("limit", "limit"),
+        ("sor_limit", "limit"),
+    ):
+        if name.startswith(prefix):
+            return label
+    return "other"
+
+
+def _is_usd_spot(product_id: str) -> bool:
+    """BASE-USD or BASE-USDC. Futures ids also start with the coin's symbol."""
+    parts = product_id.split("-")
+    return len(parts) == 2 and bool(parts[0]) and parts[1] in USD_EQUIVALENTS
+
+
 def _serialize_open_order(order: dict[str, Any]) -> dict[str, Any]:
+    product_id = str(order.get("product_id") or "").upper()
+    side = str(order.get("side") or "").upper()
+    stop_price = _float(_order_value(order, ("stop_price", "stop_trigger_price")))
+    direction = str(_order_value(order, ("stop_direction",)) or "").upper()
+    triggered = str(order.get("trigger_status") or "").upper() == "STOP_TRIGGERED"
+    pending_cancel = order.get("pending_cancel") is True
     return {
         "order_id": order.get("order_id"),
         "product_id": order.get("product_id"),
-        "symbol": str(order.get("product_id") or "").split("-")[0],
-        "side": str(order.get("side") or "").upper(),
+        "symbol": product_id.split("-")[0],
+        "side": side,
         "status": str(order.get("status") or "UNKNOWN").upper(),
+        "order_type": _order_type(order),
         "created_at": order.get("created_time") or order.get("created_at"),
         "limit_price": _float(_order_value(order, ("limit_price", "stop_price"))),
+        "stop_price": stop_price,
+        "stop_triggered": triggered,
+        "pending_cancel": pending_cancel,
+        # A resting sell that fires when price falls. The page still compares
+        # stop_price with the live price before calling a position protected.
+        "protects_downside": bool(
+            side == "SELL"
+            and stop_price
+            and "STOP_UP" not in direction
+            and not triggered
+            and not pending_cancel
+            and _is_usd_spot(product_id)
+        ),
         "base_size": _float(_order_value(order, ("base_size",))),
         "quote_size": _float(_order_value(order, ("quote_size",))),
         "filled_size": _float(order.get("filled_size")),
     }
+
+
+def attach_open_orders(
+    holdings: list[dict[str, Any]],
+    orders: list[dict[str, Any]],
+    *,
+    orders_known: bool,
+) -> None:
+    """Give each coin its own resting sell orders and whether they are all known.
+
+    ``orders_known`` is False for a coin when the order read failed or was cut
+    short, or when Coinbase has more of the coin locked than these orders
+    explain (the endpoint lists Advanced Trade orders only by default). The
+    page must then say "unknown", never "unprotected".
+    """
+    quantity: dict[str, Decimal] = {}
+    locked: dict[str, Decimal] = {}
+    for row in holdings:
+        symbol = row["symbol"]
+        quantity[symbol] = quantity.get(symbol, Decimal("0")) + _decimal(
+            row.get("quantity")
+        )
+        locked[symbol] = locked.get(symbol, Decimal("0")) + _decimal(
+            row.get("held_quantity")
+        )
+    selling: dict[str, Decimal] = {}
+    by_symbol: dict[str, list[dict[str, Any]]] = {}
+    for order in orders:
+        symbol = order["symbol"]
+        product_id = str(order.get("product_id") or "").upper()
+        # A sell on any two-part spot pair locks the coin, but only USD pairs
+        # carry prices that can be compared with the page's levels.
+        if order["side"] != "SELL" or product_id.count("-") != 1:
+            continue
+        remaining = max(
+            Decimal("0"),
+            _decimal(order.get("base_size")) - _decimal(order.get("filled_size")),
+        )
+        selling[symbol] = selling.get(symbol, Decimal("0")) + remaining
+        total = quantity.get(symbol, Decimal("0"))
+        if not _is_usd_spot(product_id) or total <= 0:
+            continue
+        by_symbol.setdefault(symbol, []).append(
+            {
+                **order,
+                "remaining_size": _float(remaining),
+                "covered_pct_of_holding": _float(
+                    min(Decimal("100"), remaining / total * Decimal("100"))
+                ),
+            }
+        )
+    for row in holdings:
+        if row.get("is_cash"):
+            continue
+        symbol = row["symbol"]
+        unexplained = locked[symbol] - selling.get(symbol, Decimal("0"))
+        row["open_orders"] = [dict(order) for order in by_symbol.get(symbol, [])]
+        row["orders_known"] = bool(
+            orders_known
+            and unexplained <= quantity[symbol] * UNEXPLAINED_HOLD_TOLERANCE
+        )
 
 
 class PortfolioService:
@@ -730,7 +852,14 @@ class PortfolioService:
 
         accounts_page = self.client.list_accounts()
         fills_page = self.client.list_fills()
-        orders_page = self.client.list_orders()
+        try:
+            orders_page = self.client.list_open_orders()
+        except CoinbaseRequestError:
+            # No order scope or a timeout must not take the balances down too.
+            logging.getLogger(__name__).warning(
+                "Coinbase open orders unavailable; protection shown as unknown"
+            )
+            orders_page = PageResult([], complete=False)
         active_orders = [
             order
             for order in orders_page.items
@@ -882,6 +1011,8 @@ class PortfolioService:
                     (_decimal(row["market_value_usd"]) / total_value) * Decimal("100")
                 )
         holdings.sort(key=lambda row: _decimal(row["market_value_usd"]), reverse=True)
+        open_orders = [_serialize_open_order(order) for order in active_orders]
+        attach_open_orders(holdings, open_orders, orders_known=orders_page.complete)
 
         return {
             "status": "live",
@@ -894,7 +1025,9 @@ class PortfolioService:
                 "cash_value_usd": _float(cash_value),
                 "crypto_value_usd": _float(crypto_value),
                 "holding_count": sum(1 for row in holdings if not row["is_cash"]),
-                "open_order_count": len(active_orders),
+                "open_order_count": (
+                    len(active_orders) if orders_page.complete else None
+                ),
                 "known_unrealized_pnl_usd": _float(known_pnl),
                 "cost_basis_coverage_pct": _float(
                     (complete_value / crypto_value) * Decimal("100")
@@ -903,9 +1036,8 @@ class PortfolioService:
                 ),
             },
             "holdings": holdings,
-            "open_orders": [
-                _serialize_open_order(order) for order in active_orders[:100]
-            ],
+            "orders_known": orders_page.complete,
+            "open_orders": open_orders[:100],
             "data_quality": {
                 "accounts_complete": accounts_page.complete,
                 "fills_complete": fills_page.complete,
