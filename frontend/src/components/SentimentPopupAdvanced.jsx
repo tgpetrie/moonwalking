@@ -13,7 +13,7 @@ import {
   priorityBucketForAlert,
 } from '../utils/priorityEngine.js';
 import CoinPositioning from './CoinPositioning.jsx';
-import { coinbaseSpotUrl } from '../utils/coinbaseUrl';
+import { coinbaseBookUrl, coinbaseSpotUrl } from '../utils/coinbaseUrl';
 import { tokenIconUrl } from '../utils/tokenIcon.js';
 import AlertsTab from './AlertsTab';
 import ChartReadPanel from './ChartReadPanel.jsx';
@@ -1253,9 +1253,11 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
   const [riskLevelsError, setRiskLevelsError] = useState(null);
 
   const coinSymbol = useMemo(() => normalizeSymbol(symbol), [symbol]);
+  // From the portfolio, open the book this coin's own orders rest on.
+  const fromPortfolio = Boolean(position) || launchContext?.source === 'portfolio';
   const coinbaseTradeUrl = useMemo(
-    () => coinbaseSpotUrl({ symbol: coinSymbol }),
-    [coinSymbol]
+    () => (fromPortfolio ? coinbaseBookUrl(coinSymbol, position?.open_orders) : coinbaseSpotUrl({ symbol: coinSymbol })),
+    [coinSymbol, fromPortfolio, position]
   );
   const coinLiveRanking = useMemo(
     () => (Array.isArray(liveRankings)
@@ -2444,11 +2446,13 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
                 href={coinbaseTradeUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={`Trade ${coinSymbol} on Coinbase Advanced`}
-                title={`Open ${coinSymbol}-USD on Coinbase Advanced Trade`}
+                aria-label={fromPortfolio ? `Open ${coinSymbol} on Coinbase Advanced` : `Trade ${coinSymbol} on Coinbase Advanced`}
+                title={`Open ${coinbaseTradeUrl.split('/').pop()} on Coinbase Advanced Trade`}
               >
-                <span className="coinbase-trade-cta-icon" aria-hidden="true">$</span>
-                <span>Trade {coinSymbol}</span>
+                {fromPortfolio ? <span>CB ↗</span> : <>
+                  <span className="coinbase-trade-cta-icon" aria-hidden="true">$</span>
+                  <span>Trade {coinSymbol}</span>
+                </>}
               </a>
             ) : null}
             <div className={`live-indicator ${liveClass}`}>

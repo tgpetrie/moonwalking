@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import coinbaseSpotUrl, { getCoinbaseAdvancedSpotUrl, getExternalAlertSourceUrl } from "./coinbaseUrl";
+import coinbaseSpotUrl, { coinbaseBookUrl, getCoinbaseAdvancedSpotUrl, getExternalAlertSourceUrl } from "./coinbaseUrl";
+
+describe("coinbaseBookUrl", () => {
+  const spot = (book) => `https://www.coinbase.com/advanced-trade/spot/${book}`;
+  it("opens USDC unless an open order rests on another book", () => {
+    expect(coinbaseBookUrl("zec")).toBe(spot("ZEC-USDC"));
+    expect(coinbaseBookUrl("ZEC", [{ product_id: "ZEC-USDC" }, { product_id: "ZEC-USD", protects_downside: true }])).toBe(spot("ZEC-USD"));
+    expect(coinbaseBookUrl("ZEC", [{ product_id: "ZEC-BTC" }])).toBe(spot("ZEC-USDC"));
+    expect(coinbaseBookUrl("../x")).toBeNull();
+  });
+});
 
 describe("getCoinbaseAdvancedSpotUrl", () => {
   it.each([

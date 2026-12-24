@@ -16,6 +16,20 @@ export function getCoinbaseAdvancedSpotUrl(coin) {
   return null;
 }
 
+/**
+ * The Advanced Trade book for a portfolio coin: the book its open stop rests
+ * on, so the page opened is the one that shows the order. Otherwise USDC.
+ */
+export function coinbaseBookUrl(symbol, openOrders = []) {
+  const base = String(symbol || "").trim().toUpperCase();
+  if (!/^[A-Z0-9]+$/.test(base)) return null;
+  const books = [`${base}-USD`, `${base}-USDC`];
+  const orders = (Array.isArray(openOrders) ? openOrders : [])
+    .filter((order) => books.includes(String(order?.product_id || "").toUpperCase()));
+  const book = (orders.find((order) => order.protects_downside) ?? orders[0])?.product_id;
+  return `${COINBASE_ORIGIN}/advanced-trade/spot/${book ? book.toUpperCase() : `${base}-USDC`}`;
+}
+
 // News/source navigation is separate from the generated Coinbase Trade link.
 export function getExternalAlertSourceUrl(value) {
   if (typeof value !== "string") return null;

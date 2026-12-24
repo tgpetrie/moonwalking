@@ -28,4 +28,5 @@
 .playbook-assumptions > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 10px 0; }
 .playbook-assumptions label { display: grid; gap: 5px; color: var(--mw-muted); font-size: 12px; }
 .playbook-assumptions input { box-sizing: border-box; width: 100%; padding: 8px; font: inherit; color: var(--mw-text); background: transparent; border: 1px solid var(--mw-line); border-radius: var(--r-2); }
+.playbook-cards > :nth-child(3) { grid-column: 1 / -1; }
 @container (max-width: 480px) { .playbook-cards { grid-template-columns: 1fr; } }

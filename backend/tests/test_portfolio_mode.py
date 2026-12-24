@@ -336,6 +336,24 @@ def test_other_markets_and_buys_never_count_for_a_holding(order):
     assert btc["open_orders"] == []
 
 
+@pytest.mark.parametrize("book", ["BTC-USD", "BTC-USDC"])
+@pytest.mark.parametrize("size,covered", [("2", 100.0), ("1.3166", 65.83)])
+def test_usd_and_usdc_stops_protect_a_holding_equally(book, size, covered):
+    _, btc = _btc(OrdersClient([_stop(product_id=book, size=size)], hold=size))
+    (order,) = btc["open_orders"]
+    assert btc["orders_known"] is True and order["protects_downside"] is True
+    assert order["product_id"] == book
+    assert order["covered_pct_of_holding"] == pytest.approx(covered)
+
+
+def test_volume_is_in_dollars_from_either_coinbase_field():
+    volume = portfolio_module._quote_volume_24h
+    price = portfolio_module.Decimal("2")
+    assert volume({"approximate_quote_24h_volume": "500"}, price) == 500.0
+    assert volume({"volume_24h": "300"}, price) == 600.0
+    assert volume({"approximate_quote_24h_volume": ""}, price) is None
+
+
 def test_failed_orders_leave_balances_up_and_protection_unknown():
     error = portfolio_module.CoinbaseRequestError("Coinbase did not respond in time.")
     snapshot, btc = _btc(OrdersClient(error=error))

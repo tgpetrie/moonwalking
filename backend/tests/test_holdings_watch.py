@@ -428,3 +428,54 @@ def test_cap_reset_reopens_the_daily_minor_cap(store, monkeypatch):
         hw.deliver(minor("DDD"), store=store, sender=sender, now=40)[0]["delivery"]
         == "skipped:daily_cap"
     )
+
+
+@pytest.mark.parametrize("mode", ["legacy", "state"])
+def test_stablecoins_get_no_level_alerts_even_from_an_old_snapshot(
+    store, monkeypatch, mode
+):
+    monkeypatch.setenv("MW_WATCH_PROXIMITY_MODE", mode)
+    # Saved before stablecoins lost their levels: price is past the first trim.
+    entries = [
+        dict(
+            _entry(symbol, stop=0.9, trim=0.999, qty=9000),
+            hourly_atr=0.005,
+            support_low=0.92,
+            support_high=0.93,
+        )
+        for symbol in ("USDT", "SOL")
+    ]
+    store.record(entries, [], now=990)
+    sender = FakeSender()
+    watcher = hw.HoldingsWatcher()
+    for now, price in ((1000, 0.98), (1008, 1.0)):
+        prices = {"USDT": price, "SOL": price}
+        watcher.tick(store=store, sender=sender, prices=prices, prices_ts=now, now=now)
+    alerts = [(a["symbol"], a["kind"]) for a in store.recent_alerts()]
+    assert ("SOL", "trim_hit") in alerts
+    assert not [a for a in alerts if a[0] == "USDT"]
+    assert not any("USDT" in text for text in sender.sent)
+
+
+def test_a_stablecoin_losing_its_peg_still_alerts():
+    tape = hw.PriceTape()
+    tape.add("USDC", 100, 1.0)
+    tape.add("USDC", 1000, 0.93)
+    entry = _entry("USDC", qty=9000, available=False)
+    events = hw.evaluate([entry], {"USDC": 0.93}, tape=tape, now=1000)
+    assert _kinds(events) == ["sharp_drop"]
+
+
+def test_history_hides_old_stablecoin_level_alerts(store):
+    base = dict(now=1, tier="small", urgent=False, severity=1, delivery="sent")
+    for symbol, kind in (
+        ("PYUSD", "trim_hit"),
+        ("DAI", "near_stop"),
+        ("DAI", "sharp_drop"),
+        ("AMP", "trim_hit"),
+    ):
+        store.record_alert(symbol=symbol, kind=kind, text=symbol, **base)
+    assert [(a["symbol"], a["kind"]) for a in store.recent_alerts()] == [
+        ("AMP", "trim_hit"),
+        ("DAI", "sharp_drop"),
+    ]

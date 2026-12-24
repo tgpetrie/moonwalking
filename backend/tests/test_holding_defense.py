@@ -1,5 +1,6 @@
 import pytest
 
+import holding_defense as defense
 import holding_levels
 import holdings_brief as brief
 import holdings_watch as watch
@@ -178,3 +179,21 @@ def test_missing_slow_average_holds_the_trail(tmp_path):
     gap = zec_row(735)
     gap["plan"]["market_structure"]["atr_48h"] = None
     assert _cycle(store, 2, gap)["active_stop"] == 680.70
+
+
+def test_the_limit_always_rests_below_the_stop():
+    assert defense.stop_limit(706.24, 40_000_000, "0.01") == 703.41
+    assert defense.stop_limit(0.01265, 90_000, "0.00001") == 0.01246
+    assert defense.stop_limit(100.0) == pytest.approx(99.6)
+    # A coarse price step may not round the two together or down to zero.
+    for stop, step in ((0.0003, "0.0001"), (0.0001, "0.0001"), (1.04, "0.01")):
+        assert 0 < defense.stop_limit(stop, None, step) < stop
+
+
+def test_every_published_plan_carries_the_buffered_limit():
+    entry = dict(
+        available=True, stop_trigger=10.0, stop_limit=10.0, volume_24h_usd=100_000
+    )
+    assert defense.project(entry, None)["stop_limit"] == pytest.approx(9.85)
+    state = {"stop": 11.0, "peak": 12.0}
+    assert defense.project(entry, state)["stop_limit"] == pytest.approx(10.835)

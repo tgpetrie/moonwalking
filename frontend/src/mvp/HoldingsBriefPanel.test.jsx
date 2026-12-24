@@ -81,7 +81,7 @@ describe("HoldingsBriefPanel", () => {
     expect(within(solRow).getByText("Large")).toBeInTheDocument();
 
     expect(screen.getByText(/SOL 96.00 is 1.0% above its stop/)).toBeInTheDocument();
-    expect(screen.getByText("SOL is 1.0% above its stop").closest("li")).toHaveClass("is-urgent");
+    expect(screen.getByText("is 1.0% above its stop", { exact: false, selector: ".mw-holdings-brief__alerts span" }).closest("li")).toHaveClass("is-urgent");
     expect(screen.getByText(/Telegram on · …4321 · 1\/10 minor today/)).toBeInTheDocument();
     expect(screen.getByText(/not proven to predict anything/i)).toBeInTheDocument();
   });
@@ -154,6 +154,63 @@ describe("HoldingsBriefPanel", () => {
     fetchHoldingsBrief.mockResolvedValue({ ...BRIEF, snapshot: { created_ts: 1, entries: [] }, recent_changes: [], recent_alerts: [] });
     render(<HoldingsBriefPanel />);
     expect(await screen.findByText(/No coin holdings found in Coinbase/)).toBeInTheDocument();
+  });
+});
+
+describe("alert history", () => {
+  const now = 1_800_000_000;
+  const alert = (symbol, ts, text = `${symbol} fell 6.0% in 15 min`) => ({ ts, symbol, kind: "sharp_drop", urgent: false, text });
+  const held = (symbol, value, open_orders = []) => ({
+    symbol, quantity: 10, price_usd: value / 10, market_value_usd: value, orders_known: true, open_orders,
+  });
+  const setup = async (alerts, controls = { quiet: false, until: 0 }) => {
+    fetchHoldingsBrief.mockResolvedValue({ ...BRIEF, freshness: { stale: false, server_now: now }, recent_alerts: alerts });
+    const onOpenCoin = vi.fn();
+    render(<HoldingsBriefPanel controls={controls} onOpenCoin={onOpenCoin}
+      holdings={[held("ZEC", 1000, [{ product_id: "ZEC-USD", protects_downside: true, stop_price: 90 }]), held("RSC", 0.4)]} />);
+    await screen.findByText("Alert history");
+    return onOpenCoin;
+  };
+  const alerts = [alert("ZEC", now - 60), alert("RSC", now - 120), alert("MORPHO", now - 180)];
+
+  it("opens the coin from any row, held or not, and from the headline without unfolding", async () => {
+    const onOpenCoin = await setup(alerts);
+    const list = document.querySelector(".mw-holdings-brief__alerts");
+    fireEvent.click(within(list).getByRole("button", { name: /ZEC fell/, hidden: true }));
+    fireEvent.click(within(list).getByRole("button", { name: /MORPHO fell/, hidden: true }));
+    const summary = document.querySelector(".desk-log > summary");
+    const headline = within(summary).getByRole("button", { name: /ZEC fell/ });
+    expect(headline.querySelector("b")).toHaveTextContent(/^ZEC$/);
+    expect(fireEvent.click(headline)).toBe(false);
+    expect(onOpenCoin.mock.calls).toEqual([["ZEC"], ["MORPHO"], ["ZEC"]]);
+  });
+
+  it("links each row to its Coinbase book without opening the coin", async () => {
+    const onOpenCoin = await setup(alerts);
+    const link = (symbol) => screen.getByRole("link", { name: `Open ${symbol} on Coinbase`, hidden: true });
+    expect(link("ZEC")).toHaveAttribute("href", "https://www.coinbase.com/advanced-trade/spot/ZEC-USD");
+    expect(link("MORPHO")).toHaveAttribute("href", "https://www.coinbase.com/advanced-trade/spot/MORPHO-USDC");
+    expect(link("ZEC").closest("button")).toBeNull();
+    fireEvent.click(link("ZEC"));
+    expect(onOpenCoin).not.toHaveBeenCalled();
+  });
+
+  it("hides dust until asked, and leaves it out of the count", async () => {
+    const onOpenCoin = await setup(alerts.slice(1));
+    expect(document.querySelector(".desk-log > summary")).toHaveTextContent("1 earlier in History");
+    const toggle = screen.getByRole("button", { name: "Hide dust (1)", hidden: true });
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: /RSC fell/, hidden: true })).toBeNull();
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: /RSC fell/, hidden: true }));
+    expect(onOpenCoin).toHaveBeenCalledWith("RSC");
+  });
+
+  it("keeps a snoozed banner as plain text", async () => {
+    await setup(alerts, { quiet: false, until: Date.now() + 60_000 });
+    const summary = document.querySelector(".desk-log > summary");
+    expect(summary).toHaveTextContent("Summary snoozed");
+    expect(within(summary).queryByRole("button")).toBeNull();
   });
 });
 

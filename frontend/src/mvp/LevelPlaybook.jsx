@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { DEFAULT_ASSUMPTIONS, buildPlaybook, loadProductRules, paperPlanFrom } from "./levelPlaybook.js";
 import { orderLines } from "./orderProtection.js";
 import { money, percent, unitPrice } from "./portfolioFormat.js";
+import { stopLimitText } from "./stopLimit.js";
 import { savePaperPlan } from "./portfolioPlan.js";
 import "../styles/level-playbook.css";
 
@@ -63,7 +64,7 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
     holding, slicePct, addUsd, assumptions,
     rules: haveRules ? { price_increment: known, base_increment: holding.base_increment } : fetched || {},
   }), [holding, slicePct, addUsd, assumptions, haveRules, known, fetched]);
-  const { trim, protect, add } = playbook;
+  const { trim, protect, lock, add } = playbook;
   const orders = orderLines(holding);
   const plan = addOnly ? null : paperPlanFrom(playbook, { slicePct, assumptions });
   const planKey = JSON.stringify(plan);
@@ -84,17 +85,26 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
               ["Portfolio weight", trim.weightAfter === null ? "Unavailable" : `${percent(trim.weightBefore)} → ${percent(trim.weightAfter)}`],
             ])]} />
           <Card tone="hot" title="Protect / stop at" level={unitPrice(protect.trigger)}
-            note={[away(protect.distancePct), protect.defended && "Trailing defense",
+            note={[away(protect.distancePct), protect.defended && "Swing stop · 48h, 2.5x hourly ATR",
               protect.capped && "Loss cap is tighter than 2 hourly ATR",
               protect.estimated && "Estimate: support minus 1 ATR"].filter(Boolean).join(" · ")}
             message={protect.unavailable || (protect.breached ? "Price is already under this level. Review your exit." : null)}
             rows={[...(protect.structural ? [["Deep structure floor", unitPrice(protect.structural)]] : []),
               ...orderRows(orders.stops, orders), ...(protect.unavailable ? [] : [
               ["Protect", coins(protect.quantity, symbol)],
-              [protect.limitFromFeed ? "Suggested limit" : "Suggested limit (0.35% under)", unitPrice(protect.limit)],
+              [`Suggested stop-limit (${protect.bufferPct}% cushion)`, stopLimitText(protect.trigger, protect.limit)],
               ["Value at risk", protect.atRisk === null ? "Unavailable" : money(protect.atRisk)],
               ...(protect.net === null ? [] : [["You keep if stopped", money(protect.net)]]),
             ])]} />
+          <Card tone="cool" title="Lock gains" level={unitPrice(lock.trigger)}
+            note={lock.trigger ? `${away(lock.distancePct)} · Tight stop: ${lock.basis}. Follows the live price until you place it.` : ""}
+            message={lock.unavailable}
+            rows={lock.unavailable ? [] : [
+              ["Protect", coins(lock.quantity, symbol)],
+              [`Suggested stop-limit (${lock.bufferPct}% cushion)`, stopLimitText(lock.trigger, lock.limit)],
+              ["Given up from here", money(lock.atRisk)],
+              ["You keep if stopped", money(lock.net)],
+            ]} />
         </div>
       </>}
       <header><h3>{addOnly ? "Buy in the zone" : "Add on a dip"}</h3><Picker label="Amount to add" options={AMOUNTS} value={addUsd} onChange={setAddUsd} format={(v) => `$${v}`} /></header>

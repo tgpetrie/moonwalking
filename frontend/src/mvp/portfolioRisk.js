@@ -1,3 +1,11 @@
+// Priced to a currency, so a stop or a trim target means nothing for these.
+// Matches STABLECOINS in backend/macro_industry_scanner.py.
+const STABLECOINS = new Set([
+  "USDC", "USDT", "DAI", "PYUSD", "GUSD", "USDP", "PAX", "BUSD", "TUSD", "USDS", "USDE", "USD1", "FDUSD",
+  "EURC", "EUROC", "GYEN", "UST", "LUSD", "FRAX", "MUSD", "RLUSD",
+]);
+export const isStablecoin = (symbol) => STABLECOINS.has(String(symbol || "").trim().toUpperCase());
+
 export const PROXIMITY_ORDER = [
   "STOP_HIT",
   "NEAR_STOP",
@@ -18,6 +26,9 @@ const numberOrNull = (value) => {
 export function normalizeRiskLevels(holding) {
   const levels = holding?.risk_levels || holding?.levels || holding || {};
   const price = numberOrNull(holding?.price_usd ?? holding?.current_price ?? levels.price);
+  if (isStablecoin(holding?.symbol)) {
+    return { price, stop: null, trim: null, entry: null, supportLow: null, supportHigh: null, hourlyAtr: null, armed: false };
+  }
   const supportZone = levels.support_zone;
   const supportLow = numberOrNull(
     supportZone?.low ?? supportZone?.lower ?? levels.support_low ?? levels.support
