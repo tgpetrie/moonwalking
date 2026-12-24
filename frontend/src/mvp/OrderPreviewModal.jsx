@@ -332,12 +332,18 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
 /**
  * Previews one sell order with Coinbase and places it only on Confirm.
  *
- *   <OrderPreviewModal holding={orderFor} onClose={() => setOrderFor(null)} />
+ *   {orderFor && <OrderPreviewModal holding={positions.get(orderFor)}
+ *     onClose={() => setOrderFor(null)} onPlaced={() => load({ force: true })} />}
  *
- * `holding` is a row from /api/portfolio/intel; nothing shows while it is null.
- * `onPlaced(order)` is the moment to reload the portfolio.
+ * Pass the page's live row, looked up on each render, not a copy saved on
+ * click: Refresh Preview works out new levels from whatever row is here then.
  */
 export default function OrderPreviewModal({ holding, initialIntent = "protect", initialPreset = "swing", onClose, onPlaced }) {
-  if (!holding) return null;
-  return <OrderDialog key={holding.symbol} {...{ holding, initialIntent, initialPreset, onClose, onPlaced }} />;
+  // A coin that sells out leaves the page's list. The answer about its order
+  // must not leave the screen with it, so the last row stays until it is closed.
+  const last = useRef(null);
+  if (holding) last.current = holding;
+  if (!last.current) return null;
+  const close = () => { last.current = null; onClose?.(); };
+  return <OrderDialog key={last.current.symbol} holding={last.current} onClose={close} {...{ initialIntent, initialPreset, onPlaced }} />;
 }

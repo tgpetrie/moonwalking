@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import Decimal from "decimal.js";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import OrderPreviewModal from "./OrderPreviewModal.jsx";
@@ -111,7 +112,7 @@ describe("the ticket", () => {
   });
 
   it.each([
-    ["a stale price", { price_feed_stale: true }, {}, /Waiting for a live price/],
+    ["a stale price", { price_feed_stale: true }, {}, /no live price for this coin right now/],
     ["a stop price has passed", { price_usd: 108 }, {}, /already under this stop/],
     ["a target price has reached", { price_usd: 131 }, { intent: "trim" }, /would sell at once/],
     ["a slice under one size step", { base_increment: "100" }, {}, /smaller than Coinbase can sell/],
@@ -156,6 +157,8 @@ describe("the client", () => {
   it("never treats a broken preview answer as a preview", async () => {
     onPreview = () => answer(200, { status: "previewed" });
     await expect(previewOrder({})).rejects.toMatchObject({ code: "unreadable" });
+    onPreview = (body) => previewed(body, { expires_in_seconds: undefined }); // no countdown, no confirm
+    await expect(previewOrder({ symbol: "QNT", base_size: "1", limit_price: "1" })).rejects.toMatchObject({ code: "unreadable" });
     onPreview = () => { throw new TypeError("Failed to fetch"); };
     await expect(previewOrder({})).rejects.toMatchObject({ code: "unreachable", message: expect.stringMatching(/No order was sent/) });
   });
@@ -354,6 +357,28 @@ describe("OrderPreviewModal", () => {
     expect(row("Status")).toHaveTextContent("open");
     expect(sent(SUBMIT)).toEqual(Array(3).fill({ preview_id: "preview-1", client_order_id: "client-1" }));
     expect(sent(PREVIEW)).toHaveLength(1);
+  });
+
+  it.each([
+    ["mounts it only while open", (orderFor, props) => orderFor && <OrderPreviewModal {...props} />],
+    ["passes null to close it", (orderFor, props) => <OrderPreviewModal {...props} holding={orderFor ? props.holding : null} />],
+  ])("keeps a lost order on screen when its coin leaves a page that %s", async (_name, draw) => {
+    function Page({ rows }) {
+      const [orderFor, setOrderFor] = useState("QNT");
+      return draw(orderFor, { holding: rows[orderFor], onClose: () => setOrderFor(null) });
+    }
+    const replies = [html(504), placed({ reconciled: true, venue_status: "FILLED" })];
+    onSubmit = () => replies.shift();
+    const view = render(<Page rows={{ QNT: qnt() }} />);
+    await ready();
+    fireEvent.click(confirmButton());
+    await screen.findByText("Coinbase has not confirmed this order");
+    view.rerender(<Page rows={{}} />); // it sold out
+    fireEvent.click(button("Check again"));
+    await screen.findByText("Order placed on Coinbase");
+    expect(row("Status")).toHaveTextContent("filled");
+    fireEvent.click(button("Done"));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("stops offering a check once the server has forgotten the order", async () => {

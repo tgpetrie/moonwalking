@@ -59,7 +59,7 @@ export async function previewOrder(body, { signal } = {}) {
     throw new OrderApiError("The server did not answer. No order was sent.");
   }
   const { status, payload } = answer;
-  if (status === 200 && payload.status === "previewed" && payload.preview_id && payload.client_order_id) return payload;
+  if (status === 200 && payload.status === "previewed" && payload.preview_id && payload.client_order_id && payload.expires_in_seconds > 0) return payload;
   throw new OrderApiError(payload.status && payload.error ? payload.error : "The order could not be previewed. No order was sent.", {
     status, payload, code: payload.code || "unreadable",
   });
@@ -138,8 +138,8 @@ const BASIS = ({ level, preset }) => {
 export function buildOrderTicket({ holding, rules, intent, preset, slicePct, size = null }) {
   const playbook = buildPlaybook({ holding, slicePct: 100, rules: rules || {} });
   const level = intent === "trim" ? playbook.trim : preset === "tight" ? playbook.lock : playbook.protect;
+  if (playbook.price === null) return { unavailable: "There is no live price for this coin right now. Refresh to try again." };
   if (level.unavailable) return { unavailable: level.unavailable };
-  if (playbook.price === null) return { unavailable: "Waiting for a live price." };
   if (level.reached) return { unavailable: "Price has already reached this target, so a limit here would sell at once." };
   if (level.breached) return { unavailable: "Price is already under this stop. Review your exit." };
 
