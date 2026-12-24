@@ -1,0 +1,7905 @@
+{
+ "data": {
+  "tune": {
+   "products": 400,
+   "positions": 101793,
+   "first": 1760184000,
+   "last": 1788001200,
+   "by_tier": {
+    "liquid": 21149,
+    "mid": 23607,
+    "thin": 57037
+   }
+  },
+  "check": {
+   "products": 407,
+   "positions": 18614,
+   "first": 1788696000,
+   "last": 1793889540,
+   "by_tier": {
+    "liquid": 3527,
+    "mid": 3948,
+    "thin": 11139
+   }
+  },
+  "rebuilt_hours_equal": 158151,
+  "rebuilt_hours_compared": 321179,
+  "rebuilt_atr_gap": {
+   "p50": 0.0030288,
+   "p95": 0.022488
+  },
+  "trails": {
+   "over $1M": {
+    "positions": 3527,
+    "share": 0.98299
+   },
+   "$250K-$1M": {
+    "positions": 3948,
+    "share": 0.9273
+   },
+   "$100K-$250K": {
+    "positions": 3561,
+    "share": 0.79669
+   },
+   "under $100K": {
+    "positions": 7578,
+    "share": 0.4034
+   }
+  }
+ },
+ "policies": {
+  "all": {
+   "deep": {
+    "positions": 18614,
+    "first_stop": 0.18,
+    "stopped": 0.35812,
+    "hold_h": 168.0,
+    "giveback_max": 4092.6,
+    "giveback_p95": 572.63,
+    "whipsaw": 0.053255,
+    "rebound": 0.061552,
+    "net_30": -71.594,
+    "worst_200_30": -403.14,
+    "capture_30": 0.0084859,
+    "net_60": -81.934,
+    "worst_200_60": -411.5,
+    "capture_60": -0.018548,
+    "filled_fast": 0.81608,
+    "stranded": 0.038854,
+    "never": 0.0061506,
+    "shortfall": -0.0044976
+   },
+   "tight": {
+    "positions": 18614,
+    "first_stop": 0.013102,
+    "stopped": 0.99995,
+    "hold_h": 2.2917,
+    "giveback_max": 899.26,
+    "giveback_p95": 78.211,
+    "whipsaw": 0.73013,
+    "rebound": 0.026397,
+    "net_30": -18.68,
+    "worst_200_30": -285.94,
+    "capture_30": -0.032928,
+    "net_60": -29.336,
+    "worst_200_60": -294.99,
+    "capture_60": -0.059714,
+    "filled_fast": 0.59722,
+    "stranded": 0.084726,
+    "never": 0.0059636,
+    "shortfall": -0.0043713
+   },
+   "current": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99876,
+    "hold_h": 11.208,
+    "giveback_max": 1835.6,
+    "giveback_p95": 139.14,
+    "whipsaw": 0.40364,
+    "rebound": 0.027859,
+    "net_30": -24.076,
+    "worst_200_30": -362.99,
+    "capture_30": -0.011341,
+    "net_60": -34.7,
+    "worst_200_60": -371.59,
+    "capture_60": -0.038257,
+    "filled_fast": 0.68253,
+    "stranded": 0.071056,
+    "never": 0.0085525,
+    "shortfall": -0.0049923
+   },
+   "ratchet": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99898,
+    "hold_h": 10.742,
+    "giveback_max": 1809.2,
+    "giveback_p95": 133.32,
+    "whipsaw": 0.43732,
+    "rebound": 0.027829,
+    "net_30": -23.666,
+    "worst_200_30": -373.48,
+    "capture_30": -0.010391,
+    "net_60": -34.293,
+    "worst_200_60": -382.01,
+    "capture_60": -0.037312,
+    "filled_fast": 0.68212,
+    "stranded": 0.073353,
+    "never": 0.0098951,
+    "shortfall": -0.0051511
+   },
+   "tiered": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99876,
+    "hold_h": 10.808,
+    "giveback_max": 1835.6,
+    "giveback_p95": 156.28,
+    "whipsaw": 0.40364,
+    "rebound": 0.027859,
+    "net_30": -29.945,
+    "worst_200_30": -243.5,
+    "capture_30": -0.029015,
+    "net_60": -40.534,
+    "worst_200_60": -252.81,
+    "capture_60": -0.055824,
+    "filled_fast": 0.92426,
+    "stranded": 0.015061,
+    "never": 0.0030122,
+    "shortfall": -0.0083017
+   },
+   "ratchet_tiered": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99898,
+    "hold_h": 10.325,
+    "giveback_max": 1809.2,
+    "giveback_p95": 148.67,
+    "whipsaw": 0.43732,
+    "rebound": 0.027829,
+    "net_30": -29.311,
+    "worst_200_30": -253.27,
+    "capture_30": -0.027262,
+    "net_60": -39.904,
+    "worst_200_60": -262.52,
+    "capture_60": -0.054082,
+    "filled_fast": 0.92294,
+    "stranded": 0.016133,
+    "never": 0.0030653,
+    "shortfall": -0.008329
+   },
+   "hold": {
+    "positions": 18614,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 43354.0,
+    "giveback_p95": 762.7,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -74.471,
+    "worst_200_30": -969.0,
+    "capture_30": -0.0012277,
+    "net_60": -84.793,
+    "worst_200_60": -973.97,
+    "capture_60": -0.028204
+   }
+  },
+  "liquid": {
+   "deep": {
+    "positions": 3527,
+    "first_stop": 0.18,
+    "stopped": 0.37312,
+    "hold_h": 168.0,
+    "giveback_max": 4092.6,
+    "giveback_p95": 515.88,
+    "whipsaw": 0.035714,
+    "rebound": 0.062625,
+    "net_30": -72.978,
+    "worst_200_30": -405.63,
+    "capture_30": 0.0013335,
+    "net_60": -83.31,
+    "worst_200_60": -413.97,
+    "capture_60": -0.028777,
+    "filled_fast": 0.95669,
+    "stranded": 0.015957,
+    "never": 0.00075988,
+    "shortfall": -0.0029553
+   },
+   "tight": {
+    "positions": 3527,
+    "first_stop": 0.016365,
+    "stopped": 1.0,
+    "hold_h": 2.1083,
+    "giveback_max": 468.52,
+    "giveback_p95": 121.76,
+    "whipsaw": 0.69578,
+    "rebound": 0.02859,
+    "net_30": -16.86,
+    "worst_200_30": -265.19,
+    "capture_30": -0.029003,
+    "net_60": -27.527,
+    "worst_200_60": -274.37,
+    "capture_60": -0.058933,
+    "filled_fast": 0.96739,
+    "stranded": 0.0085058,
+    "never": 0.0014176,
+    "shortfall": -0.0025424
+   },
+   "current": {
+    "positions": 3527,
+    "first_stop": 0.039178,
+    "stopped": 1.0,
+    "hold_h": 9.1083,
+    "giveback_max": 1099.0,
+    "giveback_p95": 135.62,
+    "whipsaw": 0.42302,
+    "rebound": 0.029077,
+    "net_30": -22.661,
+    "worst_200_30": -220.81,
+    "capture_30": -0.012456,
+    "net_60": -33.294,
+    "worst_200_60": -230.25,
+    "capture_60": -0.042484,
+    "filled_fast": 0.9759,
+    "stranded": 0.0082223,
+    "never": 0.0014176,
+    "shortfall": -0.0027585
+   },
+   "ratchet": {
+    "positions": 3527,
+    "first_stop": 0.039178,
+    "stopped": 1.0,
+    "hold_h": 8.7417,
+    "giveback_max": 1099.0,
+    "giveback_p95": 134.55,
+    "whipsaw": 0.44599,
+    "rebound": 0.029173,
+    "net_30": -21.946,
+    "worst_200_30": -255.21,
+    "capture_30": -0.0092064,
+    "net_60": -32.582,
+    "worst_200_60": -264.45,
+    "capture_60": -0.039254,
+    "filled_fast": 0.97363,
+    "stranded": 0.0090729,
+    "never": 0.0022682,
+    "shortfall": -0.0029487
+   },
+   "tiered": {
+    "positions": 3527,
+    "first_stop": 0.039178,
+    "stopped": 1.0,
+    "hold_h": 9.1083,
+    "giveback_max": 1099.0,
+    "giveback_p95": 135.62,
+    "whipsaw": 0.42302,
+    "rebound": 0.029077,
+    "net_30": -22.661,
+    "worst_200_30": -220.81,
+    "capture_30": -0.012456,
+    "net_60": -33.294,
+    "worst_200_60": -230.25,
+    "capture_60": -0.042484,
+    "filled_fast": 0.9759,
+    "stranded": 0.0082223,
+    "never": 0.0014176,
+    "shortfall": -0.0027585
+   },
+   "ratchet_tiered": {
+    "positions": 3527,
+    "first_stop": 0.039178,
+    "stopped": 1.0,
+    "hold_h": 8.7417,
+    "giveback_max": 1099.0,
+    "giveback_p95": 134.55,
+    "whipsaw": 0.44599,
+    "rebound": 0.029173,
+    "net_30": -21.946,
+    "worst_200_30": -255.21,
+    "capture_30": -0.0092064,
+    "net_60": -32.582,
+    "worst_200_60": -264.45,
+    "capture_60": -0.039254,
+    "filled_fast": 0.97363,
+    "stranded": 0.0090729,
+    "never": 0.0022682,
+    "shortfall": -0.0029487
+   },
+   "hold": {
+    "positions": 3527,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 27432.0,
+    "giveback_p95": 715.27,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -79.575,
+    "worst_200_30": -1028.2,
+    "capture_30": -0.020783,
+    "net_60": -89.867,
+    "worst_200_60": -1032.8,
+    "capture_60": -0.050761
+   }
+  },
+  "mid": {
+   "deep": {
+    "positions": 3948,
+    "first_stop": 0.18,
+    "stopped": 0.42553,
+    "hold_h": 168.0,
+    "giveback_max": 1886.9,
+    "giveback_p95": 568.12,
+    "whipsaw": 0.041667,
+    "rebound": 0.061404,
+    "net_30": -79.223,
+    "worst_200_30": -410.24,
+    "capture_30": -0.01946,
+    "net_60": -89.517,
+    "worst_200_60": -418.56,
+    "capture_60": -0.046996,
+    "filled_fast": 0.88631,
+    "stranded": 0.025,
+    "never": 0.0041667,
+    "shortfall": -0.0043259
+   },
+   "tight": {
+    "positions": 3948,
+    "first_stop": 0.015932,
+    "stopped": 1.0,
+    "hold_h": 2.1083,
+    "giveback_max": 650.33,
+    "giveback_p95": 93.425,
+    "whipsaw": 0.72695,
+    "rebound": 0.031603,
+    "net_30": -18.729,
+    "worst_200_30": -244.27,
+    "capture_30": -0.033263,
+    "net_60": -29.385,
+    "worst_200_60": -253.57,
+    "capture_60": -0.060717,
+    "filled_fast": 0.82624,
+    "stranded": 0.026596,
+    "never": 0.0030395,
+    "shortfall": -0.0040069
+   },
+   "current": {
+    "positions": 3948,
+    "first_stop": 0.038994,
+    "stopped": 1.0,
+    "hold_h": 9.725,
+    "giveback_max": 1120.0,
+    "giveback_p95": 140.54,
+    "whipsaw": 0.43769,
+    "rebound": 0.032178,
+    "net_30": -23.298,
+    "worst_200_30": -421.26,
+    "capture_30": -0.013249,
+    "net_60": -33.927,
+    "worst_200_60": -429.51,
+    "capture_60": -0.040823,
+    "filled_fast": 0.85866,
+    "stranded": 0.027862,
+    "never": 0.0058257,
+    "shortfall": -0.0048838
+   },
+   "ratchet": {
+    "positions": 3948,
+    "first_stop": 0.038994,
+    "stopped": 1.0,
+    "hold_h": 9.4,
+    "giveback_max": 1235.4,
+    "giveback_p95": 135.97,
+    "whipsaw": 0.46783,
+    "rebound": 0.032503,
+    "net_30": -22.261,
+    "worst_200_30": -443.53,
+    "capture_30": -0.0093531,
+    "net_60": -32.896,
+    "worst_200_60": -451.64,
+    "capture_60": -0.03695,
+    "filled_fast": 0.85512,
+    "stranded": 0.029635,
+    "never": 0.0055724,
+    "shortfall": -0.0049258
+   },
+   "tiered": {
+    "positions": 3948,
+    "first_stop": 0.038994,
+    "stopped": 1.0,
+    "hold_h": 9.725,
+    "giveback_max": 1120.0,
+    "giveback_p95": 140.54,
+    "whipsaw": 0.43769,
+    "rebound": 0.032178,
+    "net_30": -23.298,
+    "worst_200_30": -421.26,
+    "capture_30": -0.013249,
+    "net_60": -33.927,
+    "worst_200_60": -429.51,
+    "capture_60": -0.040823,
+    "filled_fast": 0.85866,
+    "stranded": 0.027862,
+    "never": 0.0058257,
+    "shortfall": -0.0048838
+   },
+   "ratchet_tiered": {
+    "positions": 3948,
+    "first_stop": 0.038994,
+    "stopped": 1.0,
+    "hold_h": 9.4,
+    "giveback_max": 1235.4,
+    "giveback_p95": 135.97,
+    "whipsaw": 0.46783,
+    "rebound": 0.032503,
+    "net_30": -22.261,
+    "worst_200_30": -443.53,
+    "capture_30": -0.0093531,
+    "net_60": -32.896,
+    "worst_200_60": -451.64,
+    "capture_60": -0.03695,
+    "filled_fast": 0.85512,
+    "stranded": 0.029635,
+    "never": 0.0055724,
+    "shortfall": -0.0049258
+   },
+   "hold": {
+    "positions": 3948,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 36323.0,
+    "giveback_p95": 774.53,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -75.679,
+    "worst_200_30": -1115.3,
+    "capture_30": -0.0021156,
+    "net_60": -85.994,
+    "worst_200_60": -1119.4,
+    "capture_60": -0.029756
+   }
+  },
+  "thin": {
+   "deep": {
+    "positions": 11139,
+    "first_stop": 0.18,
+    "stopped": 0.32947,
+    "hold_h": 168.0,
+    "giveback_max": 1835.6,
+    "giveback_p95": 592.3,
+    "whipsaw": 0.06485,
+    "rebound": 0.061468,
+    "net_30": -68.452,
+    "worst_200_30": -376.3,
+    "capture_30": 0.02026,
+    "net_60": -78.81,
+    "worst_200_60": -384.82,
+    "capture_60": -0.0057642,
+    "filled_fast": 0.73351,
+    "stranded": 0.053406,
+    "never": 0.0089918,
+    "shortfall": -0.0051293
+   },
+   "tight": {
+    "positions": 11139,
+    "first_stop": 0.011552,
+    "stopped": 0.99991,
+    "hold_h": 2.425,
+    "giveback_max": 899.26,
+    "giveback_p95": 58.621,
+    "whipsaw": 0.74214,
+    "rebound": 0.023984,
+    "net_30": -19.238,
+    "worst_200_30": -307.93,
+    "capture_30": -0.033871,
+    "net_60": -29.891,
+    "worst_200_60": -316.86,
+    "capture_60": -0.059572,
+    "filled_fast": 0.39881,
+    "stranded": 0.12947,
+    "never": 0.0084396,
+    "shortfall": -0.0050797
+   },
+   "current": {
+    "positions": 11139,
+    "first_stop": 0.029654,
+    "stopped": 0.99794,
+    "hold_h": 12.758,
+    "giveback_max": 1835.6,
+    "giveback_p95": 139.98,
+    "whipsaw": 0.38539,
+    "rebound": 0.026342,
+    "net_30": -24.8,
+    "worst_200_30": -373.58,
+    "capture_30": -0.010368,
+    "net_60": -35.42,
+    "worst_200_60": -382.11,
+    "capture_60": -0.036209,
+    "filled_fast": 0.5269,
+    "stranded": 0.10633,
+    "never": 0.011785,
+    "shortfall": -0.0057396
+   },
+   "ratchet": {
+    "positions": 11139,
+    "first_stop": 0.029654,
+    "stopped": 0.99829,
+    "hold_h": 12.225,
+    "giveback_max": 1809.2,
+    "giveback_p95": 131.2,
+    "whipsaw": 0.42374,
+    "rebound": 0.025999,
+    "net_30": -24.709,
+    "worst_200_30": -372.9,
+    "capture_30": -0.011077,
+    "net_60": -35.33,
+    "worst_200_60": -381.44,
+    "capture_60": -0.036914,
+    "filled_fast": 0.52824,
+    "stranded": 0.10926,
+    "never": 0.013849,
+    "shortfall": -0.0059297
+   },
+   "tiered": {
+    "positions": 11139,
+    "first_stop": 0.029654,
+    "stopped": 0.99794,
+    "hold_h": 11.992,
+    "giveback_max": 1835.6,
+    "giveback_p95": 160.09,
+    "whipsaw": 0.38539,
+    "rebound": 0.026342,
+    "net_30": -34.608,
+    "worst_200_30": -187.64,
+    "capture_30": -0.039046,
+    "net_60": -45.168,
+    "worst_200_60": -197.29,
+    "capture_60": -0.064716,
+    "filled_fast": 0.93118,
+    "stranded": 0.012684,
+    "never": 0.0025189,
+    "shortfall": -0.011274
+   },
+   "ratchet_tiered": {
+    "positions": 11139,
+    "first_stop": 0.029654,
+    "stopped": 0.99829,
+    "hold_h": 11.308,
+    "giveback_max": 1809.2,
+    "giveback_p95": 153.91,
+    "whipsaw": 0.42374,
+    "rebound": 0.025999,
+    "net_30": -34.142,
+    "worst_200_30": -186.25,
+    "capture_30": -0.038453,
+    "net_60": -44.706,
+    "worst_200_60": -195.91,
+    "capture_60": -0.064126,
+    "filled_fast": 0.93094,
+    "stranded": 0.013579,
+    "never": 0.0024281,
+    "shortfall": -0.011244
+   },
+   "hold": {
+    "positions": 11139,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 43354.0,
+    "giveback_p95": 766.67,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -72.426,
+    "worst_200_30": -811.71,
+    "capture_30": 0.0043768,
+    "net_60": -82.761,
+    "worst_200_60": -817.62,
+    "capture_60": -0.021553
+   }
+  }
+ },
+ "policies_hourly": {
+  "all": {
+   "deep": {
+    "positions": 101793,
+    "first_stop": 0.18,
+    "stopped": 0.29338,
+    "hold_h": 168.0,
+    "giveback_max": 16001.0,
+    "giveback_p95": 650.24,
+    "whipsaw": 0.037671,
+    "rebound": 0.055979,
+    "net_30": -49.114,
+    "worst_200_30": -406.6,
+    "capture_30": 0.064364,
+    "net_60": -59.588,
+    "worst_200_60": -414.93,
+    "capture_60": 0.036353,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0061557
+   },
+   "tight": {
+    "positions": 101793,
+    "first_stop": null,
+    "stopped": 1.0,
+    "hold_h": 2.5,
+    "giveback_max": 13577.0,
+    "giveback_p95": 91.533,
+    "whipsaw": 0.73196,
+    "rebound": 0.026268,
+    "net_30": -20.835,
+    "worst_200_30": -182.88,
+    "capture_30": -0.042553,
+    "net_60": -31.479,
+    "worst_200_60": -192.55,
+    "capture_60": -0.069925,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0067059
+   },
+   "current": {
+    "positions": 101793,
+    "first_stop": 0.032089,
+    "stopped": 0.9931,
+    "hold_h": 12.5,
+    "giveback_max": 13696.0,
+    "giveback_p95": 200.14,
+    "whipsaw": 0.39449,
+    "rebound": 0.028647,
+    "net_30": -22.385,
+    "worst_200_30": -179.46,
+    "capture_30": -0.0077108,
+    "net_60": -33.019,
+    "worst_200_60": -189.15,
+    "capture_60": -0.035291,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0063158
+   },
+   "ratchet": {
+    "positions": 101793,
+    "first_stop": 0.032089,
+    "stopped": 0.99374,
+    "hold_h": 12.5,
+    "giveback_max": 13696.0,
+    "giveback_p95": 184.45,
+    "whipsaw": 0.4143,
+    "rebound": 0.028303,
+    "net_30": -21.414,
+    "worst_200_30": -179.46,
+    "capture_30": -0.0040302,
+    "net_60": -32.054,
+    "worst_200_60": -189.15,
+    "capture_60": -0.031632,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0068895
+   },
+   "hold": {
+    "positions": 101793,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 51244.0,
+    "giveback_p95": 754.98,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -47.576,
+    "worst_200_30": -822.46,
+    "capture_30": 0.077961,
+    "net_60": -58.059,
+    "worst_200_60": -828.31,
+    "capture_60": 0.049869
+   }
+  },
+  "liquid": {
+   "deep": {
+    "positions": 21149,
+    "first_stop": 0.18,
+    "stopped": 0.34805,
+    "hold_h": 168.0,
+    "giveback_max": 4010.8,
+    "giveback_p95": 567.27,
+    "whipsaw": 0.027578,
+    "rebound": 0.0551,
+    "net_30": -56.062,
+    "worst_200_30": -414.97,
+    "capture_30": 0.074317,
+    "net_60": -66.494,
+    "worst_200_60": -423.26,
+    "capture_60": 0.043989,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0025667
+   },
+   "tight": {
+    "positions": 21149,
+    "first_stop": null,
+    "stopped": 1.0,
+    "hold_h": 2.5,
+    "giveback_max": 1090.6,
+    "giveback_p95": 113.0,
+    "whipsaw": 0.69947,
+    "rebound": 0.028644,
+    "net_30": -15.414,
+    "worst_200_30": -217.3,
+    "capture_30": -0.024471,
+    "net_60": -26.09,
+    "worst_200_60": -226.76,
+    "capture_60": -0.054208,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0024916
+   },
+   "current": {
+    "positions": 21149,
+    "first_stop": 0.037316,
+    "stopped": 0.99986,
+    "hold_h": 9.5,
+    "giveback_max": 1865.2,
+    "giveback_p95": 171.76,
+    "whipsaw": 0.42504,
+    "rebound": 0.030375,
+    "net_30": -19.219,
+    "worst_200_30": -150.13,
+    "capture_30": 0.00096732,
+    "net_60": -29.872,
+    "worst_200_60": -160.0,
+    "capture_60": -0.028922,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0022185
+   },
+   "ratchet": {
+    "positions": 21149,
+    "first_stop": 0.037316,
+    "stopped": 0.99991,
+    "hold_h": 9.5,
+    "giveback_max": 937.94,
+    "giveback_p95": 168.07,
+    "whipsaw": 0.43666,
+    "rebound": 0.030292,
+    "net_30": -18.936,
+    "worst_200_30": -150.13,
+    "capture_30": 0.0021946,
+    "net_60": -29.59,
+    "worst_200_60": -160.0,
+    "capture_60": -0.027702,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0023058
+   },
+   "hold": {
+    "positions": 21149,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 22720.0,
+    "giveback_p95": 721.43,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -60.478,
+    "worst_200_30": -977.47,
+    "capture_30": 0.067961,
+    "net_60": -70.884,
+    "worst_200_60": -982.39,
+    "capture_60": 0.037672
+   }
+  },
+  "mid": {
+   "deep": {
+    "positions": 23607,
+    "first_stop": 0.18,
+    "stopped": 0.32978,
+    "hold_h": 168.0,
+    "giveback_max": 3836.3,
+    "giveback_p95": 621.54,
+    "whipsaw": 0.032627,
+    "rebound": 0.055111,
+    "net_30": -53.975,
+    "worst_200_30": -404.25,
+    "capture_30": 0.052868,
+    "net_60": -64.42,
+    "worst_200_60": -412.6,
+    "capture_60": 0.024083,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.004753
+   },
+   "tight": {
+    "positions": 23607,
+    "first_stop": 0.015,
+    "stopped": 1.0,
+    "hold_h": 2.5,
+    "giveback_max": 712.68,
+    "giveback_p95": 94.557,
+    "whipsaw": 0.72157,
+    "rebound": 0.028997,
+    "net_30": -17.601,
+    "worst_200_30": -157.76,
+    "capture_30": -0.033426,
+    "net_60": -28.264,
+    "worst_200_60": -167.58,
+    "capture_60": -0.061694,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0047984
+   },
+   "current": {
+    "positions": 23607,
+    "first_stop": 0.036205,
+    "stopped": 0.99936,
+    "hold_h": 10.5,
+    "giveback_max": 2767.3,
+    "giveback_p95": 173.74,
+    "whipsaw": 0.43349,
+    "rebound": 0.030729,
+    "net_30": -20.53,
+    "worst_200_30": -158.76,
+    "capture_30": -0.0079678,
+    "net_60": -31.175,
+    "worst_200_60": -168.58,
+    "capture_60": -0.036388,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0045506
+   },
+   "ratchet": {
+    "positions": 23607,
+    "first_stop": 0.036205,
+    "stopped": 0.99945,
+    "hold_h": 10.5,
+    "giveback_max": 2767.3,
+    "giveback_p95": 167.14,
+    "whipsaw": 0.44592,
+    "rebound": 0.030623,
+    "net_30": -20.11,
+    "worst_200_30": -158.76,
+    "capture_30": -0.0063502,
+    "net_60": -30.758,
+    "worst_200_60": -168.58,
+    "capture_60": -0.03478,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.004754
+   },
+   "hold": {
+    "positions": 23607,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 51244.0,
+    "giveback_p95": 736.3,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -51.974,
+    "worst_200_30": -806.73,
+    "capture_30": 0.072133,
+    "net_60": -62.431,
+    "worst_200_60": -812.67,
+    "capture_60": 0.043233
+   }
+  },
+  "thin": {
+   "deep": {
+    "positions": 57037,
+    "first_stop": 0.18,
+    "stopped": 0.25804,
+    "hold_h": 168.0,
+    "giveback_max": 16001.0,
+    "giveback_p95": 698.35,
+    "whipsaw": 0.045387,
+    "rebound": 0.057329,
+    "net_30": -44.526,
+    "worst_200_30": -377.0,
+    "capture_30": 0.065678,
+    "net_60": -55.027,
+    "worst_200_60": -385.52,
+    "capture_60": 0.038691,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0086926
+   },
+   "tight": {
+    "positions": 57037,
+    "first_stop": 0.011242,
+    "stopped": 1.0,
+    "hold_h": 2.5,
+    "giveback_max": 13577.0,
+    "giveback_p95": 83.757,
+    "whipsaw": 0.7483,
+    "rebound": 0.024463,
+    "net_30": -24.184,
+    "worst_200_30": -172.81,
+    "capture_30": -0.051739,
+    "net_60": -34.808,
+    "worst_200_60": -182.55,
+    "capture_60": -0.078023,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.009058
+   },
+   "current": {
+    "positions": 57037,
+    "first_stop": 0.029274,
+    "stopped": 0.98801,
+    "hold_h": 14.5,
+    "giveback_max": 13696.0,
+    "giveback_p95": 223.75,
+    "whipsaw": 0.36669,
+    "rebound": 0.027224,
+    "net_30": -24.327,
+    "worst_200_30": -192.3,
+    "capture_30": -0.010331,
+    "net_60": -34.949,
+    "worst_200_60": -201.92,
+    "capture_60": -0.036863,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0085923
+   },
+   "ratchet": {
+    "positions": 57037,
+    "first_stop": 0.029274,
+    "stopped": 0.98909,
+    "hold_h": 14.5,
+    "giveback_max": 13696.0,
+    "giveback_p95": 197.54,
+    "whipsaw": 0.3927,
+    "rebound": 0.026625,
+    "net_30": -22.872,
+    "worst_200_30": -192.3,
+    "capture_30": -0.0050862,
+    "net_60": -33.503,
+    "worst_200_60": -201.92,
+    "capture_60": -0.03165,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0095007
+   },
+   "hold": {
+    "positions": 57037,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 46207.0,
+    "giveback_p95": 776.99,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -40.972,
+    "worst_200_30": -740.57,
+    "capture_30": 0.083343,
+    "net_60": -51.495,
+    "worst_200_60": -746.9,
+    "capture_60": 0.05625
+   }
+  }
+ },
+ "against_current": {
+  "all": {
+   "deep": {
+    "positions": 18614,
+    "gap": -47.234,
+    "ci": [
+     -75.344,
+     -8.5914
+    ]
+   },
+   "tight": {
+    "positions": 18614,
+    "gap": 5.3646,
+    "ci": [
+     0.72229,
+     9.5362
+    ]
+   },
+   "ratchet": {
+    "positions": 18614,
+    "gap": 0.40751,
+    "ci": [
+     -0.28252,
+     0.93517
+    ]
+   },
+   "tiered": {
+    "positions": 18614,
+    "gap": -5.8337,
+    "ci": [
+     -6.4405,
+     -5.1159
+    ]
+   },
+   "ratchet_tiered": {
+    "positions": 18614,
+    "gap": -5.2034,
+    "ci": [
+     -5.8637,
+     -4.6033
+    ]
+   },
+   "hold": {
+    "positions": 18614,
+    "gap": -50.093,
+    "ci": [
+     -81.746,
+     -8.5263
+    ]
+   }
+  },
+  "liquid": {
+   "deep": {
+    "positions": 3527,
+    "gap": -50.016,
+    "ci": [
+     -77.08,
+     -11.104
+    ]
+   },
+   "tight": {
+    "positions": 3527,
+    "gap": 5.7664,
+    "ci": [
+     -1.4671,
+     12.005
+    ]
+   },
+   "ratchet": {
+    "positions": 3527,
+    "gap": 0.71121,
+    "ci": [
+     0.22998,
+     1.2165
+    ]
+   },
+   "tiered": {
+    "positions": 3527,
+    "gap": 0.0,
+    "ci": [
+     0.0,
+     0.0
+    ]
+   },
+   "ratchet_tiered": {
+    "positions": 3527,
+    "gap": 0.71121,
+    "ci": [
+     0.22998,
+     1.2165
+    ]
+   },
+   "hold": {
+    "positions": 3527,
+    "gap": -56.574,
+    "ci": [
+     -89.29,
+     -13.084
+    ]
+   }
+  },
+  "mid": {
+   "deep": {
+    "positions": 3948,
+    "gap": -55.591,
+    "ci": [
+     -87.535,
+     -16.391
+    ]
+   },
+   "tight": {
+    "positions": 3948,
+    "gap": 4.5416,
+    "ci": [
+     -1.6,
+     9.5308
+    ]
+   },
+   "ratchet": {
+    "positions": 3948,
+    "gap": 1.0309,
+    "ci": [
+     -0.19203,
+     2.0556
+    ]
+   },
+   "tiered": {
+    "positions": 3948,
+    "gap": 0.0,
+    "ci": [
+     0.0,
+     0.0
+    ]
+   },
+   "ratchet_tiered": {
+    "positions": 3948,
+    "gap": 1.0309,
+    "ci": [
+     -0.19203,
+     2.0556
+    ]
+   },
+   "hold": {
+    "positions": 3948,
+    "gap": -52.068,
+    "ci": [
+     -89.127,
+     -3.6628
+    ]
+   }
+  },
+  "thin": {
+   "deep": {
+    "positions": 11139,
+    "gap": -43.39,
+    "ci": [
+     -72.741,
+     -3.145
+    ]
+   },
+   "tight": {
+    "positions": 11139,
+    "gap": 5.5291,
+    "ci": [
+     1.5908,
+     9.4166
+    ]
+   },
+   "ratchet": {
+    "positions": 11139,
+    "gap": 0.090405,
+    "ci": [
+     -0.87085,
+     1.0073
+    ]
+   },
+   "tiered": {
+    "positions": 11139,
+    "gap": -9.7485,
+    "ci": [
+     -10.828,
+     -8.5112
+    ]
+   },
+   "ratchet_tiered": {
+    "positions": 11139,
+    "gap": -9.2859,
+    "ci": [
+     -10.373,
+     -8.0367
+    ]
+   },
+   "hold": {
+    "positions": 11139,
+    "gap": -47.341,
+    "ci": [
+     -77.523,
+     -5.7342
+    ]
+   }
+  }
+ },
+ "timing": {
+  "tune": {
+   "all": {
+    "deep": {
+     "value": -0.0011938,
+     "gap": -0.0021527,
+     "ci": [
+      -0.0055858,
+      0.0006749
+     ]
+    },
+    "tight": {
+     "value": 4.7625e-05,
+     "gap": -0.00091122,
+     "ci": [
+      -0.0017676,
+      3.592e-05
+     ]
+    },
+    "current": {
+     "value": 0.00095885,
+     "gap": 0.0,
+     "ci": [
+      0.0,
+      0.0
+     ]
+    },
+    "ratchet": {
+     "value": 0.0014704,
+     "gap": 0.00051155,
+     "ci": [
+      0.00027435,
+      0.00075592
+     ]
+    },
+    "ratchet_loose": {
+     "value": 0.0014149,
+     "gap": 0.00045608,
+     "ci": [
+      0.00024755,
+      0.00067478
+     ]
+    },
+    "ratchet_late": {
+     "value": 0.0011534,
+     "gap": 0.00019453,
+     "ci": [
+      0.00010433,
+      0.00028456
+     ]
+    },
+    "width_1.0": {
+     "value": 0.00059341,
+     "gap": -0.00036544,
+     "ci": [
+      -0.00088816,
+      0.00017167
+     ]
+    },
+    "width_1.5": {
+     "value": 0.00083226,
+     "gap": -0.00012659,
+     "ci": [
+      -0.00045671,
+      0.00024611
+     ]
+    },
+    "width_2.0": {
+     "value": 0.00096738,
+     "gap": 8.5276e-06,
+     "ci": [
+      -0.00019584,
+      0.00024096
+     ]
+    },
+    "width_3.0": {
+     "value": 0.00091421,
+     "gap": -4.4636e-05,
+     "ci": [
+      -0.00029047,
+      0.00019481
+     ]
+    },
+    "width_4.0": {
+     "value": 0.0012455,
+     "gap": 0.00028664,
+     "ci": [
+      -0.00039745,
+      0.0010021
+     ]
+    },
+    "width_5.0": {
+     "value": 0.0013988,
+     "gap": 0.00043996,
+     "ci": [
+      -0.00060898,
+      0.001432
+     ]
+    },
+    "no_cap": {
+     "value": -0.0010199,
+     "gap": -0.0019788,
+     "ci": [
+      -0.0025478,
+      -0.0015391
+     ]
+    },
+    "patient": {
+     "value": 0.00029617,
+     "gap": -0.00066268,
+     "ci": [
+      -0.001389,
+      0.00012861
+     ]
+    }
+   },
+   "liquid": {
+    "deep": {
+     "value": -0.00098869,
+     "gap": -0.00091554,
+     "ci": [
+      -0.0053854,
+      0.0034651
+     ]
+    },
+    "tight": {
+     "value": -0.00012777,
+     "gap": -5.4621e-05,
+     "ci": [
+      -0.00084904,
+      0.00077197
+     ]
+    },
+    "current": {
+     "value": -7.3153e-05,
+     "gap": 0.0,
+     "ci": [
+      0.0,
+      0.0
+     ]
+    },
+    "ratchet": {
+     "value": 2.2128e-05,
+     "gap": 9.5281e-05,
+     "ci": [
+      -6.7457e-05,
+      0.00027801
+     ]
+    },
+    "ratchet_loose": {
+     "value": 5.8059e-06,
+     "gap": 7.8959e-05,
+     "ci": [
+      -5.5887e-05,
+      0.00020923
+     ]
+    },
+    "ratchet_late": {
+     "value": -2.6184e-05,
+     "gap": 4.6969e-05,
+     "ci": [
+      -3.1613e-05,
+      0.0001266
+     ]
+    },
+    "width_1.0": {
+     "value": 3.482e-06,
+     "gap": 7.6635e-05,
+     "ci": [
+      -0.00069117,
+      0.00086333
+     ]
+    },
+    "width_1.5": {
+     "value": -2.4982e-05,
+     "gap": 4.8171e-05,
+     "ci": [
+      -0.00042024,
+      0.00051406
+     ]
+    },
+    "width_2.0": {
+     "value": -4.9241e-05,
+     "gap": 2.3912e-05,
+     "ci": [
+      -0.00031206,
+      0.00036069
+     ]
+    },
+    "width_3.0": {
+     "value": -7.5738e-05,
+     "gap": -2.5849e-06,
+     "ci": [
+      -0.00042252,
+      0.0003888
+     ]
+    },
+    "width_4.0": {
+     "value": 0.00087552,
+     "gap": 0.00094867,
+     "ci": [
+      -0.00016585,
+      0.0020602
+     ]
+    },
+    "width_5.0": {
+     "value": 0.0012905,
+     "gap": 0.0013637,
+     "ci": [
+      -0.00034172,
+      0.0029847
+     ]
+    },
+    "no_cap": {
+     "value": -0.00095777,
+     "gap": -0.00088462,
+     "ci": [
+      -0.0014688,
+      -0.00025919
+     ]
+    },
+    "patient": {
+     "value": -0.0001626,
+     "gap": -8.9448e-05,
+     "ci": [
+      -0.00027518,
+      6.6283e-05
+     ]
+    }
+   },
+   "mid": {
+    "deep": {
+     "value": -0.0024861,
+     "gap": -0.0023913,
+     "ci": [
+      -0.0065279,
+      0.0010842
+     ]
+    },
+    "tight": {
+     "value": 0.00019649,
+     "gap": 0.00029138,
+     "ci": [
+      -0.00036608,
+      0.0009153
+     ]
+    },
+    "current": {
+     "value": -9.4882e-05,
+     "gap": 0.0,
+     "ci": [
+      0.0,
+      0.0
+     ]
+    },
+    "ratchet": {
+     "value": 9.7481e-05,
+     "gap": 0.00019236,
+     "ci": [
+      2.5569e-05,
+      0.00034255
+     ]
+    },
+    "ratchet_loose": {
+     "value": 4.536e-05,
+     "gap": 0.00014024,
+     "ci": [
+      -1.8015e-05,
+      0.00028866
+     ]
+    },
+    "ratchet_late": {
+     "value": 1.76e-05,
+     "gap": 0.00011248,
+     "ci": [
+      2.0056e-05,
+      0.00020711
+     ]
+    },
+    "width_1.0": {
+     "value": 0.00041505,
+     "gap": 0.00050994,
+     "ci": [
+      -2.1374e-05,
+      0.0010307
+     ]
+    },
+    "width_1.5": {
+     "value": 0.00011782,
+     "gap": 0.0002127,
+     "ci": [
+      -0.00021729,
+      0.0006409
+     ]
+    },
+    "width_2.0": {
+     "value": -2.4786e-06,
+     "gap": 9.2404e-05,
+     "ci": [
+      -0.00013846,
+      0.00033782
+     ]
+    },
+    "width_3.0": {
+     "value": -0.00027616,
+     "gap": -0.00018128,
+     "ci": [
+      -0.00049678,
+      0.00013981
+     ]
+    },
+    "width_4.0": {
+     "value": 0.0001318,
+     "gap": 0.00022668,
+     "ci": [
+      -0.00072738,
+      0.0013146
+     ]
+    },
+    "width_5.0": {
+     "value": 0.00037166,
+     "gap": 0.00046654,
+     "ci": [
+      -0.00097399,
+      0.0018729
+     ]
+    },
+    "no_cap": {
+     "value": -0.00086774,
+     "gap": -0.00077286,
+     "ci": [
+      -0.0011536,
+      -0.00038343
+     ]
+    },
+    "patient": {
+     "value": -0.00012671,
+     "gap": -3.1825e-05,
+     "ci": [
+      -0.00024952,
+      0.0002012
+     ]
+    }
+   },
+   "thin": {
+    "deep": {
+     "value": -0.00094403,
+     "gap": -0.0022827,
+     "ci": [
+      -0.0052244,
+      0.00027403
+     ]
+    },
+    "tight": {
+     "value": 4.0772e-05,
+     "gap": -0.0012979,
+     "ci": [
+      -0.0025657,
+      0.00017326
+     ]
+    },
+    "current": {
+     "value": 0.0013387,
+     "gap": 0.0,
+     "ci": [
+      0.0,
+      0.0
+     ]
+    },
+    "ratchet": {
+     "value": 0.0021631,
+     "gap": 0.0008244,
+     "ci": [
+      0.00042521,
+      0.0012236
+     ]
+    },
+    "ratchet_loose": {
+     "value": 0.002093,
+     "gap": 0.00075425,
+     "ci": [
+      0.00039037,
+      0.0011381
+     ]
+    },
+    "ratchet_late": {
+     "value": 0.0016234,
+     "gap": 0.00028467,
+     "ci": [
+      0.00012284,
+      0.00044617
+     ]
+    },
+    "width_1.0": {
+     "value": 0.00049965,
+     "gap": -0.00083905,
+     "ci": [
+      -0.0015957,
+      -6.3578e-05
+     ]
+    },
+    "width_1.5": {
+     "value": 0.00099247,
+     "gap": -0.00034624,
+     "ci": [
+      -0.00082251,
+      0.00020476
+     ]
+    },
+    "width_2.0": {
+     "value": 0.0012847,
+     "gap": -5.3966e-05,
+     "ci": [
+      -0.0003094,
+      0.00022423
+     ]
+    },
+    "width_3.0": {
+     "value": 0.0013705,
+     "gap": 3.1754e-05,
+     "ci": [
+      -0.0002147,
+      0.00025838
+     ]
+    },
+    "width_4.0": {
+     "value": 0.0015288,
+     "gap": 0.0001901,
+     "ci": [
+      -0.00038495,
+      0.0007568
+     ]
+    },
+    "width_5.0": {
+     "value": 0.0016091,
+     "gap": 0.00027039,
+     "ci": [
+      -0.00059045,
+      0.0010143
+     ]
+    },
+    "no_cap": {
+     "value": -0.001656,
+     "gap": -0.0029947,
+     "ci": [
+      -0.0038683,
+      -0.002356
+     ]
+    },
+    "patient": {
+     "value": 0.00062394,
+     "gap": -0.00071476,
+     "ci": [
+      -0.0018772,
+      0.00053488
+     ]
+    }
+   }
+  },
+  "check": {
+   "all": {
+    "deep": {
+     "value": -0.003553,
+     "gap": -0.0029944,
+     "ci": [
+      -0.0084455,
+      0.001948
+     ]
+    },
+    "tight": {
+     "value": -0.00049074,
+     "gap": 6.7886e-05,
+     "ci": [
+      -0.00088557,
+      0.0010287
+     ]
+    },
+    "current": {
+     "value": -0.00055863,
+     "gap": 0.0,
+     "ci": [
+      0.0,
+      0.0
+     ]
+    },
+    "ratchet": {
+     "value": -0.0004304,
+     "gap": 0.00012823,
+     "ci": [
+      -0.00021475,
+      0.00044759
+     ]
+    },
+    "ratchet_loose": {
+     "value": -0.00050414,
+     "gap": 5.4488e-05,
+     "ci": [
+      -0.00024668,
+      0.00033134
+     ]
+    },
+    "ratchet_late": {
+     "value": -0.00057464,
+     "gap": -1.6012e-05,
+     "ci": [
+      -0.00017412,
+      0.00012451
+     ]
+    },
+    "width_1.0": {
+     "value": -0.00060066,
+     "gap": -4.2038e-05,
+     "ci": [
+      -0.0010304,
+      0.00098763
+     ]
+    },
+    "width_1.5": {
+     "value": -0.00059855,
+     "gap": -3.9927e-05,
+     "ci": [
+      -0.00084364,
+      0.00065835
+     ]
+    },
+    "width_2.0": {
+     "value": -0.00075708,
+     "gap": -0.00019845,
+     "ci": [
+      -0.00079704,
+      0.00027763
+     ]
+    },
+    "width_3.0": {
+     "value": -0.00064732,
+     "gap": -8.8691e-05,
+     "ci": [
+      -0.0005757,
+      0.00038026
+     ]
+    },
+    "width_4.0": {
+     "value": -0.00063968,
+     "gap": -8.1057e-05,
+     "ci": [
+      -0.00132,
+      0.0010839
+     ]
+    },
+    "width_5.0": {
+     "value": -0.0016965,
+     "gap": -0.0011378,
+     "ci": [
+      -0.0025272,
+      0.00015635
+     ]
+    },
+    "no_cap": {
+     "value": -0.0015315,
+     "gap": -0.00097284,
+     "ci": [
+      -0.0019162,
+      6.8416e-05
+     ]
+    },
+    "patient": {
+     "value": -0.00055072,
+     "gap": 7.9026e-06,
+     "ci": [
+      -0.0006733,
+      0.00072326
+     ]
+    }
+   },
+   "liquid": {
+    "deep": {
+     "value": -0.0030578,
+     "gap": -0.002633,
+     "ci": [
+      -0.0081573,
+      0.0037824
+     ]
+    },
+    "tight": {
+     "value": -0.00036111,
+     "gap": 6.3683e-05,
+     "ci": [
+      -0.0018912,
+      0.0024694
+     ]
+    },
+    "current": {
+     "value": -0.00042479,
+     "gap": 0.0,
+     "ci": [
+      0.0,
+      0.0
+     ]
+    },
+    "ratchet": {
+     "value": -0.00015315,
+     "gap": 0.00027164,
+     "ci": [
+      3.7185e-08,
+      0.00057279
+     ]
+    },
+    "ratchet_loose": {
+     "value": -0.0003614,
+     "gap": 6.3398e-05,
+     "ci": [
+      -0.00021518,
+      0.0002954
+     ]
+    },
+    "ratchet_late": {
+     "value": -0.00044887,
+     "gap": -2.4079e-05,
+     "ci": [
+      -0.00018736,
+      0.00012674
+     ]
+    },
+    "width_1.0": {
+     "value": -0.00069224,
+     "gap": -0.00026745,
+     "ci": [
+      -0.002077,
+      0.0017774
+     ]
+    },
+    "width_1.5": {
+     "value": -0.00052587,
+     "gap": -0.00010107,
+     "ci": [
+      -0.0013798,
+      0.00093339
+     ]
+    },
+    "width_2.0": {
+     "value": -0.00088173,
+     "gap": -0.00045694,
+     "ci": [
+      -0.0013461,
+      0.00027668
+     ]
+    },
+    "width_3.0": {
+     "value": -0.00064201,
+     "gap": -0.00021722,
+     "ci": [
+      -0.0013034,
+      0.00081157
+     ]
+    },
+    "width_4.0": {
+     "value": -0.00050454,
+     "gap": -7.9746e-05,
+     "ci": [
+      -0.0024276,
+      0.0021106
+     ]
+    },
+    "width_5.0": {
+     "value": -0.0017825,
+     "gap": -0.0013577,
+     "ci": [
+      -0.0040436,
+      0.001259
+     ]
+    },
+    "no_cap": {
+     "value": -0.0012017,
+     "gap": -0.00077688,
+     "ci": [
+      -0.0023693,
+      0.00066399
+     ]
+    },
+    "patient": {
+     "value": -0.00036833,
+     "gap": 5.6463e-05,
+     "ci": [
+      -2.0304e-05,
+      0.00012921
+     ]
+    }
+   },
+   "mid": {
+    "deep": {
+     "value": -0.0056564,
+     "gap": -0.0064833,
+     "ci": [
+      -0.012279,
+      -0.0013207
+     ]
+    },
+    "tight": {
+     "value": 0.0007565,
+     "gap": -7.0405e-05,
+     "ci": [
+      -0.0023426,
+      0.001881
+     ]
+    },
+    "current": {
+     "value": 0.00082691,
+     "gap": 0.0,
+     "ci": [
+      0.0,
+      0.0
+     ]
+    },
+    "ratchet": {
+     "value": 0.0012929,
+     "gap": 0.00046603,
+     "ci": [
+      -0.0001987,
+      0.0010436
+     ]
+    },
+    "ratchet_loose": {
+     "value": 0.0010246,
+     "gap": 0.00019772,
+     "ci": [
+      -0.00025963,
+      0.00058039
+     ]
+    },
+    "ratchet_late": {
+     "value": 0.0012386,
+     "gap": 0.00041174,
+     "ci": [
+      7.7541e-05,
+      0.00074569
+     ]
+    },
+    "width_1.0": {
+     "value": 0.00072853,
+     "gap": -9.8372e-05,
+     "ci": [
+      -0.0022711,
+      0.0014782
+     ]
+    },
+    "width_1.5": {
+     "value": 0.00090158,
+     "gap": 7.467e-05,
+     "ci": [
+      -0.0018445,
+      0.001536
+     ]
+    },
+    "width_2.0": {
+     "value": 0.00067436,
+     "gap": -0.00015254,
+     "ci": [
+      -0.0015275,
+      0.0009341
+     ]
+    },
+    "width_3.0": {
+     "value": 0.00097012,
+     "gap": 0.00014322,
+     "ci": [
+      -0.00095428,
+      0.0013375
+     ]
+    },
+    "width_4.0": {
+     "value": 0.00093135,
+     "gap": 0.00010444,
+     "ci": [
+      -0.0018955,
+      0.0023432
+     ]
+    },
+    "width_5.0": {
+     "value": -0.00017377,
+     "gap": -0.0010007,
+     "ci": [
+      -0.0033606,
+      0.001481
+     ]
+    },
+    "no_cap": {
+     "value": 0.00032541,
+     "gap": -0.00050149,
+     "ci": [
+      -0.0017766,
+      0.00064635
+     ]
+    },
+    "patient": {
+     "value": 0.0008032,
+     "gap": -2.3702e-05,
+     "ci": [
+      -0.00024389,
+      0.00019204
+     ]
+    }
+   },
+   "thin": {
+    "deep": {
+     "value": -0.0030491,
+     "gap": -0.0017416,
+     "ci": [
+      -0.0075306,
+      0.0035754
+     ]
+    },
+    "tight": {
+     "value": -0.00096854,
+     "gap": 0.0003389,
+     "ci": [
+      -0.00055206,
+      0.0013563
+     ]
+    },
+    "current": {
+     "value": -0.0013074,
+     "gap": 0.0,
+     "ci": [
+      0.0,
+      0.0
+     ]
+    },
+    "ratchet": {
+     "value": -0.0013297,
+     "gap": -2.224e-05,
+     "ci": [
+      -0.00047604,
+      0.00038309
+     ]
+    },
+    "ratchet_loose": {
+     "value": -0.0012869,
+     "gap": 2.0592e-05,
+     "ci": [
+      -0.00037098,
+      0.0004035
+     ]
+    },
+    "ratchet_late": {
+     "value": -0.00147,
+     "gap": -0.00016254,
+     "ci": [
+      -0.00042293,
+      0.00013811
+     ]
+    },
+    "width_1.0": {
+     "value": -0.0012658,
+     "gap": 4.1599e-05,
+     "ci": [
+      -0.00068297,
+      0.00092372
+     ]
+    },
+    "width_1.5": {
+     "value": -0.0013929,
+     "gap": -8.545e-05,
+     "ci": [
+      -0.00072152,
+      0.00071301
+     ]
+    },
+    "width_2.0": {
+     "value": -0.0014543,
+     "gap": -0.00014687,
+     "ci": [
+      -0.00058373,
+      0.00037324
+     ]
+    },
+    "width_3.0": {
+     "value": -0.0014125,
+     "gap": -0.00010507,
+     "ci": [
+      -0.00040459,
+      0.00018224
+     ]
+    },
+    "width_4.0": {
+     "value": -0.0013855,
+     "gap": -7.8084e-05,
+     "ci": [
+      -0.00082278,
+      0.00067166
+     ]
+    },
+    "width_5.0": {
+     "value": -0.0023471,
+     "gap": -0.0010396,
+     "ci": [
+      -0.0018986,
+      -0.00023735
+     ]
+    },
+    "no_cap": {
+     "value": -0.0025381,
+     "gap": -0.0012307,
+     "ci": [
+      -0.0023842,
+      0.0002125
+     ]
+    },
+    "patient": {
+     "value": -0.0010843,
+     "gap": 0.00022311,
+     "ci": [
+      -0.00062755,
+      0.0012092
+     ]
+    }
+   }
+  }
+ },
+ "decisions": {
+  "liquid": {
+   "width": {
+    "picks": [
+     "width_5.0",
+     "width_1.0",
+     "width_1.0",
+     "width_5.0"
+    ],
+    "final": "width_5.0",
+    "gap": 0.0006052,
+    "ci": [
+     -0.0023605,
+     0.0042895
+    ],
+    "check": {
+     "value": -0.0017825,
+     "gap": -0.0013577,
+     "ci": [
+      -0.0040436,
+      0.001259
+     ]
+    },
+    "adopt": false
+   },
+   "ratchet": {
+    "picks": [
+     "ratchet",
+     "ratchet",
+     "ratchet",
+     "ratchet"
+    ],
+    "final": "ratchet",
+    "gap": 2.0925e-05,
+    "ci": [
+     -0.00015175,
+     0.00019801
+    ],
+    "check": {
+     "value": -0.00015315,
+     "gap": 0.00027164,
+     "ci": [
+      3.7185e-08,
+      0.00057279
+     ]
+    },
+    "adopt": false
+   }
+  },
+  "mid": {
+   "width": {
+    "picks": [
+     "width_1.0",
+     "width_1.0",
+     "width_1.0",
+     "width_1.0"
+    ],
+    "final": "width_1.0",
+    "gap": 0.00051176,
+    "ci": [
+     -0.00016641,
+     0.0011889
+    ],
+    "check": {
+     "value": 0.00072853,
+     "gap": -9.8372e-05,
+     "ci": [
+      -0.0022711,
+      0.0014782
+     ]
+    },
+    "adopt": false
+   },
+   "ratchet": {
+    "picks": [
+     "ratchet",
+     "ratchet",
+     "ratchet",
+     "ratchet"
+    ],
+    "final": "ratchet",
+    "gap": 0.00010919,
+    "ci": [
+     -9.6709e-05,
+     0.00030801
+    ],
+    "check": {
+     "value": 0.0012929,
+     "gap": 0.00046603,
+     "ci": [
+      -0.0001987,
+      0.0010436
+     ]
+    },
+    "adopt": false
+   }
+  },
+  "thin": {
+   "width": {
+    "picks": [
+     "current",
+     "width_1.5",
+     "current",
+     "width_5.0"
+    ],
+    "final": "width_5.0",
+    "gap": -0.00014547,
+    "ci": [
+     -0.0015511,
+     0.0014508
+    ],
+    "check": {
+     "value": -0.0023471,
+     "gap": -0.0010396,
+     "ci": [
+      -0.0018986,
+      -0.00023735
+     ]
+    },
+    "adopt": false
+   },
+   "ratchet": {
+    "picks": [
+     "ratchet",
+     "ratchet",
+     "ratchet",
+     "ratchet"
+    ],
+    "final": "ratchet",
+    "gap": 0.00060796,
+    "ci": [
+     8.4085e-05,
+     0.0010669
+    ],
+    "check": {
+     "value": -0.0013297,
+     "gap": -2.224e-05,
+     "ci": [
+      -0.00047604,
+      0.00038309
+     ]
+    },
+    "adopt": false
+   }
+  }
+ },
+ "ratchet_armed": {
+  "all": {
+   "share": 0.13726,
+   "positions": 2555,
+   "gap": 2.9689,
+   "ci": [
+    -1.95,
+    7.2225
+   ],
+   "ratchet": {
+    "positions": 2555,
+    "first_stop": 0.038961,
+    "stopped": 1.0,
+    "hold_h": 11.842,
+    "giveback_max": 1809.2,
+    "giveback_p95": 123.94,
+    "whipsaw": 0.66928,
+    "rebound": 0.03778,
+    "net_30": 101.07,
+    "worst_200_30": -503.03,
+    "capture_30": 0.20992,
+    "net_60": 89.702,
+    "worst_200_60": -510.79,
+    "capture_60": 0.18688,
+    "filled_fast": 0.74286,
+    "stranded": 0.10294,
+    "never": 0.032094,
+    "shortfall": -0.0092731
+   },
+   "current": {
+    "positions": 2555,
+    "first_stop": 0.038961,
+    "stopped": 0.99843,
+    "hold_h": 16.142,
+    "giveback_max": 1835.6,
+    "giveback_p95": 177.64,
+    "whipsaw": 0.42415,
+    "rebound": 0.037455,
+    "net_30": 98.087,
+    "worst_200_30": -445.05,
+    "capture_30": 0.20647,
+    "net_60": 86.733,
+    "worst_200_60": -453.16,
+    "capture_60": 0.18345,
+    "filled_fast": 0.74598,
+    "stranded": 0.086241,
+    "never": 0.022344,
+    "shortfall": -0.0081223
+   }
+  },
+  "liquid": {
+   "share": 0.11568,
+   "positions": 408,
+   "gap": 6.1481,
+   "ci": [
+    1.7456,
+    11.468
+   ],
+   "ratchet": {
+    "positions": 408,
+    "first_stop": 0.043918,
+    "stopped": 1.0,
+    "hold_h": 9.6542,
+    "giveback_max": 1099.0,
+    "giveback_p95": 134.75,
+    "whipsaw": 0.61765,
+    "rebound": 0.03555,
+    "net_30": 109.24,
+    "worst_200_30": -529.26,
+    "capture_30": 0.27132,
+    "net_60": 97.815,
+    "worst_200_60": -536.86,
+    "capture_60": 0.24316,
+    "filled_fast": 0.95588,
+    "stranded": 0.022059,
+    "never": 0.014706,
+    "shortfall": -0.0065273
+   },
+   "current": {
+    "positions": 408,
+    "first_stop": 0.043918,
+    "stopped": 1.0,
+    "hold_h": 12.9,
+    "giveback_max": 1099.0,
+    "giveback_p95": 150.81,
+    "whipsaw": 0.41912,
+    "rebound": 0.037537,
+    "net_30": 103.05,
+    "worst_200_30": -529.26,
+    "capture_30": 0.25657,
+    "net_60": 91.666,
+    "worst_200_60": -536.86,
+    "capture_60": 0.22849,
+    "filled_fast": 0.97549,
+    "stranded": 0.014706,
+    "never": 0.0073529,
+    "shortfall": -0.0048831
+   }
+  },
+  "mid": {
+   "share": 0.14286,
+   "positions": 564,
+   "gap": 7.2163,
+   "ci": [
+    -1.3012,
+    15.103
+   ],
+   "ratchet": {
+    "positions": 564,
+    "first_stop": 0.04461,
+    "stopped": 1.0,
+    "hold_h": 9.85,
+    "giveback_max": 1235.4,
+    "giveback_p95": 115.63,
+    "whipsaw": 0.66489,
+    "rebound": 0.042731,
+    "net_30": 101.81,
+    "worst_200_30": -808.38,
+    "capture_30": 0.20132,
+    "net_60": 90.432,
+    "worst_200_60": -814.31,
+    "capture_60": 0.17918,
+    "filled_fast": 0.85284,
+    "stranded": 0.047872,
+    "never": 0.014184,
+    "shortfall": -0.0073489
+   },
+   "current": {
+    "positions": 564,
+    "first_stop": 0.04461,
+    "stopped": 1.0,
+    "hold_h": 13.417,
+    "giveback_max": 689.97,
+    "giveback_p95": 156.52,
+    "whipsaw": 0.4539,
+    "rebound": 0.038795,
+    "net_30": 94.549,
+    "worst_200_30": -523.64,
+    "capture_30": 0.18803,
+    "net_60": 83.215,
+    "worst_200_60": -531.28,
+    "capture_60": 0.16597,
+    "filled_fast": 0.87766,
+    "stranded": 0.035461,
+    "never": 0.015957,
+    "shortfall": -0.0070549
+   }
+  },
+  "thin": {
+   "share": 0.14211,
+   "positions": 1583,
+   "gap": 0.63615,
+   "ci": [
+    -5.9609,
+    7.4059
+   ],
+   "ratchet": {
+    "positions": 1583,
+    "first_stop": 0.035291,
+    "stopped": 1.0,
+    "hold_h": 13.475,
+    "giveback_max": 1809.2,
+    "giveback_p95": 115.23,
+    "whipsaw": 0.68414,
+    "rebound": 0.036139,
+    "net_30": 98.709,
+    "worst_200_30": -396.48,
+    "capture_30": 0.20016,
+    "net_60": 87.351,
+    "worst_200_60": -404.87,
+    "capture_60": 0.17787,
+    "filled_fast": 0.64877,
+    "stranded": 0.1434,
+    "never": 0.042956,
+    "shortfall": -0.010666
+   },
+   "current": {
+    "positions": 1583,
+    "first_stop": 0.035291,
+    "stopped": 0.99747,
+    "hold_h": 19.092,
+    "giveback_max": 1835.6,
+    "giveback_p95": 188.07,
+    "whipsaw": 0.41482,
+    "rebound": 0.036989,
+    "net_30": 98.069,
+    "worst_200_30": -409.63,
+    "capture_30": 0.20266,
+    "net_60": 86.715,
+    "worst_200_60": -417.95,
+    "capture_60": 0.18035,
+    "filled_fast": 0.63965,
+    "stranded": 0.12286,
+    "never": 0.028499,
+    "shortfall": -0.0093406
+   }
+  }
+ },
+ "worst_givebacks": {
+  "looked_at": 20,
+  "never_sold": 20
+ },
+ "buffers": {
+  "over $1M": {
+   "tables": {
+    "central": {
+     "0.002": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.225,
+      "giveback_max": 1099.0,
+      "giveback_p95": 133.57,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -21.893,
+      "worst_200_30": -261.61,
+      "capture_30": -0.0089265,
+      "net_60": -32.53,
+      "worst_200_60": -270.81,
+      "capture_60": -0.038976,
+      "filled_fast": 0.94216,
+      "stranded": 0.020697,
+      "never": 0.0036859,
+      "shortfall": -0.0023279
+     },
+     "0.004": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.1083,
+      "giveback_max": 1099.0,
+      "giveback_p95": 135.62,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -22.661,
+      "worst_200_30": -220.81,
+      "capture_30": -0.012456,
+      "net_60": -33.294,
+      "worst_200_60": -230.25,
+      "capture_60": -0.042484,
+      "filled_fast": 0.9759,
+      "stranded": 0.0082223,
+      "never": 0.0014176,
+      "shortfall": -0.0027585
+     },
+     "0.0075": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0917,
+      "giveback_max": 1099.0,
+      "giveback_p95": 139.9,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -23.413,
+      "worst_200_30": -203.19,
+      "capture_30": -0.015717,
+      "net_60": -34.041,
+      "worst_200_60": -212.74,
+      "capture_60": -0.045726,
+      "filled_fast": 0.98809,
+      "stranded": 0.00482,
+      "never": 0.0011341,
+      "shortfall": -0.003178
+     },
+     "0.01": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0917,
+      "giveback_max": 1099.0,
+      "giveback_p95": 142.21,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -23.737,
+      "worst_200_30": -206.63,
+      "capture_30": -0.016981,
+      "net_60": -34.363,
+      "worst_200_60": -216.16,
+      "capture_60": -0.046982,
+      "filled_fast": 0.99234,
+      "stranded": 0.0036859,
+      "never": 0.0011341,
+      "shortfall": -0.00336
+     },
+     "0.015": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0917,
+      "giveback_max": 1099.0,
+      "giveback_p95": 146.42,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -23.718,
+      "worst_200_30": -176.04,
+      "capture_30": -0.017019,
+      "net_60": -34.344,
+      "worst_200_60": -185.75,
+      "capture_60": -0.04702,
+      "filled_fast": 0.99631,
+      "stranded": 0.0022682,
+      "never": 0.00028353,
+      "shortfall": -0.0033653
+     },
+     "0.02": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0417,
+      "giveback_max": 1099.0,
+      "giveback_p95": 147.95,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -23.899,
+      "worst_200_30": -181.06,
+      "capture_30": -0.017747,
+      "net_60": -34.524,
+      "worst_200_60": -190.75,
+      "capture_60": -0.047744,
+      "filled_fast": 0.99887,
+      "stranded": 0.00085058,
+      "never": 0.00028353,
+      "shortfall": -0.0034662
+     },
+     "0.03": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0083,
+      "giveback_max": 294.7,
+      "giveback_p95": 147.98,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -23.807,
+      "worst_200_30": -165.31,
+      "capture_30": -0.017183,
+      "net_60": -34.432,
+      "worst_200_60": -175.09,
+      "capture_60": -0.047183,
+      "filled_fast": 0.99972,
+      "stranded": 0.0,
+      "never": 0.0,
+      "shortfall": -0.0034429
+     },
+     "0.05": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0083,
+      "giveback_max": 294.7,
+      "giveback_p95": 147.98,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -23.901,
+      "worst_200_30": -167.88,
+      "capture_30": -0.017624,
+      "net_60": -34.526,
+      "worst_200_60": -177.64,
+      "capture_60": -0.047622,
+      "filled_fast": 1.0,
+      "stranded": 0.0,
+      "never": 0.0,
+      "shortfall": -0.0034921
+     }
+    },
+    "at_stop": {
+     "0.002": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.1583,
+      "giveback_max": 1099.0,
+      "giveback_p95": 132.44,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -21.154,
+      "worst_200_30": -236.15,
+      "capture_30": -0.0073186,
+      "net_60": -31.795,
+      "worst_200_60": -245.5,
+      "capture_60": -0.037378,
+      "filled_fast": 0.96598,
+      "stranded": 0.013326,
+      "never": 0.0022682,
+      "shortfall": -0.0019113
+     },
+     "0.004": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.1083,
+      "giveback_max": 1099.0,
+      "giveback_p95": 135.15,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -21.202,
+      "worst_200_30": -197.92,
+      "capture_30": -0.0075957,
+      "net_60": -31.843,
+      "worst_200_60": -207.51,
+      "capture_60": -0.037653,
+      "filled_fast": 0.98696,
+      "stranded": 0.005387,
+      "never": 0.00085058,
+      "shortfall": -0.0019567
+     },
+     "0.0075": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.025,
+      "giveback_max": 277.87,
+      "giveback_p95": 137.39,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -21.054,
+      "worst_200_30": -142.02,
+      "capture_30": -0.0076639,
+      "net_60": -31.696,
+      "worst_200_60": -151.93,
+      "capture_60": -0.037721,
+      "filled_fast": 0.9966,
+      "stranded": 0.00085058,
+      "never": 0.0,
+      "shortfall": -0.0019017
+     },
+     "0.01": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.025,
+      "giveback_max": 277.87,
+      "giveback_p95": 138.28,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -21.142,
+      "worst_200_30": -143.91,
+      "capture_30": -0.0080228,
+      "net_60": -31.783,
+      "worst_200_60": -153.81,
+      "capture_60": -0.038078,
+      "filled_fast": 0.99915,
+      "stranded": 0.00056705,
+      "never": 0.0,
+      "shortfall": -0.0019511
+     },
+     "0.015": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.025,
+      "giveback_max": 277.87,
+      "giveback_p95": 139.19,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -21.219,
+      "worst_200_30": -145.39,
+      "capture_30": -0.0083513,
+      "net_60": -31.86,
+      "worst_200_60": -155.29,
+      "capture_60": -0.038404,
+      "filled_fast": 0.99972,
+      "stranded": 0.00028353,
+      "never": 0.0,
+      "shortfall": -0.0019946
+     },
+     "0.02": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0083,
+      "giveback_max": 277.87,
+      "giveback_p95": 139.19,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -21.241,
+      "worst_200_30": -145.86,
+      "capture_30": -0.0084518,
+      "net_60": -31.882,
+      "worst_200_60": -155.75,
+      "capture_60": -0.038504,
+      "filled_fast": 1.0,
+      "stranded": 0.0,
+      "never": 0.0,
+      "shortfall": -0.0020073
+     },
+     "0.03": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0083,
+      "giveback_max": 277.87,
+      "giveback_p95": 139.27,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -21.244,
+      "worst_200_30": -145.86,
+      "capture_30": -0.008466,
+      "net_60": -31.885,
+      "worst_200_60": -155.75,
+      "capture_60": -0.038518,
+      "filled_fast": 1.0,
+      "stranded": 0.0,
+      "never": 0.0,
+      "shortfall": -0.0020089
+     },
+     "0.05": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0083,
+      "giveback_max": 277.87,
+      "giveback_p95": 139.27,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -21.244,
+      "worst_200_30": -145.86,
+      "capture_30": -0.008466,
+      "net_60": -31.885,
+      "worst_200_60": -155.75,
+      "capture_60": -0.038518,
+      "filled_fast": 1.0,
+      "stranded": 0.0,
+      "never": 0.0,
+      "shortfall": -0.0020089
+     }
+    },
+    "at_low": {
+     "0.002": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.2583,
+      "giveback_max": 1099.0,
+      "giveback_p95": 133.58,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -22.32,
+      "worst_200_30": -281.06,
+      "capture_30": -0.0098475,
+      "net_60": -32.954,
+      "worst_200_60": -290.14,
+      "capture_60": -0.039892,
+      "filled_fast": 0.93365,
+      "stranded": 0.023249,
+      "never": 0.0042529,
+      "shortfall": -0.002568
+     },
+     "0.004": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.1417,
+      "giveback_max": 1099.0,
+      "giveback_p95": 136.15,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -23.702,
+      "worst_200_30": -255.23,
+      "capture_30": -0.014725,
+      "net_60": -34.328,
+      "worst_200_60": -264.47,
+      "capture_60": -0.04474,
+      "filled_fast": 0.96966,
+      "stranded": 0.011625,
+      "never": 0.0025517,
+      "shortfall": -0.0033455
+     },
+     "0.0075": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0917,
+      "giveback_max": 1099.0,
+      "giveback_p95": 140.61,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -24.701,
+      "worst_200_30": -203.19,
+      "capture_30": -0.019103,
+      "net_60": -35.321,
+      "worst_200_60": -212.74,
+      "capture_60": -0.049091,
+      "filled_fast": 0.98441,
+      "stranded": 0.0059541,
+      "never": 0.0011341,
+      "shortfall": -0.0039008
+     },
+     "0.01": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0917,
+      "giveback_max": 1099.0,
+      "giveback_p95": 143.49,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -25.221,
+      "worst_200_30": -206.63,
+      "capture_30": -0.020978,
+      "net_60": -35.838,
+      "worst_200_60": -216.16,
+      "capture_60": -0.050956,
+      "filled_fast": 0.99008,
+      "stranded": 0.0042529,
+      "never": 0.0011341,
+      "shortfall": -0.0041929
+     },
+     "0.015": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0917,
+      "giveback_max": 1099.0,
+      "giveback_p95": 148.34,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -25.619,
+      "worst_200_30": -198.92,
+      "capture_30": -0.022612,
+      "net_60": -36.234,
+      "worst_200_60": -208.5,
+      "capture_60": -0.052579,
+      "filled_fast": 0.99461,
+      "stranded": 0.0028353,
+      "never": 0.00056705,
+      "shortfall": -0.004427
+     },
+     "0.02": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0417,
+      "giveback_max": 1099.0,
+      "giveback_p95": 152.68,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -25.963,
+      "worst_200_30": -205.48,
+      "capture_30": -0.023847,
+      "net_60": -36.576,
+      "worst_200_60": -215.02,
+      "capture_60": -0.053807,
+      "filled_fast": 0.99745,
+      "stranded": 0.0014176,
+      "never": 0.00056705,
+      "shortfall": -0.0046191
+     },
+     "0.03": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0083,
+      "giveback_max": 642.93,
+      "giveback_p95": 153.0,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -26.046,
+      "worst_200_30": -192.46,
+      "capture_30": -0.023817,
+      "net_60": -36.658,
+      "worst_200_60": -202.08,
+      "capture_60": -0.053778,
+      "filled_fast": 0.99915,
+      "stranded": 0.00056705,
+      "never": 0.00028353,
+      "shortfall": -0.004693
+     },
+     "0.05": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0083,
+      "giveback_max": 642.93,
+      "giveback_p95": 153.22,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -26.29,
+      "worst_200_30": -200.97,
+      "capture_30": -0.024717,
+      "net_60": -36.9,
+      "worst_200_60": -210.53,
+      "capture_60": -0.054672,
+      "filled_fast": 0.99972,
+      "stranded": 0.00028353,
+      "never": 0.00028353,
+      "shortfall": -0.0048255
+     }
+    },
+    "queue": {
+     "0.002": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.3417,
+      "giveback_max": 1099.0,
+      "giveback_p95": 133.57,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -22.086,
+      "worst_200_30": -293.09,
+      "capture_30": -0.009438,
+      "net_60": -32.722,
+      "worst_200_60": -302.1,
+      "capture_60": -0.039484,
+      "filled_fast": 0.83102,
+      "stranded": 0.037993,
+      "never": 0.0045364,
+      "shortfall": -0.0024391
+     },
+     "0.004": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.2083,
+      "giveback_max": 1099.0,
+      "giveback_p95": 135.69,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -22.832,
+      "worst_200_30": -247.44,
+      "capture_30": -0.012965,
+      "net_60": -33.463,
+      "worst_200_60": -256.73,
+      "capture_60": -0.042991,
+      "filled_fast": 0.92912,
+      "stranded": 0.014176,
+      "never": 0.0019847,
+      "shortfall": -0.0028563
+     },
+     "0.0075": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.1083,
+      "giveback_max": 1099.0,
+      "giveback_p95": 140.01,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -23.464,
+      "worst_200_30": -211.13,
+      "capture_30": -0.015717,
+      "net_60": -34.092,
+      "worst_200_60": -220.64,
+      "capture_60": -0.045726,
+      "filled_fast": 0.96938,
+      "stranded": 0.0076552,
+      "never": 0.0017012,
+      "shortfall": -0.0032077
+     },
+     "0.01": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0917,
+      "giveback_max": 1099.0,
+      "giveback_p95": 142.21,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -23.737,
+      "worst_200_30": -206.63,
+      "capture_30": -0.016981,
+      "net_60": -34.363,
+      "worst_200_60": -216.16,
+      "capture_60": -0.046982,
+      "filled_fast": 0.98214,
+      "stranded": 0.005387,
+      "never": 0.0011341,
+      "shortfall": -0.00336
+     },
+     "0.015": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0917,
+      "giveback_max": 1099.0,
+      "giveback_p95": 146.42,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -23.718,
+      "worst_200_30": -176.04,
+      "capture_30": -0.017019,
+      "net_60": -34.344,
+      "worst_200_60": -185.75,
+      "capture_60": -0.04702,
+      "filled_fast": 0.99263,
+      "stranded": 0.0028353,
+      "never": 0.00028353,
+      "shortfall": -0.0033653
+     },
+     "0.02": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0417,
+      "giveback_max": 1099.0,
+      "giveback_p95": 147.95,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -23.899,
+      "worst_200_30": -181.06,
+      "capture_30": -0.017747,
+      "net_60": -34.524,
+      "worst_200_60": -190.75,
+      "capture_60": -0.047744,
+      "filled_fast": 0.99745,
+      "stranded": 0.0011341,
+      "never": 0.00028353,
+      "shortfall": -0.0034662
+     },
+     "0.03": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.025,
+      "giveback_max": 1049.8,
+      "giveback_p95": 147.98,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -24.05,
+      "worst_200_30": -184.83,
+      "capture_30": -0.018335,
+      "net_60": -34.674,
+      "worst_200_60": -194.49,
+      "capture_60": -0.048328,
+      "filled_fast": 0.99943,
+      "stranded": 0.00028353,
+      "never": 0.00028353,
+      "shortfall": -0.0035513
+     },
+     "0.05": {
+      "positions": 3527,
+      "first_stop": 0.039178,
+      "stopped": 1.0,
+      "hold_h": 9.0083,
+      "giveback_max": 294.7,
+      "giveback_p95": 147.98,
+      "whipsaw": 0.42302,
+      "rebound": 0.029077,
+      "net_30": -23.901,
+      "worst_200_30": -167.88,
+      "capture_30": -0.017624,
+      "net_60": -34.526,
+      "worst_200_60": -177.64,
+      "capture_60": -0.047622,
+      "filled_fast": 1.0,
+      "stranded": 0.0,
+      "never": 0.0,
+      "shortfall": -0.0034921
+     }
+    }
+   },
+   "cost": {
+    "central": {
+     "0.002": {
+      "positions": 3527,
+      "gap": 0.76334,
+      "ci": [
+       0.14623,
+       1.1252
+      ]
+     },
+     "0.004": {
+      "positions": 3527,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 3527,
+      "gap": -0.74758,
+      "ci": [
+       -0.92331,
+       -0.50964
+      ]
+     },
+     "0.01": {
+      "positions": 3527,
+      "gap": -1.0693,
+      "ci": [
+       -1.261,
+       -0.83416
+      ]
+     },
+     "0.015": {
+      "positions": 3527,
+      "gap": -1.0507,
+      "ci": [
+       -1.4883,
+       -0.57716
+      ]
+     },
+     "0.02": {
+      "positions": 3527,
+      "gap": -1.2301,
+      "ci": [
+       -1.6349,
+       -0.80716
+      ]
+     },
+     "0.03": {
+      "positions": 3527,
+      "gap": -1.1385,
+      "ci": [
+       -1.7065,
+       -0.61612
+      ]
+     },
+     "0.05": {
+      "positions": 3527,
+      "gap": -1.2327,
+      "ci": [
+       -1.8035,
+       -0.70814
+      ]
+     }
+    },
+    "at_stop": {
+     "0.002": {
+      "positions": 3527,
+      "gap": 0.047413,
+      "ci": [
+       -0.38728,
+       0.42102
+      ]
+     },
+     "0.004": {
+      "positions": 3527,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 3527,
+      "gap": 0.14712,
+      "ci": [
+       -0.30704,
+       0.63366
+      ]
+     },
+     "0.01": {
+      "positions": 3527,
+      "gap": 0.059873,
+      "ci": [
+       -0.38675,
+       0.55105
+      ]
+     },
+     "0.015": {
+      "positions": 3527,
+      "gap": -0.01687,
+      "ci": [
+       -0.47598,
+       0.47778
+      ]
+     },
+     "0.02": {
+      "positions": 3527,
+      "gap": -0.039206,
+      "ci": [
+       -0.50428,
+       0.46304
+      ]
+     },
+     "0.03": {
+      "positions": 3527,
+      "gap": -0.042204,
+      "ci": [
+       -0.50436,
+       0.46225
+      ]
+     },
+     "0.05": {
+      "positions": 3527,
+      "gap": -0.042204,
+      "ci": [
+       -0.50436,
+       0.46225
+      ]
+     }
+    },
+    "at_low": {
+     "0.002": {
+      "positions": 3527,
+      "gap": 1.3743,
+      "ci": [
+       0.9186,
+       1.6687
+      ]
+     },
+     "0.004": {
+      "positions": 3527,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 3527,
+      "gap": -0.9927,
+      "ci": [
+       -1.3231,
+       -0.62402
+      ]
+     },
+     "0.01": {
+      "positions": 3527,
+      "gap": -1.51,
+      "ci": [
+       -1.8864,
+       -1.1168
+      ]
+     },
+     "0.015": {
+      "positions": 3527,
+      "gap": -1.9051,
+      "ci": [
+       -2.4953,
+       -1.2988
+      ]
+     },
+     "0.02": {
+      "positions": 3527,
+      "gap": -2.2476,
+      "ci": [
+       -2.8184,
+       -1.665
+      ]
+     },
+     "0.03": {
+      "positions": 3527,
+      "gap": -2.3296,
+      "ci": [
+       -2.9192,
+       -1.7611
+      ]
+     },
+     "0.05": {
+      "positions": 3527,
+      "gap": -2.5719,
+      "ci": [
+       -3.1293,
+       -2.0325
+      ]
+     }
+    },
+    "queue": {
+     "0.002": {
+      "positions": 3527,
+      "gap": 0.74106,
+      "ci": [
+       0.15176,
+       1.0355
+      ]
+     },
+     "0.004": {
+      "positions": 3527,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 3527,
+      "gap": -0.62886,
+      "ci": [
+       -0.85816,
+       -0.42071
+      ]
+     },
+     "0.01": {
+      "positions": 3527,
+      "gap": -0.90003,
+      "ci": [
+       -1.1865,
+       -0.63112
+      ]
+     },
+     "0.015": {
+      "positions": 3527,
+      "gap": -0.88138,
+      "ci": [
+       -1.3951,
+       -0.35475
+      ]
+     },
+     "0.02": {
+      "positions": 3527,
+      "gap": -1.0608,
+      "ci": [
+       -1.5582,
+       -0.56606
+      ]
+     },
+     "0.03": {
+      "positions": 3527,
+      "gap": -1.2108,
+      "ci": [
+       -1.7137,
+       -0.72952
+      ]
+     },
+     "0.05": {
+      "positions": 3527,
+      "gap": -1.0634,
+      "ci": [
+       -1.7923,
+       -0.35363
+      ]
+     }
+    }
+   },
+   "choice": {
+    "central": 0.004,
+    "at_stop": 0.002,
+    "at_low": 0.004,
+    "queue": 0.0075
+   }
+  },
+  "$250K-$1M": {
+   "tables": {
+    "central": {
+     "0.002": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.9333,
+      "giveback_max": 1235.4,
+      "giveback_p95": 138.0,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -21.259,
+      "worst_200_30": -494.35,
+      "capture_30": -0.0075385,
+      "net_60": -31.899,
+      "worst_200_60": -502.17,
+      "capture_60": -0.035146,
+      "filled_fast": 0.77786,
+      "stranded": 0.048632,
+      "never": 0.0083587,
+      "shortfall": -0.0037308
+     },
+     "0.004": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.725,
+      "giveback_max": 1120.0,
+      "giveback_p95": 140.54,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -23.298,
+      "worst_200_30": -421.26,
+      "capture_30": -0.013249,
+      "net_60": -33.927,
+      "worst_200_60": -429.51,
+      "capture_60": -0.040823,
+      "filled_fast": 0.85866,
+      "stranded": 0.027862,
+      "never": 0.0058257,
+      "shortfall": -0.0048838
+     },
+     "0.0075": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.5417,
+      "giveback_max": 1120.0,
+      "giveback_p95": 145.37,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -25.216,
+      "worst_200_30": -330.76,
+      "capture_30": -0.020028,
+      "net_60": -35.833,
+      "worst_200_60": -339.55,
+      "capture_60": -0.047561,
+      "filled_fast": 0.94656,
+      "stranded": 0.012665,
+      "never": 0.0035461,
+      "shortfall": -0.0059571
+     },
+     "0.01": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.5125,
+      "giveback_max": 1120.0,
+      "giveback_p95": 149.13,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -26.014,
+      "worst_200_30": -301.86,
+      "capture_30": -0.022599,
+      "net_60": -36.626,
+      "worst_200_60": -310.82,
+      "capture_60": -0.050116,
+      "filled_fast": 0.96479,
+      "stranded": 0.0096251,
+      "never": 0.0030395,
+      "shortfall": -0.0064002
+     },
+     "0.015": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.4917,
+      "giveback_max": 1120.0,
+      "giveback_p95": 153.69,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -26.314,
+      "worst_200_30": -205.42,
+      "capture_30": -0.023672,
+      "net_60": -36.925,
+      "worst_200_60": -214.96,
+      "capture_60": -0.051183,
+      "filled_fast": 0.98354,
+      "stranded": 0.0027862,
+      "never": 0.0012665,
+      "shortfall": -0.0065937
+     },
+     "0.02": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.4667,
+      "giveback_max": 1120.0,
+      "giveback_p95": 158.51,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -26.859,
+      "worst_200_30": -210.2,
+      "capture_30": -0.025489,
+      "net_60": -37.466,
+      "worst_200_60": -219.71,
+      "capture_60": -0.052989,
+      "filled_fast": 0.99265,
+      "stranded": 0.0015198,
+      "never": 0.00075988,
+      "shortfall": -0.0068971
+     },
+     "0.03": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.4667,
+      "giveback_max": 1120.0,
+      "giveback_p95": 163.79,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -27.304,
+      "worst_200_30": -219.82,
+      "capture_30": -0.026944,
+      "net_60": -37.909,
+      "worst_200_60": -229.27,
+      "capture_60": -0.054435,
+      "filled_fast": 0.99823,
+      "stranded": 0.00075988,
+      "never": 0.00050659,
+      "shortfall": -0.0071437
+     },
+     "0.05": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.45,
+      "giveback_max": 676.16,
+      "giveback_p95": 163.79,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -27.301,
+      "worst_200_30": -182.33,
+      "capture_30": -0.027804,
+      "net_60": -37.906,
+      "worst_200_60": -192.01,
+      "capture_60": -0.055291,
+      "filled_fast": 0.99975,
+      "stranded": 0.00025329,
+      "never": 0.00025329,
+      "shortfall": -0.007132
+     }
+    },
+    "at_stop": {
+     "0.002": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.9083,
+      "giveback_max": 1235.4,
+      "giveback_p95": 137.94,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -21.142,
+      "worst_200_30": -494.35,
+      "capture_30": -0.00725,
+      "net_60": -31.784,
+      "worst_200_60": -502.17,
+      "capture_60": -0.034859,
+      "filled_fast": 0.79331,
+      "stranded": 0.045339,
+      "never": 0.0081054,
+      "shortfall": -0.0036668
+     },
+     "0.004": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.5917,
+      "giveback_max": 1120.0,
+      "giveback_p95": 139.48,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -21.563,
+      "worst_200_30": -328.05,
+      "capture_30": -0.0085996,
+      "net_60": -32.201,
+      "worst_200_60": -336.85,
+      "capture_60": -0.036201,
+      "filled_fast": 0.90805,
+      "stranded": 0.015957,
+      "never": 0.0032928,
+      "shortfall": -0.003933
+     },
+     "0.0075": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.5083,
+      "giveback_max": 707.58,
+      "giveback_p95": 143.69,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -21.882,
+      "worst_200_30": -170.06,
+      "capture_30": -0.011761,
+      "net_60": -32.518,
+      "worst_200_60": -179.81,
+      "capture_60": -0.039343,
+      "filled_fast": 0.97239,
+      "stranded": 0.0055724,
+      "never": 0.0012665,
+      "shortfall": -0.0041064
+     },
+     "0.01": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.4917,
+      "giveback_max": 598.11,
+      "giveback_p95": 144.98,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -21.975,
+      "worst_200_30": -148.85,
+      "capture_30": -0.011868,
+      "net_60": -32.611,
+      "worst_200_60": -158.73,
+      "capture_60": -0.039449,
+      "filled_fast": 0.98582,
+      "stranded": 0.0032928,
+      "never": 0.00075988,
+      "shortfall": -0.0041747
+     },
+     "0.015": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.4667,
+      "giveback_max": 303.8,
+      "giveback_p95": 147.79,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -22.138,
+      "worst_200_30": -152.03,
+      "capture_30": -0.012298,
+      "net_60": -32.774,
+      "worst_200_60": -161.88,
+      "capture_60": -0.039877,
+      "filled_fast": 0.99443,
+      "stranded": 0.0010132,
+      "never": 0.00025329,
+      "shortfall": -0.0042782
+     },
+     "0.02": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.4667,
+      "giveback_max": 303.8,
+      "giveback_p95": 149.34,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -22.268,
+      "worst_200_30": -154.55,
+      "capture_30": -0.01276,
+      "net_60": -32.902,
+      "worst_200_60": -164.4,
+      "capture_60": -0.040336,
+      "filled_fast": 0.99721,
+      "stranded": 0.00075988,
+      "never": 0.00025329,
+      "shortfall": -0.0043496
+     },
+     "0.03": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.45,
+      "giveback_max": 290.69,
+      "giveback_p95": 149.25,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -22.28,
+      "worst_200_30": -156.65,
+      "capture_30": -0.012788,
+      "net_60": -32.914,
+      "worst_200_60": -166.49,
+      "capture_60": -0.040364,
+      "filled_fast": 0.99949,
+      "stranded": 0.0,
+      "never": 0.0,
+      "shortfall": -0.0043578
+     },
+     "0.05": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.45,
+      "giveback_max": 290.69,
+      "giveback_p95": 149.25,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -22.312,
+      "worst_200_30": -158.41,
+      "capture_30": -0.012921,
+      "net_60": -32.947,
+      "worst_200_60": -168.23,
+      "capture_60": -0.040496,
+      "filled_fast": 1.0,
+      "stranded": 0.0,
+      "never": 0.0,
+      "shortfall": -0.0043756
+     }
+    },
+    "at_low": {
+     "0.002": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.9333,
+      "giveback_max": 1235.4,
+      "giveback_p95": 138.0,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -21.261,
+      "worst_200_30": -494.35,
+      "capture_30": -0.0075411,
+      "net_60": -31.902,
+      "worst_200_60": -502.17,
+      "capture_60": -0.035149,
+      "filled_fast": 0.77736,
+      "stranded": 0.048632,
+      "never": 0.0083587,
+      "shortfall": -0.0037322
+     },
+     "0.004": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.725,
+      "giveback_max": 1120.0,
+      "giveback_p95": 140.54,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -23.339,
+      "worst_200_30": -421.26,
+      "capture_30": -0.013319,
+      "net_60": -33.968,
+      "worst_200_60": -429.51,
+      "capture_60": -0.040892,
+      "filled_fast": 0.85765,
+      "stranded": 0.028116,
+      "never": 0.0058257,
+      "shortfall": -0.0049071
+     },
+     "0.0075": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.5542,
+      "giveback_max": 1120.0,
+      "giveback_p95": 145.37,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -25.424,
+      "worst_200_30": -330.76,
+      "capture_30": -0.020478,
+      "net_60": -36.04,
+      "worst_200_60": -339.55,
+      "capture_60": -0.048008,
+      "filled_fast": 0.94326,
+      "stranded": 0.013425,
+      "never": 0.0035461,
+      "shortfall": -0.0060741
+     },
+     "0.01": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.5125,
+      "giveback_max": 1120.0,
+      "giveback_p95": 149.13,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -26.349,
+      "worst_200_30": -301.86,
+      "capture_30": -0.023351,
+      "net_60": -36.959,
+      "worst_200_60": -310.82,
+      "capture_60": -0.050864,
+      "filled_fast": 0.96327,
+      "stranded": 0.0098784,
+      "never": 0.0030395,
+      "shortfall": -0.0065883
+     },
+     "0.015": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.4917,
+      "giveback_max": 1120.0,
+      "giveback_p95": 154.29,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -27.157,
+      "worst_200_30": -237.17,
+      "capture_30": -0.026177,
+      "net_60": -37.763,
+      "worst_200_60": -246.52,
+      "capture_60": -0.053673,
+      "filled_fast": 0.98176,
+      "stranded": 0.0032928,
+      "never": 0.001773,
+      "shortfall": -0.007052
+     },
+     "0.02": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.475,
+      "giveback_max": 1120.0,
+      "giveback_p95": 159.17,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -27.856,
+      "worst_200_30": -241.87,
+      "capture_30": -0.028464,
+      "net_60": -38.457,
+      "worst_200_60": -251.2,
+      "capture_60": -0.055947,
+      "filled_fast": 0.99113,
+      "stranded": 0.0020263,
+      "never": 0.0012665,
+      "shortfall": -0.0074395
+     },
+     "0.03": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.475,
+      "giveback_max": 1120.0,
+      "giveback_p95": 166.15,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -28.465,
+      "worst_200_30": -251.3,
+      "capture_30": -0.030493,
+      "net_60": -39.063,
+      "worst_200_60": -260.57,
+      "capture_60": -0.057963,
+      "filled_fast": 0.99747,
+      "stranded": 0.0012665,
+      "never": 0.0010132,
+      "shortfall": -0.0077746
+     },
+     "0.05": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.4667,
+      "giveback_max": 689.97,
+      "giveback_p95": 166.72,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -28.575,
+      "worst_200_30": -215.83,
+      "capture_30": -0.031705,
+      "net_60": -39.172,
+      "worst_200_60": -225.3,
+      "capture_60": -0.059168,
+      "filled_fast": 0.99924,
+      "stranded": 0.00075988,
+      "never": 0.00075988,
+      "shortfall": -0.0078242
+     }
+    },
+    "queue": {
+     "0.002": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 10.6,
+      "giveback_max": 1235.4,
+      "giveback_p95": 140.28,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -22.706,
+      "worst_200_30": -510.07,
+      "capture_30": -0.009933,
+      "net_60": -33.338,
+      "worst_200_60": -517.79,
+      "capture_60": -0.037526,
+      "filled_fast": 0.38855,
+      "stranded": 0.17199,
+      "never": 0.017984,
+      "shortfall": -0.0045328
+     },
+     "0.004": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 10.183,
+      "giveback_max": 1120.0,
+      "giveback_p95": 142.07,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -24.158,
+      "worst_200_30": -455.71,
+      "capture_30": -0.015142,
+      "net_60": -34.782,
+      "worst_200_60": -463.75,
+      "capture_60": -0.042704,
+      "filled_fast": 0.60056,
+      "stranded": 0.1041,
+      "never": 0.011145,
+      "shortfall": -0.0053543
+     },
+     "0.0075": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.65,
+      "giveback_max": 1120.0,
+      "giveback_p95": 146.08,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -25.477,
+      "worst_200_30": -346.21,
+      "capture_30": -0.020826,
+      "net_60": -36.092,
+      "worst_200_60": -354.91,
+      "capture_60": -0.048354,
+      "filled_fast": 0.84524,
+      "stranded": 0.045086,
+      "never": 0.0050659,
+      "shortfall": -0.0060928
+     },
+     "0.01": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.5583,
+      "giveback_max": 1120.0,
+      "giveback_p95": 149.25,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -26.21,
+      "worst_200_30": -317.62,
+      "capture_30": -0.023322,
+      "net_60": -36.821,
+      "worst_200_60": -326.49,
+      "capture_60": -0.050835,
+      "filled_fast": 0.90071,
+      "stranded": 0.030142,
+      "never": 0.0037994,
+      "shortfall": -0.006505
+     },
+     "0.015": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.5083,
+      "giveback_max": 1120.0,
+      "giveback_p95": 153.8,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -26.473,
+      "worst_200_30": -216.82,
+      "capture_30": -0.02432,
+      "net_60": -37.083,
+      "worst_200_60": -226.29,
+      "capture_60": -0.051827,
+      "filled_fast": 0.95187,
+      "stranded": 0.013425,
+      "never": 0.001773,
+      "shortfall": -0.0066782
+     },
+     "0.02": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.475,
+      "giveback_max": 1120.0,
+      "giveback_p95": 158.51,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -26.937,
+      "worst_200_30": -210.2,
+      "capture_30": -0.025807,
+      "net_60": -37.544,
+      "worst_200_60": -219.71,
+      "capture_60": -0.053305,
+      "filled_fast": 0.97594,
+      "stranded": 0.0063323,
+      "never": 0.0010132,
+      "shortfall": -0.0069358
+     },
+     "0.03": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.4667,
+      "giveback_max": 1120.0,
+      "giveback_p95": 163.79,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -27.304,
+      "worst_200_30": -219.82,
+      "capture_30": -0.026944,
+      "net_60": -37.909,
+      "worst_200_60": -229.27,
+      "capture_60": -0.054435,
+      "filled_fast": 0.99544,
+      "stranded": 0.001773,
+      "never": 0.00050659,
+      "shortfall": -0.0071437
+     },
+     "0.05": {
+      "positions": 3948,
+      "first_stop": 0.038994,
+      "stopped": 1.0,
+      "hold_h": 9.45,
+      "giveback_max": 676.16,
+      "giveback_p95": 163.79,
+      "whipsaw": 0.43769,
+      "rebound": 0.032178,
+      "net_30": -27.301,
+      "worst_200_30": -182.33,
+      "capture_30": -0.027804,
+      "net_60": -37.906,
+      "worst_200_60": -192.01,
+      "capture_60": -0.055291,
+      "filled_fast": 0.99873,
+      "stranded": 0.00025329,
+      "never": 0.00025329,
+      "shortfall": -0.007132
+     }
+    }
+   },
+   "cost": {
+    "central": {
+     "0.002": {
+      "positions": 3948,
+      "gap": 2.0271,
+      "ci": [
+       1.3057,
+       2.6206
+      ]
+     },
+     "0.004": {
+      "positions": 3948,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 3948,
+      "gap": -1.9061,
+      "ci": [
+       -2.3641,
+       -1.3268
+      ]
+     },
+     "0.01": {
+      "positions": 3948,
+      "gap": -2.6993,
+      "ci": [
+       -3.3775,
+       -1.7861
+      ]
+     },
+     "0.015": {
+      "positions": 3948,
+      "gap": -2.9982,
+      "ci": [
+       -4.1894,
+       -1.7989
+      ]
+     },
+     "0.02": {
+      "positions": 3948,
+      "gap": -3.5396,
+      "ci": [
+       -4.7726,
+       -2.2497
+      ]
+     },
+     "0.03": {
+      "positions": 3948,
+      "gap": -3.9821,
+      "ci": [
+       -5.1835,
+       -2.7245
+      ]
+     },
+     "0.05": {
+      "positions": 3948,
+      "gap": -3.9792,
+      "ci": [
+       -5.2396,
+       -2.7315
+      ]
+     }
+    },
+    "at_stop": {
+     "0.002": {
+      "positions": 3948,
+      "gap": 0.41785,
+      "ci": [
+       -0.14952,
+       1.0785
+      ]
+     },
+     "0.004": {
+      "positions": 3948,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 3948,
+      "gap": -0.31708,
+      "ci": [
+       -1.0637,
+       0.47862
+      ]
+     },
+     "0.01": {
+      "positions": 3948,
+      "gap": -0.40994,
+      "ci": [
+       -1.2193,
+       0.36666
+      ]
+     },
+     "0.015": {
+      "positions": 3948,
+      "gap": -0.57217,
+      "ci": [
+       -1.4788,
+       0.26251
+      ]
+     },
+     "0.02": {
+      "positions": 3948,
+      "gap": -0.70083,
+      "ci": [
+       -1.6071,
+       0.13749
+      ]
+     },
+     "0.03": {
+      "positions": 3948,
+      "gap": -0.71293,
+      "ci": [
+       -1.5719,
+       0.10222
+      ]
+     },
+     "0.05": {
+      "positions": 3948,
+      "gap": -0.74531,
+      "ci": [
+       -1.6021,
+       0.079238
+      ]
+     }
+    },
+    "at_low": {
+     "0.002": {
+      "positions": 3948,
+      "gap": 2.0655,
+      "ci": [
+       1.3529,
+       2.6543
+      ]
+     },
+     "0.004": {
+      "positions": 3948,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 3948,
+      "gap": -2.0723,
+      "ci": [
+       -2.5302,
+       -1.4885
+      ]
+     },
+     "0.01": {
+      "positions": 3948,
+      "gap": -2.9919,
+      "ci": [
+       -3.6711,
+       -2.0668
+      ]
+     },
+     "0.015": {
+      "positions": 3948,
+      "gap": -3.7951,
+      "ci": [
+       -4.7909,
+       -2.6779
+      ]
+     },
+     "0.02": {
+      "positions": 3948,
+      "gap": -4.4894,
+      "ci": [
+       -5.5333,
+       -3.3266
+      ]
+     },
+     "0.03": {
+      "positions": 3948,
+      "gap": -5.0951,
+      "ci": [
+       -6.1147,
+       -3.8959
+      ]
+     },
+     "0.05": {
+      "positions": 3948,
+      "gap": -5.2045,
+      "ci": [
+       -6.2712,
+       -4.0839
+      ]
+     }
+    },
+    "queue": {
+     "0.002": {
+      "positions": 3948,
+      "gap": 1.4434,
+      "ci": [
+       0.6215,
+       2.2315
+      ]
+     },
+     "0.004": {
+      "positions": 3948,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 3948,
+      "gap": -1.3105,
+      "ci": [
+       -1.6859,
+       -0.79601
+      ]
+     },
+     "0.01": {
+      "positions": 3948,
+      "gap": -2.0394,
+      "ci": [
+       -2.617,
+       -1.2801
+      ]
+     },
+     "0.015": {
+      "positions": 3948,
+      "gap": -2.3011,
+      "ci": [
+       -3.5277,
+       -1.0186
+      ]
+     },
+     "0.02": {
+      "positions": 3948,
+      "gap": -2.762,
+      "ci": [
+       -4.0993,
+       -1.3534
+      ]
+     },
+     "0.03": {
+      "positions": 3948,
+      "gap": -3.1271,
+      "ci": [
+       -4.5337,
+       -1.7066
+      ]
+     },
+     "0.05": {
+      "positions": 3948,
+      "gap": -3.1242,
+      "ci": [
+       -4.5558,
+       -1.7645
+      ]
+     }
+    }
+   },
+   "choice": {
+    "central": 0.01,
+    "at_stop": 0.0075,
+    "at_low": 0.01,
+    "queue": 0.015
+   }
+  },
+  "$100K-$250K": {
+   "tables": {
+    "central": {
+     "0.002": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.958,
+      "giveback_max": 1052.9,
+      "giveback_p95": 132.35,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -21.781,
+      "worst_200_30": -426.3,
+      "capture_30": -0.0080322,
+      "net_60": -32.419,
+      "worst_200_60": -434.52,
+      "capture_60": -0.037177,
+      "filled_fast": 0.59623,
+      "stranded": 0.092723,
+      "never": 0.012644,
+      "shortfall": -0.0039541
+     },
+     "0.004": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.658,
+      "giveback_max": 1052.9,
+      "giveback_p95": 135.12,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -24.353,
+      "worst_200_30": -394.01,
+      "capture_30": -0.0161,
+      "net_60": -34.975,
+      "worst_200_60": -402.42,
+      "capture_60": -0.045196,
+      "filled_fast": 0.67969,
+      "stranded": 0.0576,
+      "never": 0.0087103,
+      "shortfall": -0.0053988
+     },
+     "0.0075": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.292,
+      "giveback_max": 1052.9,
+      "giveback_p95": 140.57,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -26.903,
+      "worst_200_30": -236.52,
+      "capture_30": -0.025531,
+      "net_60": -37.51,
+      "worst_200_60": -245.87,
+      "capture_60": -0.05457,
+      "filled_fast": 0.84378,
+      "stranded": 0.025569,
+      "never": 0.0039337,
+      "shortfall": -0.0068425
+     },
+     "0.01": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.275,
+      "giveback_max": 624.37,
+      "giveback_p95": 144.08,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -27.841,
+      "worst_200_30": -157.52,
+      "capture_30": -0.029057,
+      "net_60": -38.443,
+      "worst_200_60": -167.34,
+      "capture_60": -0.058075,
+      "filled_fast": 0.90166,
+      "stranded": 0.017421,
+      "never": 0.0022478,
+      "shortfall": -0.0073706
+     },
+     "0.015": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.192,
+      "giveback_max": 624.37,
+      "giveback_p95": 151.1,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -29.469,
+      "worst_200_30": -160.31,
+      "capture_30": -0.034561,
+      "net_60": -40.06,
+      "worst_200_60": -170.11,
+      "capture_60": -0.063547,
+      "filled_fast": 0.95561,
+      "stranded": 0.0087103,
+      "never": 0.0014049,
+      "shortfall": -0.0082886
+     },
+     "0.02": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.158,
+      "giveback_max": 624.37,
+      "giveback_p95": 156.87,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -30.255,
+      "worst_200_30": -163.36,
+      "capture_30": -0.037456,
+      "net_60": -40.841,
+      "worst_200_60": -173.15,
+      "capture_60": -0.066425,
+      "filled_fast": 0.97865,
+      "stranded": 0.0028098,
+      "never": 0.00056196,
+      "shortfall": -0.0087247
+     },
+     "0.03": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.158,
+      "giveback_max": 624.37,
+      "giveback_p95": 164.79,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -31.006,
+      "worst_200_30": -172.51,
+      "capture_30": -0.040241,
+      "net_60": -41.589,
+      "worst_200_60": -182.24,
+      "capture_60": -0.069192,
+      "filled_fast": 0.99157,
+      "stranded": 0.0011239,
+      "never": 0.00028098,
+      "shortfall": -0.0091398
+     },
+     "0.05": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.158,
+      "giveback_max": 624.37,
+      "giveback_p95": 164.97,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -31.488,
+      "worst_200_30": -186.75,
+      "capture_30": -0.042097,
+      "net_60": -42.068,
+      "worst_200_60": -196.4,
+      "capture_60": -0.071037,
+      "filled_fast": 0.99635,
+      "stranded": 0.00028098,
+      "never": 0.00028098,
+      "shortfall": -0.0094052
+     }
+    },
+    "at_stop": {
+     "0.002": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.958,
+      "giveback_max": 1052.9,
+      "giveback_p95": 132.31,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -21.726,
+      "worst_200_30": -426.3,
+      "capture_30": -0.008017,
+      "net_60": -32.364,
+      "worst_200_60": -434.52,
+      "capture_60": -0.037161,
+      "filled_fast": 0.59961,
+      "stranded": 0.09188,
+      "never": 0.012363,
+      "shortfall": -0.0039231
+     },
+     "0.004": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.558,
+      "giveback_max": 1052.9,
+      "giveback_p95": 135.0,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -23.903,
+      "worst_200_30": -394.01,
+      "capture_30": -0.01489,
+      "net_60": -34.528,
+      "worst_200_60": -402.42,
+      "capture_60": -0.043993,
+      "filled_fast": 0.73026,
+      "stranded": 0.050857,
+      "never": 0.0078674,
+      "shortfall": -0.0051525
+     },
+     "0.0075": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.275,
+      "giveback_max": 654.87,
+      "giveback_p95": 139.62,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -24.676,
+      "worst_200_30": -181.65,
+      "capture_30": -0.020001,
+      "net_60": -35.296,
+      "worst_200_60": -191.33,
+      "capture_60": -0.049073,
+      "filled_fast": 0.91009,
+      "stranded": 0.017983,
+      "never": 0.0025288,
+      "shortfall": -0.0056034
+     },
+     "0.01": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.208,
+      "giveback_max": 624.37,
+      "giveback_p95": 142.84,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -25.174,
+      "worst_200_30": -157.52,
+      "capture_30": -0.02165,
+      "net_60": -35.791,
+      "worst_200_60": -167.34,
+      "capture_60": -0.050713,
+      "filled_fast": 0.95167,
+      "stranded": 0.012082,
+      "never": 0.0016859,
+      "shortfall": -0.0058875
+     },
+     "0.015": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.158,
+      "giveback_max": 624.37,
+      "giveback_p95": 147.65,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -25.754,
+      "worst_200_30": -160.03,
+      "capture_30": -0.023978,
+      "net_60": -36.368,
+      "worst_200_60": -169.84,
+      "capture_60": -0.053027,
+      "filled_fast": 0.97724,
+      "stranded": 0.0059005,
+      "never": 0.0011239,
+      "shortfall": -0.0062141
+     },
+     "0.02": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.158,
+      "giveback_max": 624.37,
+      "giveback_p95": 150.7,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -25.879,
+      "worst_200_30": -159.12,
+      "capture_30": -0.024607,
+      "net_60": -36.493,
+      "worst_200_60": -168.93,
+      "capture_60": -0.053652,
+      "filled_fast": 0.98932,
+      "stranded": 0.0019668,
+      "never": 0.00028098,
+      "shortfall": -0.0062847
+     },
+     "0.03": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.158,
+      "giveback_max": 624.37,
+      "giveback_p95": 150.7,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -26.093,
+      "worst_200_30": -164.76,
+      "capture_30": -0.025418,
+      "net_60": -36.705,
+      "worst_200_60": -174.54,
+      "capture_60": -0.054459,
+      "filled_fast": 0.99494,
+      "stranded": 0.00084293,
+      "never": 0.00028098,
+      "shortfall": -0.0064027
+     },
+     "0.05": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.158,
+      "giveback_max": 556.99,
+      "giveback_p95": 150.7,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -26.138,
+      "worst_200_30": -170.81,
+      "capture_30": -0.025511,
+      "net_60": -36.749,
+      "worst_200_60": -180.56,
+      "capture_60": -0.05455,
+      "filled_fast": 0.99719,
+      "stranded": 0.0,
+      "never": 0.0,
+      "shortfall": -0.0064404
+     }
+    },
+    "at_low": {
+     "0.002": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.958,
+      "giveback_max": 1052.9,
+      "giveback_p95": 132.35,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -21.781,
+      "worst_200_30": -426.3,
+      "capture_30": -0.0080322,
+      "net_60": -32.419,
+      "worst_200_60": -434.52,
+      "capture_60": -0.037177,
+      "filled_fast": 0.59623,
+      "stranded": 0.092723,
+      "never": 0.012644,
+      "shortfall": -0.0039542
+     },
+     "0.004": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.658,
+      "giveback_max": 1052.9,
+      "giveback_p95": 135.12,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -24.358,
+      "worst_200_30": -394.01,
+      "capture_30": -0.01611,
+      "net_60": -34.98,
+      "worst_200_60": -402.42,
+      "capture_60": -0.045206,
+      "filled_fast": 0.6794,
+      "stranded": 0.0576,
+      "never": 0.0087103,
+      "shortfall": -0.0054016
+     },
+     "0.0075": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.308,
+      "giveback_max": 1052.9,
+      "giveback_p95": 140.57,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -26.952,
+      "worst_200_30": -236.52,
+      "capture_30": -0.025625,
+      "net_60": -37.558,
+      "worst_200_60": -245.87,
+      "capture_60": -0.054664,
+      "filled_fast": 0.84181,
+      "stranded": 0.02585,
+      "never": 0.0039337,
+      "shortfall": -0.0068693
+     },
+     "0.01": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.275,
+      "giveback_max": 624.37,
+      "giveback_p95": 144.33,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -28.014,
+      "worst_200_30": -158.52,
+      "capture_30": -0.029565,
+      "net_60": -38.614,
+      "worst_200_60": -168.34,
+      "capture_60": -0.05858,
+      "filled_fast": 0.90081,
+      "stranded": 0.017702,
+      "never": 0.0025288,
+      "shortfall": -0.0074642
+     },
+     "0.015": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.192,
+      "giveback_max": 624.37,
+      "giveback_p95": 151.17,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -29.765,
+      "worst_200_30": -160.82,
+      "capture_30": -0.035367,
+      "net_60": -40.355,
+      "worst_200_60": -170.62,
+      "capture_60": -0.064347,
+      "filled_fast": 0.95251,
+      "stranded": 0.0089913,
+      "never": 0.0016859,
+      "shortfall": -0.008452
+     },
+     "0.02": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.158,
+      "giveback_max": 624.37,
+      "giveback_p95": 157.19,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -30.647,
+      "worst_200_30": -163.56,
+      "capture_30": -0.03856,
+      "net_60": -41.231,
+      "worst_200_60": -173.34,
+      "capture_60": -0.067522,
+      "filled_fast": 0.97612,
+      "stranded": 0.0030908,
+      "never": 0.00084293,
+      "shortfall": -0.0089422
+     },
+     "0.03": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.158,
+      "giveback_max": 624.37,
+      "giveback_p95": 165.77,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -31.461,
+      "worst_200_30": -172.71,
+      "capture_30": -0.041451,
+      "net_60": -42.04,
+      "worst_200_60": -182.45,
+      "capture_60": -0.070395,
+      "filled_fast": 0.99045,
+      "stranded": 0.0011239,
+      "never": 0.00028098,
+      "shortfall": -0.0093927
+     },
+     "0.05": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.158,
+      "giveback_max": 624.37,
+      "giveback_p95": 166.54,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -32.089,
+      "worst_200_30": -188.79,
+      "capture_30": -0.04381,
+      "net_60": -42.665,
+      "worst_200_60": -198.43,
+      "capture_60": -0.07274,
+      "filled_fast": 0.99635,
+      "stranded": 0.00028098,
+      "never": 0.00028098,
+      "shortfall": -0.0097367
+     }
+    },
+    "queue": {
+     "0.002": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 12.725,
+      "giveback_max": 1052.9,
+      "giveback_p95": 137.81,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -23.877,
+      "worst_200_30": -493.17,
+      "capture_30": -0.010227,
+      "net_60": -34.502,
+      "worst_200_60": -500.99,
+      "capture_60": -0.039358,
+      "filled_fast": 0.20146,
+      "stranded": 0.36892,
+      "never": 0.030065,
+      "shortfall": -0.0051293
+     },
+     "0.004": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 12.008,
+      "giveback_max": 1052.9,
+      "giveback_p95": 137.04,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -25.669,
+      "worst_200_30": -448.64,
+      "capture_30": -0.01822,
+      "net_60": -36.284,
+      "worst_200_60": -456.72,
+      "capture_60": -0.047304,
+      "filled_fast": 0.31301,
+      "stranded": 0.28575,
+      "never": 0.019668,
+      "shortfall": -0.006136
+     },
+     "0.0075": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.875,
+      "giveback_max": 1052.9,
+      "giveback_p95": 141.15,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -27.626,
+      "worst_200_30": -319.09,
+      "capture_30": -0.027104,
+      "net_60": -38.228,
+      "worst_200_60": -327.95,
+      "capture_60": -0.056134,
+      "filled_fast": 0.67603,
+      "stranded": 0.1374,
+      "never": 0.0087103,
+      "shortfall": -0.0072502
+     },
+     "0.01": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.417,
+      "giveback_max": 638.51,
+      "giveback_p95": 144.85,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -28.374,
+      "worst_200_30": -203.23,
+      "capture_30": -0.030655,
+      "net_60": -38.973,
+      "worst_200_60": -212.78,
+      "capture_60": -0.059664,
+      "filled_fast": 0.79966,
+      "stranded": 0.077831,
+      "never": 0.0056196,
+      "shortfall": -0.0076664
+     },
+     "0.015": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.283,
+      "giveback_max": 624.37,
+      "giveback_p95": 151.17,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -29.61,
+      "worst_200_30": -167.68,
+      "capture_30": -0.034739,
+      "net_60": -40.201,
+      "worst_200_60": -177.44,
+      "capture_60": -0.063723,
+      "filled_fast": 0.90559,
+      "stranded": 0.032874,
+      "never": 0.0028098,
+      "shortfall": -0.0083664
+     },
+     "0.02": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.217,
+      "giveback_max": 624.37,
+      "giveback_p95": 156.87,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -30.294,
+      "worst_200_30": -163.36,
+      "capture_30": -0.03763,
+      "net_60": -40.88,
+      "worst_200_60": -173.15,
+      "capture_60": -0.066597,
+      "filled_fast": 0.95673,
+      "stranded": 0.016297,
+      "never": 0.00084293,
+      "shortfall": -0.0087461
+     },
+     "0.03": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.175,
+      "giveback_max": 624.37,
+      "giveback_p95": 164.79,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -31.006,
+      "worst_200_30": -172.51,
+      "capture_30": -0.040241,
+      "net_60": -41.589,
+      "worst_200_60": -182.24,
+      "capture_60": -0.069192,
+      "filled_fast": 0.98483,
+      "stranded": 0.0067435,
+      "never": 0.00028098,
+      "shortfall": -0.0091398
+     },
+     "0.05": {
+      "positions": 3561,
+      "first_stop": 0.03368,
+      "stopped": 0.99944,
+      "hold_h": 10.158,
+      "giveback_max": 624.37,
+      "giveback_p95": 164.97,
+      "whipsaw": 0.4209,
+      "rebound": 0.028968,
+      "net_30": -31.488,
+      "worst_200_30": -186.75,
+      "capture_30": -0.042097,
+      "net_60": -42.068,
+      "worst_200_60": -196.4,
+      "capture_60": -0.071037,
+      "filled_fast": 0.99522,
+      "stranded": 0.0033717,
+      "never": 0.00028098,
+      "shortfall": -0.0094052
+     }
+    }
+   },
+   "cost": {
+    "central": {
+     "0.002": {
+      "positions": 3561,
+      "gap": 2.5567,
+      "ci": [
+       2.1824,
+       2.8844
+      ]
+     },
+     "0.004": {
+      "positions": 3561,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 3561,
+      "gap": -2.5347,
+      "ci": [
+       -3.3805,
+       -1.4825
+      ]
+     },
+     "0.01": {
+      "positions": 3561,
+      "gap": -3.4675,
+      "ci": [
+       -4.7594,
+       -1.8245
+      ]
+     },
+     "0.015": {
+      "positions": 3561,
+      "gap": -5.0853,
+      "ci": [
+       -6.3862,
+       -3.5264
+      ]
+     },
+     "0.02": {
+      "positions": 3561,
+      "gap": -5.8662,
+      "ci": [
+       -7.2584,
+       -4.2559
+      ]
+     },
+     "0.03": {
+      "positions": 3561,
+      "gap": -6.6134,
+      "ci": [
+       -8.0126,
+       -4.9868
+      ]
+     },
+     "0.05": {
+      "positions": 3561,
+      "gap": -7.0925,
+      "ci": [
+       -8.4634,
+       -5.5381
+      ]
+     }
+    },
+    "at_stop": {
+     "0.002": {
+      "positions": 3561,
+      "gap": 2.1639,
+      "ci": [
+       1.6035,
+       2.6079
+      ]
+     },
+     "0.004": {
+      "positions": 3561,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 3561,
+      "gap": -0.76787,
+      "ci": [
+       -1.9133,
+       0.79795
+      ]
+     },
+     "0.01": {
+      "positions": 3561,
+      "gap": -1.2633,
+      "ci": [
+       -2.5269,
+       0.36618
+      ]
+     },
+     "0.015": {
+      "positions": 3561,
+      "gap": -1.8401,
+      "ci": [
+       -3.0815,
+       -0.22477
+      ]
+     },
+     "0.02": {
+      "positions": 3561,
+      "gap": -1.9644,
+      "ci": [
+       -3.2613,
+       -0.27057
+      ]
+     },
+     "0.03": {
+      "positions": 3561,
+      "gap": -2.1766,
+      "ci": [
+       -3.4621,
+       -0.49886
+      ]
+     },
+     "0.05": {
+      "positions": 3561,
+      "gap": -2.2213,
+      "ci": [
+       -3.4585,
+       -0.61028
+      ]
+     }
+    },
+    "at_low": {
+     "0.002": {
+      "positions": 3561,
+      "gap": 2.5617,
+      "ci": [
+       2.1846,
+       2.8888
+      ]
+     },
+     "0.004": {
+      "positions": 3561,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 3561,
+      "gap": -2.5779,
+      "ci": [
+       -3.4207,
+       -1.5294
+      ]
+     },
+     "0.01": {
+      "positions": 3561,
+      "gap": -3.6334,
+      "ci": [
+       -4.9043,
+       -1.9909
+      ]
+     },
+     "0.015": {
+      "positions": 3561,
+      "gap": -5.3742,
+      "ci": [
+       -6.6263,
+       -3.836
+      ]
+     },
+     "0.02": {
+      "positions": 3561,
+      "gap": -6.2507,
+      "ci": [
+       -7.586,
+       -4.665
+      ]
+     },
+     "0.03": {
+      "positions": 3561,
+      "gap": -7.06,
+      "ci": [
+       -8.4269,
+       -5.5149
+      ]
+     },
+     "0.05": {
+      "positions": 3561,
+      "gap": -7.6841,
+      "ci": [
+       -8.9347,
+       -6.2646
+      ]
+     }
+    },
+    "queue": {
+     "0.002": {
+      "positions": 3561,
+      "gap": 1.7814,
+      "ci": [
+       1.0802,
+       2.4195
+      ]
+     },
+     "0.004": {
+      "positions": 3561,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 3561,
+      "gap": -1.9445,
+      "ci": [
+       -2.6867,
+       -1.1545
+      ]
+     },
+     "0.01": {
+      "positions": 3561,
+      "gap": -2.6888,
+      "ci": [
+       -3.8454,
+       -1.5002
+      ]
+     },
+     "0.015": {
+      "positions": 3561,
+      "gap": -3.9168,
+      "ci": [
+       -5.3771,
+       -2.3573
+      ]
+     },
+     "0.02": {
+      "positions": 3561,
+      "gap": -4.5966,
+      "ci": [
+       -6.1363,
+       -2.9955
+      ]
+     },
+     "0.03": {
+      "positions": 3561,
+      "gap": -5.3048,
+      "ci": [
+       -6.8345,
+       -3.6979
+      ]
+     },
+     "0.05": {
+      "positions": 3561,
+      "gap": -5.7839,
+      "ci": [
+       -7.2616,
+       -4.2211
+      ]
+     }
+    }
+   },
+   "choice": {
+    "central": 0.015,
+    "at_stop": 0.01,
+    "at_low": 0.015,
+    "queue": 0.02
+   }
+  },
+  "under $100K": {
+   "tables": {
+    "central": {
+     "0.002": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 14.575,
+      "giveback_max": 1835.6,
+      "giveback_p95": 142.31,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -23.344,
+      "worst_200_30": -414.77,
+      "capture_30": -0.0018535,
+      "net_60": -33.972,
+      "worst_200_60": -423.06,
+      "capture_60": -0.02639,
+      "filled_fast": 0.39526,
+      "stranded": 0.18341,
+      "never": 0.022099,
+      "shortfall": -0.0049571
+     },
+     "0.004": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 14.008,
+      "giveback_max": 1835.6,
+      "giveback_p95": 142.29,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -25.011,
+      "worst_200_30": -366.54,
+      "capture_30": -0.0080057,
+      "net_60": -35.629,
+      "worst_200_60": -375.11,
+      "capture_60": -0.032506,
+      "filled_fast": 0.45494,
+      "stranded": 0.12928,
+      "never": 0.013233,
+      "shortfall": -0.0059001
+     },
+     "0.0075": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 13.525,
+      "giveback_max": 1835.6,
+      "giveback_p95": 146.59,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -29.479,
+      "worst_200_30": -301.69,
+      "capture_30": -0.020148,
+      "net_60": -40.07,
+      "worst_200_60": -310.65,
+      "capture_60": -0.044575,
+      "filled_fast": 0.60156,
+      "stranded": 0.078206,
+      "never": 0.0082043,
+      "shortfall": -0.0084067
+     },
+     "0.01": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 13.308,
+      "giveback_max": 1835.6,
+      "giveback_p95": 149.97,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -31.65,
+      "worst_200_30": -241.48,
+      "capture_30": -0.02586,
+      "net_60": -42.228,
+      "worst_200_60": -250.81,
+      "capture_60": -0.050253,
+      "filled_fast": 0.7102,
+      "stranded": 0.054916,
+      "never": 0.0058224,
+      "shortfall": -0.0096787
+     },
+     "0.015": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 13.058,
+      "giveback_max": 1835.6,
+      "giveback_p95": 157.05,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -34.993,
+      "worst_200_30": -202.41,
+      "capture_30": -0.035162,
+      "net_60": -45.551,
+      "worst_200_60": -211.97,
+      "capture_60": -0.0595,
+      "filled_fast": 0.84941,
+      "stranded": 0.028053,
+      "never": 0.0037052,
+      "shortfall": -0.01155
+     },
+     "0.02": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 12.992,
+      "giveback_max": 1835.6,
+      "giveback_p95": 163.02,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -37.022,
+      "worst_200_30": -198.46,
+      "capture_30": -0.040894,
+      "net_60": -47.569,
+      "worst_200_60": -208.04,
+      "capture_60": -0.065198,
+      "filled_fast": 0.91968,
+      "stranded": 0.014556,
+      "never": 0.0030435,
+      "shortfall": -0.012681
+     },
+     "0.03": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 12.942,
+      "giveback_max": 1835.6,
+      "giveback_p95": 174.65,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -38.581,
+      "worst_200_30": -190.77,
+      "capture_30": -0.045297,
+      "net_60": -49.118,
+      "worst_200_60": -200.4,
+      "capture_60": -0.069574,
+      "filled_fast": 0.97353,
+      "stranded": 0.0048961,
+      "never": 0.0014556,
+      "shortfall": -0.013574
+     },
+     "0.05": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 12.892,
+      "giveback_max": 1835.6,
+      "giveback_p95": 182.78,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -39.603,
+      "worst_200_30": -204.12,
+      "capture_30": -0.048489,
+      "net_60": -50.134,
+      "worst_200_60": -213.67,
+      "capture_60": -0.072747,
+      "filled_fast": 0.99325,
+      "stranded": 0.0011909,
+      "never": 0.00079397,
+      "shortfall": -0.014124
+     }
+    },
+    "at_stop": {
+     "0.002": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 14.567,
+      "giveback_max": 1835.6,
+      "giveback_p95": 142.31,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -23.33,
+      "worst_200_30": -414.77,
+      "capture_30": -0.0018533,
+      "net_60": -33.959,
+      "worst_200_60": -423.06,
+      "capture_60": -0.02639,
+      "filled_fast": 0.39619,
+      "stranded": 0.18301,
+      "never": 0.021966,
+      "shortfall": -0.0049494
+     },
+     "0.004": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 13.958,
+      "giveback_max": 1835.6,
+      "giveback_p95": 142.2,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -24.896,
+      "worst_200_30": -365.99,
+      "capture_30": -0.0079207,
+      "net_60": -35.515,
+      "worst_200_60": -374.57,
+      "capture_60": -0.032421,
+      "filled_fast": 0.47651,
+      "stranded": 0.12558,
+      "never": 0.012836,
+      "shortfall": -0.0058355
+     },
+     "0.0075": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 13.354,
+      "giveback_max": 1835.6,
+      "giveback_p95": 146.2,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -28.368,
+      "worst_200_30": -288.32,
+      "capture_30": -0.017889,
+      "net_60": -38.966,
+      "worst_200_60": -297.36,
+      "capture_60": -0.04233,
+      "filled_fast": 0.68903,
+      "stranded": 0.062723,
+      "never": 0.006881,
+      "shortfall": -0.007791
+     },
+     "0.01": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 13.137,
+      "giveback_max": 1835.6,
+      "giveback_p95": 149.32,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -29.655,
+      "worst_200_30": -232.41,
+      "capture_30": -0.021322,
+      "net_60": -40.246,
+      "worst_200_60": -241.79,
+      "capture_60": -0.045743,
+      "filled_fast": 0.80416,
+      "stranded": 0.039963,
+      "never": 0.0047638,
+      "shortfall": -0.0085744
+     },
+     "0.015": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 12.975,
+      "giveback_max": 1835.6,
+      "giveback_p95": 153.59,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -31.106,
+      "worst_200_30": -180.76,
+      "capture_30": -0.025755,
+      "net_60": -41.688,
+      "worst_200_60": -190.44,
+      "capture_60": -0.050149,
+      "filled_fast": 0.92179,
+      "stranded": 0.016012,
+      "never": 0.0021172,
+      "shortfall": -0.0093991
+     },
+     "0.02": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 12.908,
+      "giveback_max": 1631.9,
+      "giveback_p95": 157.62,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -31.613,
+      "worst_200_30": -176.79,
+      "capture_30": -0.027029,
+      "net_60": -42.192,
+      "worst_200_60": -186.5,
+      "capture_60": -0.051415,
+      "filled_fast": 0.96149,
+      "stranded": 0.0074103,
+      "never": 0.0013233,
+      "shortfall": -0.0097365
+     },
+     "0.03": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 12.892,
+      "giveback_max": 1631.9,
+      "giveback_p95": 163.42,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -31.937,
+      "worst_200_30": -176.56,
+      "capture_30": -0.027919,
+      "net_60": -42.514,
+      "worst_200_60": -186.27,
+      "capture_60": -0.0523,
+      "filled_fast": 0.98968,
+      "stranded": 0.0015879,
+      "never": 0.00052931,
+      "shortfall": -0.0099525
+     },
+     "0.05": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 12.892,
+      "giveback_max": 1631.9,
+      "giveback_p95": 163.44,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -32.192,
+      "worst_200_30": -191.54,
+      "capture_30": -0.028644,
+      "net_60": -42.768,
+      "worst_200_60": -201.16,
+      "capture_60": -0.053021,
+      "filled_fast": 0.99643,
+      "stranded": 0.00052931,
+      "never": 0.00039698,
+      "shortfall": -0.010097
+     }
+    },
+    "at_low": {
+     "0.002": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 14.575,
+      "giveback_max": 1835.6,
+      "giveback_p95": 142.31,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -23.344,
+      "worst_200_30": -414.77,
+      "capture_30": -0.0018535,
+      "net_60": -33.972,
+      "worst_200_60": -423.06,
+      "capture_60": -0.02639,
+      "filled_fast": 0.39526,
+      "stranded": 0.18341,
+      "never": 0.022099,
+      "shortfall": -0.0049571
+     },
+     "0.004": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 14.008,
+      "giveback_max": 1835.6,
+      "giveback_p95": 142.29,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -25.011,
+      "worst_200_30": -366.54,
+      "capture_30": -0.0080057,
+      "net_60": -35.629,
+      "worst_200_60": -375.11,
+      "capture_60": -0.032506,
+      "filled_fast": 0.45494,
+      "stranded": 0.12928,
+      "never": 0.013233,
+      "shortfall": -0.0059002
+     },
+     "0.0075": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 13.525,
+      "giveback_max": 1835.6,
+      "giveback_p95": 146.59,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -29.487,
+      "worst_200_30": -301.69,
+      "capture_30": -0.020167,
+      "net_60": -40.078,
+      "worst_200_60": -310.65,
+      "capture_60": -0.044595,
+      "filled_fast": 0.60156,
+      "stranded": 0.078206,
+      "never": 0.0082043,
+      "shortfall": -0.008411
+     },
+     "0.01": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 13.308,
+      "giveback_max": 1835.6,
+      "giveback_p95": 149.97,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -31.676,
+      "worst_200_30": -241.48,
+      "capture_30": -0.025918,
+      "net_60": -42.254,
+      "worst_200_60": -250.81,
+      "capture_60": -0.050311,
+      "filled_fast": 0.70941,
+      "stranded": 0.055048,
+      "never": 0.0058224,
+      "shortfall": -0.0096929
+     },
+     "0.015": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 13.058,
+      "giveback_max": 1835.6,
+      "giveback_p95": 157.1,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -35.063,
+      "worst_200_30": -202.41,
+      "capture_30": -0.035317,
+      "net_60": -45.621,
+      "worst_200_60": -211.97,
+      "capture_60": -0.059654,
+      "filled_fast": 0.84835,
+      "stranded": 0.028053,
+      "never": 0.0037052,
+      "shortfall": -0.01159
+     },
+     "0.02": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 13.008,
+      "giveback_max": 1835.6,
+      "giveback_p95": 163.25,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -37.151,
+      "worst_200_30": -198.46,
+      "capture_30": -0.041188,
+      "net_60": -47.697,
+      "worst_200_60": -208.04,
+      "capture_60": -0.06549,
+      "filled_fast": 0.91849,
+      "stranded": 0.014688,
+      "never": 0.0030435,
+      "shortfall": -0.012753
+     },
+     "0.03": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 12.942,
+      "giveback_max": 1835.6,
+      "giveback_p95": 175.07,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -38.814,
+      "worst_200_30": -190.77,
+      "capture_30": -0.045856,
+      "net_60": -49.349,
+      "worst_200_60": -200.4,
+      "capture_60": -0.07013,
+      "filled_fast": 0.97261,
+      "stranded": 0.0051608,
+      "never": 0.0014556,
+      "shortfall": -0.013702
+     },
+     "0.05": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 12.892,
+      "giveback_max": 1835.6,
+      "giveback_p95": 184.3,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -40.092,
+      "worst_200_30": -204.63,
+      "capture_30": -0.049866,
+      "net_60": -50.62,
+      "worst_200_60": -214.18,
+      "capture_60": -0.074116,
+      "filled_fast": 0.99272,
+      "stranded": 0.0015879,
+      "never": 0.0011909,
+      "shortfall": -0.014382
+     }
+    },
+    "queue": {
+     "0.002": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 19.392,
+      "giveback_max": 1835.6,
+      "giveback_p95": 163.82,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -26.883,
+      "worst_200_30": -427.49,
+      "capture_30": -0.0067123,
+      "net_60": -37.49,
+      "worst_200_60": -435.7,
+      "capture_60": -0.03122,
+      "filled_fast": 0.10176,
+      "stranded": 0.64285,
+      "never": 0.054519,
+      "shortfall": -0.0069335
+     },
+     "0.004": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 17.858,
+      "giveback_max": 1835.6,
+      "giveback_p95": 152.79,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -28.026,
+      "worst_200_30": -392.76,
+      "capture_30": -0.012051,
+      "net_60": -38.626,
+      "worst_200_60": -401.18,
+      "capture_60": -0.036527,
+      "filled_fast": 0.13021,
+      "stranded": 0.58912,
+      "never": 0.041948,
+      "shortfall": -0.0075849
+     },
+     "0.0075": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 15.992,
+      "giveback_max": 1835.6,
+      "giveback_p95": 150.55,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -31.071,
+      "worst_200_30": -343.89,
+      "capture_30": -0.022272,
+      "net_60": -41.653,
+      "worst_200_60": -352.6,
+      "capture_60": -0.046687,
+      "filled_fast": 0.34789,
+      "stranded": 0.43827,
+      "never": 0.024878,
+      "shortfall": -0.0092961
+     },
+     "0.01": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 14.846,
+      "giveback_max": 1835.6,
+      "giveback_p95": 152.58,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -32.868,
+      "worst_200_30": -300.6,
+      "capture_30": -0.028222,
+      "net_60": -43.439,
+      "worst_200_60": -309.57,
+      "capture_60": -0.052601,
+      "filled_fast": 0.52428,
+      "stranded": 0.31613,
+      "never": 0.015085,
+      "shortfall": -0.010306
+     },
+     "0.015": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 13.858,
+      "giveback_max": 1835.6,
+      "giveback_p95": 157.84,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -35.54,
+      "worst_200_30": -242.56,
+      "capture_30": -0.036313,
+      "net_60": -46.095,
+      "worst_200_60": -251.88,
+      "capture_60": -0.060644,
+      "filled_fast": 0.74672,
+      "stranded": 0.16422,
+      "never": 0.0082043,
+      "shortfall": -0.01185
+     },
+     "0.02": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 13.325,
+      "giveback_max": 1835.6,
+      "giveback_p95": 163.42,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -37.373,
+      "worst_200_30": -226.83,
+      "capture_30": -0.04178,
+      "net_60": -47.917,
+      "worst_200_60": -236.24,
+      "capture_60": -0.066078,
+      "filled_fast": 0.86079,
+      "stranded": 0.090247,
+      "never": 0.0058224,
+      "shortfall": -0.012869
+     },
+     "0.03": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 13.042,
+      "giveback_max": 1835.6,
+      "giveback_p95": 174.77,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -38.706,
+      "worst_200_30": -198.44,
+      "capture_30": -0.045777,
+      "net_60": -49.242,
+      "worst_200_60": -208.02,
+      "capture_60": -0.070051,
+      "filled_fast": 0.95382,
+      "stranded": 0.029509,
+      "never": 0.0023819,
+      "shortfall": -0.013641
+     },
+     "0.05": {
+      "positions": 7578,
+      "first_stop": 0.028044,
+      "stopped": 0.99723,
+      "hold_h": 12.908,
+      "giveback_max": 1835.6,
+      "giveback_p95": 182.78,
+      "whipsaw": 0.36866,
+      "rebound": 0.025161,
+      "net_30": -39.603,
+      "worst_200_30": -204.12,
+      "capture_30": -0.048489,
+      "net_60": -50.134,
+      "worst_200_60": -213.67,
+      "capture_60": -0.072747,
+      "filled_fast": 0.98994,
+      "stranded": 0.007278,
+      "never": 0.00079397,
+      "shortfall": -0.014124
+     }
+    }
+   },
+   "cost": {
+    "central": {
+     "0.002": {
+      "positions": 7578,
+      "gap": 1.6569,
+      "ci": [
+       1.1189,
+       2.1989
+      ]
+     },
+     "0.004": {
+      "positions": 7578,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 7578,
+      "gap": -4.4414,
+      "ci": [
+       -4.7255,
+       -4.0976
+      ]
+     },
+     "0.01": {
+      "positions": 7578,
+      "gap": -6.5995,
+      "ci": [
+       -7.4073,
+       -5.6487
+      ]
+     },
+     "0.015": {
+      "positions": 7578,
+      "gap": -9.9222,
+      "ci": [
+       -10.951,
+       -8.8302
+      ]
+     },
+     "0.02": {
+      "positions": 7578,
+      "gap": -11.94,
+      "ci": [
+       -13.12,
+       -10.723
+      ]
+     },
+     "0.03": {
+      "positions": 7578,
+      "gap": -13.489,
+      "ci": [
+       -14.832,
+       -12.158
+      ]
+     },
+     "0.05": {
+      "positions": 7578,
+      "gap": -14.505,
+      "ci": [
+       -15.86,
+       -13.115
+      ]
+     }
+    },
+    "at_stop": {
+     "0.002": {
+      "positions": 7578,
+      "gap": 1.5566,
+      "ci": [
+       1.0343,
+       2.0844
+      ]
+     },
+     "0.004": {
+      "positions": 7578,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 7578,
+      "gap": -3.4513,
+      "ci": [
+       -3.9048,
+       -2.8162
+      ]
+     },
+     "0.01": {
+      "positions": 7578,
+      "gap": -4.7308,
+      "ci": [
+       -5.6096,
+       -3.6859
+      ]
+     },
+     "0.015": {
+      "positions": 7578,
+      "gap": -6.173,
+      "ci": [
+       -7.2755,
+       -4.9434
+      ]
+     },
+     "0.02": {
+      "positions": 7578,
+      "gap": -6.6768,
+      "ci": [
+       -7.5979,
+       -5.6271
+      ]
+     },
+     "0.03": {
+      "positions": 7578,
+      "gap": -6.9986,
+      "ci": [
+       -7.971,
+       -5.8431
+      ]
+     },
+     "0.05": {
+      "positions": 7578,
+      "gap": -7.2526,
+      "ci": [
+       -8.2361,
+       -6.0852
+      ]
+     }
+    },
+    "at_low": {
+     "0.002": {
+      "positions": 7578,
+      "gap": 1.657,
+      "ci": [
+       1.119,
+       2.199
+      ]
+     },
+     "0.004": {
+      "positions": 7578,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 7578,
+      "gap": -4.4493,
+      "ci": [
+       -4.7326,
+       -4.1101
+      ]
+     },
+     "0.01": {
+      "positions": 7578,
+      "gap": -6.6252,
+      "ci": [
+       -7.436,
+       -5.6774
+      ]
+     },
+     "0.015": {
+      "positions": 7578,
+      "gap": -9.9926,
+      "ci": [
+       -11.024,
+       -8.8932
+      ]
+     },
+     "0.02": {
+      "positions": 7578,
+      "gap": -12.068,
+      "ci": [
+       -13.265,
+       -10.826
+      ]
+     },
+     "0.03": {
+      "positions": 7578,
+      "gap": -13.72,
+      "ci": [
+       -15.072,
+       -12.381
+      ]
+     },
+     "0.05": {
+      "positions": 7578,
+      "gap": -14.991,
+      "ci": [
+       -16.346,
+       -13.641
+      ]
+     }
+    },
+    "queue": {
+     "0.002": {
+      "positions": 7578,
+      "gap": 1.1362,
+      "ci": [
+       0.40716,
+       1.8789
+      ]
+     },
+     "0.004": {
+      "positions": 7578,
+      "gap": 0.0,
+      "ci": [
+       0.0,
+       0.0
+      ]
+     },
+     "0.0075": {
+      "positions": 7578,
+      "gap": -3.0273,
+      "ci": [
+       -3.7333,
+       -2.3148
+      ]
+     },
+     "0.01": {
+      "positions": 7578,
+      "gap": -4.8127,
+      "ci": [
+       -5.946,
+       -3.6083
+      ]
+     },
+     "0.015": {
+      "positions": 7578,
+      "gap": -7.4691,
+      "ci": [
+       -9.2216,
+       -5.6076
+      ]
+     },
+     "0.02": {
+      "positions": 7578,
+      "gap": -9.2907,
+      "ci": [
+       -11.153,
+       -7.3649
+      ]
+     },
+     "0.03": {
+      "positions": 7578,
+      "gap": -10.616,
+      "ci": [
+       -12.708,
+       -8.4866
+      ]
+     },
+     "0.05": {
+      "positions": 7578,
+      "gap": -11.508,
+      "ci": [
+       -13.606,
+       -9.4028
+      ]
+     }
+    }
+   },
+   "choice": {
+    "central": 0.03,
+    "at_stop": 0.02,
+    "at_low": 0.03,
+    "queue": 0.03
+   }
+  }
+ },
+ "edges": {
+  "flat": {
+   "deep": {
+    "positions": 18614,
+    "first_stop": 0.18,
+    "stopped": 0.35812,
+    "hold_h": 168.0,
+    "giveback_max": 4092.6,
+    "giveback_p95": 572.63,
+    "whipsaw": 0.053255,
+    "rebound": 0.061552,
+    "net_30": -71.594,
+    "worst_200_30": -403.14,
+    "capture_30": 0.0084859,
+    "net_60": -81.934,
+    "worst_200_60": -411.5,
+    "capture_60": -0.018548,
+    "filled_fast": 0.81608,
+    "stranded": 0.038854,
+    "never": 0.0061506,
+    "shortfall": -0.0044976
+   },
+   "tight": {
+    "positions": 18614,
+    "first_stop": 0.013102,
+    "stopped": 0.99995,
+    "hold_h": 2.2917,
+    "giveback_max": 899.26,
+    "giveback_p95": 78.211,
+    "whipsaw": 0.73013,
+    "rebound": 0.026397,
+    "net_30": -18.68,
+    "worst_200_30": -285.94,
+    "capture_30": -0.032928,
+    "net_60": -29.336,
+    "worst_200_60": -294.99,
+    "capture_60": -0.059714,
+    "filled_fast": 0.59722,
+    "stranded": 0.084726,
+    "never": 0.0059636,
+    "shortfall": -0.0043713
+   },
+   "current": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99876,
+    "hold_h": 11.208,
+    "giveback_max": 1835.6,
+    "giveback_p95": 139.14,
+    "whipsaw": 0.40364,
+    "rebound": 0.027859,
+    "net_30": -24.076,
+    "worst_200_30": -362.99,
+    "capture_30": -0.011341,
+    "net_60": -34.7,
+    "worst_200_60": -371.59,
+    "capture_60": -0.038257,
+    "filled_fast": 0.68253,
+    "stranded": 0.071056,
+    "never": 0.0085525,
+    "shortfall": -0.0049923
+   },
+   "ratchet": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99898,
+    "hold_h": 10.742,
+    "giveback_max": 1809.2,
+    "giveback_p95": 133.32,
+    "whipsaw": 0.43732,
+    "rebound": 0.027829,
+    "net_30": -23.666,
+    "worst_200_30": -373.48,
+    "capture_30": -0.010391,
+    "net_60": -34.293,
+    "worst_200_60": -382.01,
+    "capture_60": -0.037312,
+    "filled_fast": 0.68212,
+    "stranded": 0.073353,
+    "never": 0.0098951,
+    "shortfall": -0.0051511
+   }
+  },
+  "live": {
+   "deep": {
+    "positions": 18614,
+    "first_stop": 0.18,
+    "stopped": 0.35812,
+    "hold_h": 168.0,
+    "giveback_max": 4092.6,
+    "giveback_p95": 579.9,
+    "whipsaw": 0.053255,
+    "rebound": 0.061552,
+    "net_30": -74.002,
+    "worst_200_30": -393.18,
+    "capture_30": 0.00066533,
+    "net_60": -84.327,
+    "worst_200_60": -401.59,
+    "capture_60": -0.026322,
+    "filled_fast": 0.91269,
+    "stranded": 0.017702,
+    "never": 0.0027003,
+    "shortfall": -0.0083699
+   },
+   "tight": {
+    "positions": 18614,
+    "first_stop": 0.013102,
+    "stopped": 0.99995,
+    "hold_h": 2.0583,
+    "giveback_max": 709.21,
+    "giveback_p95": 83.401,
+    "whipsaw": 0.73013,
+    "rebound": 0.026397,
+    "net_30": -23.765,
+    "worst_200_30": -220.25,
+    "capture_30": -0.049126,
+    "net_60": -34.39,
+    "worst_200_60": -229.7,
+    "capture_60": -0.075816,
+    "filled_fast": 0.87412,
+    "stranded": 0.020792,
+    "never": 0.0015581,
+    "shortfall": -0.0072155
+   },
+   "current": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99876,
+    "hold_h": 10.842,
+    "giveback_max": 1835.6,
+    "giveback_p95": 151.02,
+    "whipsaw": 0.40364,
+    "rebound": 0.027859,
+    "net_30": -29.119,
+    "worst_200_30": -243.83,
+    "capture_30": -0.026513,
+    "net_60": -39.713,
+    "worst_200_60": -253.14,
+    "capture_60": -0.053338,
+    "filled_fast": 0.8957,
+    "stranded": 0.020548,
+    "never": 0.0032812,
+    "shortfall": -0.0078422
+   },
+   "ratchet": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99898,
+    "hold_h": 10.358,
+    "giveback_max": 1809.2,
+    "giveback_p95": 146.04,
+    "whipsaw": 0.43732,
+    "rebound": 0.027829,
+    "net_30": -28.59,
+    "worst_200_30": -253.56,
+    "capture_30": -0.025255,
+    "net_60": -39.187,
+    "worst_200_60": -262.81,
+    "capture_60": -0.052087,
+    "filled_fast": 0.89454,
+    "stranded": 0.021888,
+    "never": 0.0037645,
+    "shortfall": -0.0079194
+   }
+  },
+  "flat_at_stop": {
+   "deep": {
+    "positions": 18614,
+    "first_stop": 0.18,
+    "stopped": 0.35812,
+    "hold_h": 168.0,
+    "giveback_max": 4092.6,
+    "giveback_p95": 571.84,
+    "whipsaw": 0.053255,
+    "rebound": 0.061552,
+    "net_30": -71.403,
+    "worst_200_30": -400.53,
+    "capture_30": 0.0089571,
+    "net_60": -81.743,
+    "worst_200_60": -408.91,
+    "capture_60": -0.01808,
+    "filled_fast": 0.83678,
+    "stranded": 0.032253,
+    "never": 0.0055506,
+    "shortfall": -0.0041651
+   },
+   "tight": {
+    "positions": 18614,
+    "first_stop": 0.013102,
+    "stopped": 0.99995,
+    "hold_h": 2.2583,
+    "giveback_max": 899.26,
+    "giveback_p95": 77.278,
+    "whipsaw": 0.73013,
+    "rebound": 0.026397,
+    "net_30": -18.114,
+    "worst_200_30": -277.0,
+    "capture_30": -0.031831,
+    "net_60": -28.773,
+    "worst_200_60": -286.11,
+    "capture_60": -0.058624,
+    "filled_fast": 0.63488,
+    "stranded": 0.079031,
+    "never": 0.0052651,
+    "shortfall": -0.0040554
+   },
+   "current": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99876,
+    "hold_h": 11.125,
+    "giveback_max": 1835.6,
+    "giveback_p95": 138.68,
+    "whipsaw": 0.40364,
+    "rebound": 0.027859,
+    "net_30": -23.299,
+    "worst_200_30": -341.23,
+    "capture_30": -0.009267,
+    "net_60": -33.928,
+    "worst_200_60": -349.95,
+    "capture_60": -0.036195,
+    "filled_fast": 0.71357,
+    "stranded": 0.065193,
+    "never": 0.0075843,
+    "shortfall": -0.0045649
+   },
+   "ratchet": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99898,
+    "hold_h": 10.658,
+    "giveback_max": 1809.2,
+    "giveback_p95": 132.95,
+    "whipsaw": 0.43732,
+    "rebound": 0.027829,
+    "net_30": -22.869,
+    "worst_200_30": -351.63,
+    "capture_30": -0.0082339,
+    "net_60": -33.5,
+    "worst_200_60": -360.29,
+    "capture_60": -0.035168,
+    "filled_fast": 0.71342,
+    "stranded": 0.067491,
+    "never": 0.0088734,
+    "shortfall": -0.0047164
+   }
+  },
+  "flat_at_low": {
+   "deep": {
+    "positions": 18614,
+    "first_stop": 0.18,
+    "stopped": 0.35812,
+    "hold_h": 168.0,
+    "giveback_max": 4092.6,
+    "giveback_p95": 572.63,
+    "whipsaw": 0.053255,
+    "rebound": 0.061552,
+    "net_30": -71.673,
+    "worst_200_30": -403.84,
+    "capture_30": 0.0082745,
+    "net_60": -82.012,
+    "worst_200_60": -412.19,
+    "capture_60": -0.018758,
+    "filled_fast": 0.81473,
+    "stranded": 0.039304,
+    "never": 0.0063006,
+    "shortfall": -0.0046328
+   },
+   "tight": {
+    "positions": 18614,
+    "first_stop": 0.013102,
+    "stopped": 0.99995,
+    "hold_h": 2.2917,
+    "giveback_max": 899.26,
+    "giveback_p95": 78.275,
+    "whipsaw": 0.73013,
+    "rebound": 0.026397,
+    "net_30": -18.764,
+    "worst_200_30": -285.94,
+    "capture_30": -0.033126,
+    "net_60": -29.42,
+    "worst_200_60": -294.99,
+    "capture_60": -0.059911,
+    "filled_fast": 0.59625,
+    "stranded": 0.084994,
+    "never": 0.0059636,
+    "shortfall": -0.0044185
+   },
+   "current": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99876,
+    "hold_h": 11.208,
+    "giveback_max": 1835.6,
+    "giveback_p95": 139.26,
+    "whipsaw": 0.40364,
+    "rebound": 0.027859,
+    "net_30": -24.283,
+    "worst_200_30": -366.95,
+    "capture_30": -0.011737,
+    "net_60": -34.906,
+    "worst_200_60": -375.53,
+    "capture_60": -0.03865,
+    "filled_fast": 0.68108,
+    "stranded": 0.071755,
+    "never": 0.0087677,
+    "shortfall": -0.0051092
+   },
+   "ratchet": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99898,
+    "hold_h": 10.742,
+    "giveback_max": 1809.2,
+    "giveback_p95": 133.46,
+    "whipsaw": 0.43732,
+    "rebound": 0.027829,
+    "net_30": -23.872,
+    "worst_200_30": -377.23,
+    "capture_30": -0.010781,
+    "net_60": -34.497,
+    "worst_200_60": -385.74,
+    "capture_60": -0.0377,
+    "filled_fast": 0.68056,
+    "stranded": 0.074106,
+    "never": 0.01011,
+    "shortfall": -0.0052667
+   }
+  },
+  "flat_no_impact": {
+   "deep": {
+    "positions": 18614,
+    "first_stop": 0.18,
+    "stopped": 0.35812,
+    "hold_h": 168.0,
+    "giveback_max": 4079.7,
+    "giveback_p95": 571.27,
+    "whipsaw": 0.053255,
+    "rebound": 0.061552,
+    "net_30": -66.02,
+    "worst_200_30": -400.61,
+    "capture_30": 0.02306,
+    "net_60": -76.392,
+    "worst_200_60": -408.98,
+    "capture_60": -0.004061,
+    "filled_fast": 0.87894,
+    "stranded": 0.034653,
+    "never": 0.0058506,
+    "shortfall": -0.0037036
+   },
+   "tight": {
+    "positions": 18614,
+    "first_stop": 0.013102,
+    "stopped": 0.99995,
+    "hold_h": 2.1583,
+    "giveback_max": 688.99,
+    "giveback_p95": 76.343,
+    "whipsaw": 0.73013,
+    "rebound": 0.026397,
+    "net_30": -16.731,
+    "worst_200_30": -264.18,
+    "capture_30": -0.028558,
+    "net_60": -27.398,
+    "worst_200_60": -273.37,
+    "capture_60": -0.05537,
+    "filled_fast": 0.82727,
+    "stranded": 0.059313,
+    "never": 0.0053726,
+    "shortfall": -0.0032811
+   },
+   "current": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99876,
+    "hold_h": 11.092,
+    "giveback_max": 1805.4,
+    "giveback_p95": 137.81,
+    "whipsaw": 0.40364,
+    "rebound": 0.027859,
+    "net_30": -22.251,
+    "worst_200_30": -339.08,
+    "capture_30": -0.0070202,
+    "net_60": -32.885,
+    "worst_200_60": -347.82,
+    "capture_60": -0.033961,
+    "filled_fast": 0.84487,
+    "stranded": 0.055134,
+    "never": 0.0077995,
+    "shortfall": -0.0039809
+   },
+   "ratchet": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99898,
+    "hold_h": 10.625,
+    "giveback_max": 1793.7,
+    "giveback_p95": 131.73,
+    "whipsaw": 0.43732,
+    "rebound": 0.027829,
+    "net_30": -21.862,
+    "worst_200_30": -354.43,
+    "capture_30": -0.0061652,
+    "net_60": -32.5,
+    "worst_200_60": -363.08,
+    "capture_60": -0.033112,
+    "filled_fast": 0.84055,
+    "stranded": 0.057811,
+    "never": 0.0091422,
+    "shortfall": -0.0041479
+   }
+  },
+  "flat_queue": {
+   "deep": {
+    "positions": 18614,
+    "first_stop": 0.18,
+    "stopped": 0.35812,
+    "hold_h": 168.0,
+    "giveback_max": 4092.6,
+    "giveback_p95": 573.53,
+    "whipsaw": 0.053255,
+    "rebound": 0.061552,
+    "net_30": -71.807,
+    "worst_200_30": -412.52,
+    "capture_30": 0.0078847,
+    "net_60": -82.145,
+    "worst_200_60": -420.82,
+    "capture_60": -0.019146,
+    "filled_fast": 0.55551,
+    "stranded": 0.15977,
+    "never": 0.016652,
+    "shortfall": -0.0048621
+   },
+   "tight": {
+    "positions": 18614,
+    "first_stop": 0.013102,
+    "stopped": 0.99995,
+    "hold_h": 3.3917,
+    "giveback_max": 899.26,
+    "giveback_p95": 87.931,
+    "whipsaw": 0.73013,
+    "rebound": 0.026397,
+    "net_30": -20.448,
+    "worst_200_30": -332.17,
+    "capture_30": -0.033373,
+    "net_60": -31.094,
+    "worst_200_60": -340.95,
+    "capture_60": -0.060156,
+    "filled_fast": 0.36163,
+    "stranded": 0.38908,
+    "never": 0.019986,
+    "shortfall": -0.0053556
+   },
+   "current": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99876,
+    "hold_h": 12.725,
+    "giveback_max": 1835.6,
+    "giveback_p95": 143.03,
+    "whipsaw": 0.40364,
+    "rebound": 0.027859,
+    "net_30": -25.771,
+    "worst_200_30": -401.1,
+    "capture_30": -0.013983,
+    "net_60": -36.384,
+    "worst_200_60": -409.47,
+    "capture_60": -0.040883,
+    "filled_fast": 0.41665,
+    "stranded": 0.31897,
+    "never": 0.02356,
+    "shortfall": -0.0059367
+   },
+   "ratchet": {
+    "positions": 18614,
+    "first_stop": 0.033026,
+    "stopped": 0.99898,
+    "hold_h": 12.258,
+    "giveback_max": 1809.2,
+    "giveback_p95": 135.94,
+    "whipsaw": 0.43732,
+    "rebound": 0.027829,
+    "net_30": -25.369,
+    "worst_200_30": -409.05,
+    "capture_30": -0.012956,
+    "net_60": -35.985,
+    "worst_200_60": -417.37,
+    "capture_60": -0.039862,
+    "filled_fast": 0.4171,
+    "stranded": 0.31858,
+    "never": 0.024845,
+    "shortfall": -0.0060993
+   }
+  }
+ },
+ "coins": {
+  "ZEC-USD": {
+   "volume": 112070000.0,
+   "deep": {
+    "positions": 51,
+    "first_stop": 0.18,
+    "stopped": 0.47059,
+    "hold_h": 168.0,
+    "giveback_max": 380.78,
+    "giveback_p95": 369.4,
+    "whipsaw": 0.0,
+    "rebound": 0.10134,
+    "net_30": -55.703,
+    "worst_200_30": -330.42,
+    "capture_30": 0.035652,
+    "net_60": -66.138,
+    "worst_200_60": -339.21,
+    "capture_60": -0.0037054,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0010324
+   },
+   "tight": {
+    "positions": 51,
+    "first_stop": 0.016353,
+    "stopped": 1.0,
+    "hold_h": 0.875,
+    "giveback_max": 60.508,
+    "giveback_p95": 45.548,
+    "whipsaw": 0.66667,
+    "rebound": 0.03315,
+    "net_30": -12.067,
+    "worst_200_30": -50.535,
+    "capture_30": -0.022016,
+    "net_60": -22.763,
+    "worst_200_60": -61.0,
+    "capture_60": -0.061029,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0010672
+   },
+   "current": {
+    "positions": 51,
+    "first_stop": 0.042433,
+    "stopped": 1.0,
+    "hold_h": 9.3083,
+    "giveback_max": 107.88,
+    "giveback_p95": 98.75,
+    "whipsaw": 0.39216,
+    "rebound": 0.028988,
+    "net_30": -22.802,
+    "worst_200_30": -115.14,
+    "capture_30": -0.046471,
+    "net_60": -33.434,
+    "worst_200_60": -125.22,
+    "capture_60": -0.085337,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0010481
+   },
+   "ratchet": {
+    "positions": 51,
+    "first_stop": 0.042433,
+    "stopped": 1.0,
+    "hold_h": 8.5083,
+    "giveback_max": 107.88,
+    "giveback_p95": 91.926,
+    "whipsaw": 0.45098,
+    "rebound": 0.028988,
+    "net_30": -21.14,
+    "worst_200_30": -115.14,
+    "capture_30": -0.038359,
+    "net_60": -31.781,
+    "worst_200_60": -125.22,
+    "capture_60": -0.077274,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.001082
+   },
+   "tiered": {
+    "positions": 51,
+    "first_stop": 0.042433,
+    "stopped": 1.0,
+    "hold_h": 9.3083,
+    "giveback_max": 107.88,
+    "giveback_p95": 98.75,
+    "whipsaw": 0.39216,
+    "rebound": 0.028988,
+    "net_30": -22.802,
+    "worst_200_30": -115.14,
+    "capture_30": -0.046471,
+    "net_60": -33.434,
+    "worst_200_60": -125.22,
+    "capture_60": -0.085337,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0010481
+   },
+   "ratchet_tiered": {
+    "positions": 51,
+    "first_stop": 0.042433,
+    "stopped": 1.0,
+    "hold_h": 8.5083,
+    "giveback_max": 107.88,
+    "giveback_p95": 91.926,
+    "whipsaw": 0.45098,
+    "rebound": 0.028988,
+    "net_30": -21.14,
+    "worst_200_30": -115.14,
+    "capture_30": -0.038359,
+    "net_60": -31.781,
+    "worst_200_60": -125.22,
+    "capture_60": -0.077274,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.001082
+   },
+   "hold": {
+    "positions": 51,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 562.37,
+    "giveback_p95": 375.45,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -15.697,
+    "worst_200_30": -484.07,
+    "capture_30": 0.18517,
+    "net_60": -26.371,
+    "worst_200_60": -491.94,
+    "capture_60": 0.14492
+   }
+  },
+  "META-USD": {
+   "volume": 18880.0,
+   "deep": {
+    "positions": 15,
+    "first_stop": 0.18,
+    "stopped": 0.066667,
+    "hold_h": 168.0,
+    "giveback_max": 427.14,
+    "giveback_p95": 427.04,
+    "whipsaw": 0.0,
+    "rebound": 0.0082956,
+    "net_30": -176.64,
+    "worst_200_30": -297.06,
+    "capture_30": -0.68943,
+    "net_60": -186.35,
+    "worst_200_60": -306.05,
+    "capture_60": -0.73265,
+    "filled_fast": 0.0,
+    "stranded": 1.0,
+    "never": 0.0,
+    "shortfall": -0.004
+   },
+   "tight": {
+    "positions": 15,
+    "first_stop": 0.024198,
+    "stopped": 1.0,
+    "hold_h": 5.5417,
+    "giveback_max": 95.909,
+    "giveback_p95": 94.11,
+    "whipsaw": 0.73333,
+    "rebound": 0.051306,
+    "net_30": -29.019,
+    "worst_200_30": -93.745,
+    "capture_30": -0.056657,
+    "net_60": -39.613,
+    "worst_200_60": -103.95,
+    "capture_60": -0.10366,
+    "filled_fast": 0.066667,
+    "stranded": 0.33333,
+    "never": 0.0,
+    "shortfall": -0.004
+   },
+   "current": {
+    "positions": 15,
+    "first_stop": 0.054597,
+    "stopped": 1.0,
+    "hold_h": 13.625,
+    "giveback_max": 178.79,
+    "giveback_p95": 152.04,
+    "whipsaw": 0.53333,
+    "rebound": 0.060389,
+    "net_30": -47.387,
+    "worst_200_30": -136.73,
+    "capture_30": -0.099293,
+    "net_60": -57.871,
+    "worst_200_60": -146.68,
+    "capture_60": -0.14604,
+    "filled_fast": 0.26667,
+    "stranded": 0.2,
+    "never": 0.0,
+    "shortfall": -0.004
+   },
+   "ratchet": {
+    "positions": 15,
+    "first_stop": 0.054597,
+    "stopped": 1.0,
+    "hold_h": 13.625,
+    "giveback_max": 178.79,
+    "giveback_p95": 152.04,
+    "whipsaw": 0.53333,
+    "rebound": 0.060389,
+    "net_30": -46.529,
+    "worst_200_30": -136.73,
+    "capture_30": -0.093009,
+    "net_60": -57.019,
+    "worst_200_60": -146.68,
+    "capture_60": -0.13979,
+    "filled_fast": 0.2,
+    "stranded": 0.2,
+    "never": 0.0,
+    "shortfall": -0.004
+   },
+   "tiered": {
+    "positions": 15,
+    "first_stop": 0.054597,
+    "stopped": 1.0,
+    "hold_h": 13.625,
+    "giveback_max": 206.42,
+    "giveback_p95": 179.57,
+    "whipsaw": 0.53333,
+    "rebound": 0.060389,
+    "net_30": -74.939,
+    "worst_200_30": -163.45,
+    "capture_30": -0.22041,
+    "net_60": -85.258,
+    "worst_200_60": -173.24,
+    "capture_60": -0.26643,
+    "filled_fast": 0.33333,
+    "stranded": 0.066667,
+    "never": 0.0,
+    "shortfall": -0.019667
+   },
+   "ratchet_tiered": {
+    "positions": 15,
+    "first_stop": 0.054597,
+    "stopped": 1.0,
+    "hold_h": 13.625,
+    "giveback_max": 206.42,
+    "giveback_p95": 179.57,
+    "whipsaw": 0.53333,
+    "rebound": 0.060389,
+    "net_30": -73.175,
+    "worst_200_30": -163.45,
+    "capture_30": -0.20748,
+    "net_60": -83.505,
+    "worst_200_60": -173.24,
+    "capture_60": -0.25358,
+    "filled_fast": 0.33333,
+    "stranded": 0.066667,
+    "never": 0.0,
+    "shortfall": -0.019206
+   },
+   "hold": {
+    "positions": 15,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 427.14,
+    "giveback_p95": 427.04,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -181.62,
+    "worst_200_30": -329.86,
+    "capture_30": -0.72595,
+    "net_60": -191.3,
+    "worst_200_60": -338.65,
+    "capture_60": -0.76895
+   }
+  },
+  "QNT-USD": {
+   "volume": 9748600.0,
+   "deep": {
+    "positions": 51,
+    "first_stop": 0.18,
+    "stopped": 0.47059,
+    "hold_h": 168.0,
+    "giveback_max": 1941.0,
+    "giveback_p95": 1129.4,
+    "whipsaw": 0.0,
+    "rebound": 0.097147,
+    "net_30": 91.647,
+    "worst_200_30": -365.77,
+    "capture_30": 0.37956,
+    "net_60": 80.33,
+    "worst_200_60": -374.35,
+    "capture_60": 0.36348,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0013147
+   },
+   "tight": {
+    "positions": 51,
+    "first_stop": 0.018418,
+    "stopped": 1.0,
+    "hold_h": 2.0917,
+    "giveback_max": 247.07,
+    "giveback_p95": 113.97,
+    "whipsaw": 0.82353,
+    "rebound": 0.031857,
+    "net_30": -4.3648,
+    "worst_200_30": -193.11,
+    "capture_30": 0.024728,
+    "net_60": -15.107,
+    "worst_200_60": -202.73,
+    "capture_60": 0.010777,
+    "filled_fast": 0.98039,
+    "stranded": 0.019608,
+    "never": 0.019608,
+    "shortfall": -0.0040745
+   },
+   "current": {
+    "positions": 51,
+    "first_stop": 0.043797,
+    "stopped": 1.0,
+    "hold_h": 11.358,
+    "giveback_max": 153.46,
+    "giveback_p95": 139.03,
+    "whipsaw": 0.47059,
+    "rebound": 0.035708,
+    "net_30": -6.3325,
+    "worst_200_30": -132.02,
+    "capture_30": 0.038605,
+    "net_60": -17.062,
+    "worst_200_60": -142.0,
+    "capture_60": 0.024571,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.001675
+   },
+   "ratchet": {
+    "positions": 51,
+    "first_stop": 0.043797,
+    "stopped": 1.0,
+    "hold_h": 11.275,
+    "giveback_max": 140.34,
+    "giveback_p95": 134.67,
+    "whipsaw": 0.4902,
+    "rebound": 0.035708,
+    "net_30": -10.796,
+    "worst_200_30": -132.02,
+    "capture_30": 0.028542,
+    "net_60": -21.5,
+    "worst_200_60": -142.0,
+    "capture_60": 0.014569,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0016957
+   },
+   "tiered": {
+    "positions": 51,
+    "first_stop": 0.043797,
+    "stopped": 1.0,
+    "hold_h": 11.358,
+    "giveback_max": 153.46,
+    "giveback_p95": 139.03,
+    "whipsaw": 0.47059,
+    "rebound": 0.035708,
+    "net_30": -6.3325,
+    "worst_200_30": -132.02,
+    "capture_30": 0.038605,
+    "net_60": -17.062,
+    "worst_200_60": -142.0,
+    "capture_60": 0.024571,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.001675
+   },
+   "ratchet_tiered": {
+    "positions": 51,
+    "first_stop": 0.043797,
+    "stopped": 1.0,
+    "hold_h": 11.275,
+    "giveback_max": 140.34,
+    "giveback_p95": 134.67,
+    "whipsaw": 0.4902,
+    "rebound": 0.035708,
+    "net_30": -10.796,
+    "worst_200_30": -132.02,
+    "capture_30": 0.028542,
+    "net_60": -21.5,
+    "worst_200_60": -142.0,
+    "capture_60": 0.014569,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0016957
+   },
+   "hold": {
+    "positions": 51,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 2607.1,
+    "giveback_p95": 1410.5,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": 81.43,
+    "worst_200_30": -448.1,
+    "capture_30": 0.35597,
+    "net_60": 70.175,
+    "worst_200_60": -456.18,
+    "capture_60": 0.34004
+   }
+  },
+  "LMTS-USD": {
+   "volume": 27681.0,
+   "deep": {
+    "positions": 48,
+    "first_stop": 0.18,
+    "stopped": 0.625,
+    "hold_h": 108.88,
+    "giveback_max": 964.07,
+    "giveback_p95": 744.84,
+    "whipsaw": 0.033333,
+    "rebound": 0.039418,
+    "net_30": -75.788,
+    "worst_200_30": -439.04,
+    "capture_30": -0.039391,
+    "net_60": -86.103,
+    "worst_200_60": -447.18,
+    "capture_60": -0.060319,
+    "filled_fast": 0.7,
+    "stranded": 0.13333,
+    "never": 0.033333,
+    "shortfall": -0.0066261
+   },
+   "tight": {
+    "positions": 48,
+    "first_stop": 0.016825,
+    "stopped": 1.0,
+    "hold_h": 1.8417,
+    "giveback_max": 416.12,
+    "giveback_p95": 128.71,
+    "whipsaw": 0.70833,
+    "rebound": 0.028924,
+    "net_30": -17.971,
+    "worst_200_30": -289.78,
+    "capture_30": -0.027361,
+    "net_60": -28.632,
+    "worst_200_60": -298.82,
+    "capture_60": -0.048361,
+    "filled_fast": 0.58333,
+    "stranded": 0.16667,
+    "never": 0.020833,
+    "shortfall": -0.008172
+   },
+   "current": {
+    "positions": 48,
+    "first_stop": 0.039869,
+    "stopped": 1.0,
+    "hold_h": 11.65,
+    "giveback_max": 720.07,
+    "giveback_p95": 632.44,
+    "whipsaw": 0.29167,
+    "rebound": 0.026642,
+    "net_30": -41.003,
+    "worst_200_30": -666.91,
+    "capture_30": -0.0040732,
+    "net_60": -51.526,
+    "worst_200_60": -673.69,
+    "capture_60": -0.025213,
+    "filled_fast": 0.39583,
+    "stranded": 0.20833,
+    "never": 0.083333,
+    "shortfall": -0.029894
+   },
+   "ratchet": {
+    "positions": 48,
+    "first_stop": 0.039869,
+    "stopped": 1.0,
+    "hold_h": 11.65,
+    "giveback_max": 720.07,
+    "giveback_p95": 485.93,
+    "whipsaw": 0.33333,
+    "rebound": 0.029351,
+    "net_30": -61.502,
+    "worst_200_30": -666.91,
+    "capture_30": -0.054964,
+    "net_60": -71.902,
+    "worst_200_60": -673.69,
+    "capture_60": -0.075799,
+    "filled_fast": 0.39583,
+    "stranded": 0.1875,
+    "never": 0.0625,
+    "shortfall": -0.025069
+   },
+   "tiered": {
+    "positions": 48,
+    "first_stop": 0.039869,
+    "stopped": 1.0,
+    "hold_h": 9.0208,
+    "giveback_max": 313.01,
+    "giveback_p95": 210.76,
+    "whipsaw": 0.29167,
+    "rebound": 0.026642,
+    "net_30": -15.073,
+    "worst_200_30": -153.34,
+    "capture_30": 0.0057497,
+    "net_60": -25.75,
+    "worst_200_60": -163.19,
+    "capture_60": -0.015448,
+    "filled_fast": 0.75,
+    "stranded": 0.041667,
+    "never": 0.0,
+    "shortfall": -0.015534
+   },
+   "ratchet_tiered": {
+    "positions": 48,
+    "first_stop": 0.039869,
+    "stopped": 1.0,
+    "hold_h": 8.9833,
+    "giveback_max": 225.95,
+    "giveback_p95": 183.98,
+    "whipsaw": 0.33333,
+    "rebound": 0.029351,
+    "net_30": -43.148,
+    "worst_200_30": -153.34,
+    "capture_30": -0.063952,
+    "net_60": -53.657,
+    "worst_200_60": -163.19,
+    "capture_60": -0.084733,
+    "filled_fast": 0.77083,
+    "stranded": 0.041667,
+    "never": 0.0,
+    "shortfall": -0.015228
+   },
+   "hold": {
+    "positions": 48,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 2368.6,
+    "giveback_p95": 1576.5,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -239.37,
+    "worst_200_30": -775.07,
+    "capture_30": -0.37702,
+    "net_60": -248.7,
+    "worst_200_60": -781.21,
+    "capture_60": -0.39593
+   }
+  },
+  "COTI-USD": {
+   "volume": 440020.0,
+   "deep": {
+    "positions": 51,
+    "first_stop": 0.18,
+    "stopped": 0.5098,
+    "hold_h": 158.54,
+    "giveback_max": 683.59,
+    "giveback_p95": 622.68,
+    "whipsaw": 0.0,
+    "rebound": 0.041374,
+    "net_30": -106.73,
+    "worst_200_30": -336.17,
+    "capture_30": -0.021346,
+    "net_60": -116.86,
+    "worst_200_60": -344.93,
+    "capture_60": -0.051874,
+    "filled_fast": 0.96154,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0038445
+   },
+   "tight": {
+    "positions": 51,
+    "first_stop": 0.015105,
+    "stopped": 1.0,
+    "hold_h": 2.1417,
+    "giveback_max": 114.56,
+    "giveback_p95": 58.88,
+    "whipsaw": 0.66667,
+    "rebound": 0.027236,
+    "net_30": -19.445,
+    "worst_200_30": -85.587,
+    "capture_30": -0.053226,
+    "net_60": -30.096,
+    "worst_200_60": -95.843,
+    "capture_60": -0.083563,
+    "filled_fast": 0.76471,
+    "stranded": 0.019608,
+    "never": 0.0,
+    "shortfall": -0.003768
+   },
+   "current": {
+    "positions": 51,
+    "first_stop": 0.036139,
+    "stopped": 1.0,
+    "hold_h": 9.1083,
+    "giveback_max": 134.72,
+    "giveback_p95": 128.8,
+    "whipsaw": 0.52941,
+    "rebound": 0.036384,
+    "net_30": -29.45,
+    "worst_200_30": -116.7,
+    "capture_30": -0.039481,
+    "net_60": -40.042,
+    "worst_200_60": -126.77,
+    "capture_60": -0.0699,
+    "filled_fast": 0.96078,
+    "stranded": 0.019608,
+    "never": 0.0,
+    "shortfall": -0.0037649
+   },
+   "ratchet": {
+    "positions": 51,
+    "first_stop": 0.036139,
+    "stopped": 1.0,
+    "hold_h": 8.7917,
+    "giveback_max": 134.72,
+    "giveback_p95": 128.8,
+    "whipsaw": 0.52941,
+    "rebound": 0.036384,
+    "net_30": -31.269,
+    "worst_200_30": -116.7,
+    "capture_30": -0.048588,
+    "net_60": -41.85,
+    "worst_200_60": -126.77,
+    "capture_60": -0.078953,
+    "filled_fast": 0.92157,
+    "stranded": 0.019608,
+    "never": 0.0,
+    "shortfall": -0.0037816
+   },
+   "tiered": {
+    "positions": 51,
+    "first_stop": 0.036139,
+    "stopped": 1.0,
+    "hold_h": 9.0917,
+    "giveback_max": 134.72,
+    "giveback_p95": 128.8,
+    "whipsaw": 0.52941,
+    "rebound": 0.036384,
+    "net_30": -30.15,
+    "worst_200_30": -116.7,
+    "capture_30": -0.041956,
+    "net_60": -40.738,
+    "worst_200_60": -126.77,
+    "capture_60": -0.07236,
+    "filled_fast": 0.96078,
+    "stranded": 0.019608,
+    "never": 0.0,
+    "shortfall": -0.0041595
+   },
+   "ratchet_tiered": {
+    "positions": 51,
+    "first_stop": 0.036139,
+    "stopped": 1.0,
+    "hold_h": 8.7917,
+    "giveback_max": 134.72,
+    "giveback_p95": 128.8,
+    "whipsaw": 0.52941,
+    "rebound": 0.036384,
+    "net_30": -32.057,
+    "worst_200_30": -116.7,
+    "capture_30": -0.051503,
+    "net_60": -42.633,
+    "worst_200_60": -126.77,
+    "capture_60": -0.08185,
+    "filled_fast": 0.94118,
+    "stranded": 0.019608,
+    "never": 0.0,
+    "shortfall": -0.0042245
+   },
+   "hold": {
+    "positions": 51,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 1276.2,
+    "giveback_p95": 710.01,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -100.76,
+    "worst_200_30": -381.0,
+    "capture_30": -0.10444,
+    "net_60": -110.92,
+    "worst_200_60": -389.49,
+    "capture_60": -0.13447
+   }
+  }
+ },
+ "fixtures": {
+  "pump_and_revert": {
+   "deep": {
+    "positions": 20,
+    "first_stop": 0.18,
+    "stopped": 0.85,
+    "hold_h": 30.683,
+    "giveback_max": 579.78,
+    "giveback_p95": 572.29,
+    "whipsaw": 0.0,
+    "rebound": 0.011094,
+    "net_30": 158.33,
+    "worst_200_30": 1.1578,
+    "capture_30": 0.23326,
+    "net_60": 146.61,
+    "worst_200_60": -9.617,
+    "capture_60": 0.216,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0010686
+   },
+   "tight": {
+    "positions": 20,
+    "first_stop": 0.010121,
+    "stopped": 1.0,
+    "hold_h": 11.517,
+    "giveback_max": 66.145,
+    "giveback_p95": 64.852,
+    "whipsaw": 0.45,
+    "rebound": 0.0032958,
+    "net_30": 323.32,
+    "worst_200_30": -30.446,
+    "capture_30": 0.47633,
+    "net_60": 310.62,
+    "worst_200_60": -41.031,
+    "capture_60": 0.45762,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0010898
+   },
+   "current": {
+    "positions": 20,
+    "first_stop": 0.024333,
+    "stopped": 1.0,
+    "hold_h": 14.192,
+    "giveback_max": 124.84,
+    "giveback_p95": 124.33,
+    "whipsaw": 0.1,
+    "rebound": 0.0012498,
+    "net_30": 496.42,
+    "worst_200_30": -34.669,
+    "capture_30": 0.73135,
+    "net_60": 482.68,
+    "worst_200_60": -45.23,
+    "capture_60": 0.71111,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0010715
+   },
+   "ratchet": {
+    "positions": 20,
+    "first_stop": 0.024333,
+    "stopped": 1.0,
+    "hold_h": 13.108,
+    "giveback_max": 78.606,
+    "giveback_p95": 77.384,
+    "whipsaw": 0.1,
+    "rebound": 0.00086611,
+    "net_30": 534.61,
+    "worst_200_30": -34.669,
+    "capture_30": 0.78763,
+    "net_60": 520.65,
+    "worst_200_60": -45.23,
+    "capture_60": 0.76705,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0010758
+   },
+   "tiered": {
+    "positions": 20,
+    "first_stop": 0.024333,
+    "stopped": 1.0,
+    "hold_h": 14.192,
+    "giveback_max": 124.84,
+    "giveback_p95": 124.33,
+    "whipsaw": 0.1,
+    "rebound": 0.0012498,
+    "net_30": 496.42,
+    "worst_200_30": -34.669,
+    "capture_30": 0.73135,
+    "net_60": 482.68,
+    "worst_200_60": -45.23,
+    "capture_60": 0.71111,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0010715
+   },
+   "ratchet_tiered": {
+    "positions": 20,
+    "first_stop": 0.024333,
+    "stopped": 1.0,
+    "hold_h": 13.108,
+    "giveback_max": 78.606,
+    "giveback_p95": 77.384,
+    "whipsaw": 0.1,
+    "rebound": 0.00086611,
+    "net_30": 534.61,
+    "worst_200_30": -34.669,
+    "capture_30": 0.78763,
+    "net_60": 520.65,
+    "worst_200_60": -45.23,
+    "capture_60": 0.76705,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0010758
+   },
+   "hold": {
+    "positions": 20,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 797.39,
+    "giveback_p95": 757.25,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": 139.86,
+    "worst_200_30": -84.445,
+    "capture_30": 0.20605,
+    "net_60": 128.26,
+    "worst_200_60": -94.708,
+    "capture_60": 0.18896
+   }
+  },
+  "choppy_bleed": {
+   "deep": {
+    "positions": 20,
+    "first_stop": 0.18,
+    "stopped": 0.45,
+    "hold_h": 168.0,
+    "giveback_max": 359.55,
+    "giveback_p95": 346.56,
+    "whipsaw": 0.0,
+    "rebound": 0.062342,
+    "net_30": -136.14,
+    "worst_200_30": -324.91,
+    "capture_30": -0.25032,
+    "net_60": -146.1,
+    "worst_200_60": -333.73,
+    "capture_60": -0.31071,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.001441
+   },
+   "tight": {
+    "positions": 20,
+    "first_stop": 0.014736,
+    "stopped": 1.0,
+    "hold_h": 3.5083,
+    "giveback_max": 36.695,
+    "giveback_p95": 32.462,
+    "whipsaw": 0.7,
+    "rebound": 0.023387,
+    "net_30": 3.8247,
+    "worst_200_30": -41.672,
+    "capture_30": 0.15238,
+    "net_60": -6.9661,
+    "worst_200_60": -52.191,
+    "capture_60": 0.089575,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0013368
+   },
+   "current": {
+    "positions": 20,
+    "first_stop": 0.036276,
+    "stopped": 1.0,
+    "hold_h": 6.25,
+    "giveback_max": 78.302,
+    "giveback_p95": 74.598,
+    "whipsaw": 0.75,
+    "rebound": 0.042595,
+    "net_30": -23.478,
+    "worst_200_30": -79.472,
+    "capture_30": 0.023207,
+    "net_60": -34.106,
+    "worst_200_60": -89.764,
+    "capture_60": -0.038823,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0013743
+   },
+   "ratchet": {
+    "positions": 20,
+    "first_stop": 0.036276,
+    "stopped": 1.0,
+    "hold_h": 5.9917,
+    "giveback_max": 78.302,
+    "giveback_p95": 74.598,
+    "whipsaw": 0.75,
+    "rebound": 0.042595,
+    "net_30": -18.305,
+    "worst_200_30": -79.472,
+    "capture_30": 0.077264,
+    "net_60": -28.964,
+    "worst_200_60": -89.764,
+    "capture_60": 0.014912,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0014914
+   },
+   "tiered": {
+    "positions": 20,
+    "first_stop": 0.036276,
+    "stopped": 1.0,
+    "hold_h": 6.25,
+    "giveback_max": 78.302,
+    "giveback_p95": 74.598,
+    "whipsaw": 0.75,
+    "rebound": 0.042595,
+    "net_30": -23.478,
+    "worst_200_30": -79.472,
+    "capture_30": 0.023207,
+    "net_60": -34.106,
+    "worst_200_60": -89.764,
+    "capture_60": -0.038823,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0013743
+   },
+   "ratchet_tiered": {
+    "positions": 20,
+    "first_stop": 0.036276,
+    "stopped": 1.0,
+    "hold_h": 5.9917,
+    "giveback_max": 78.302,
+    "giveback_p95": 74.598,
+    "whipsaw": 0.75,
+    "rebound": 0.042595,
+    "net_30": -18.305,
+    "worst_200_30": -79.472,
+    "capture_30": 0.077264,
+    "net_60": -28.964,
+    "worst_200_60": -89.764,
+    "capture_60": 0.014912,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0014914
+   },
+   "hold": {
+    "positions": 20,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 429.76,
+    "giveback_p95": 354.7,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -126.91,
+    "worst_200_30": -335.09,
+    "capture_30": -0.19651,
+    "net_60": -136.92,
+    "worst_200_60": -343.86,
+    "capture_60": -0.25722
+   }
+  },
+  "thin_wicks": {
+   "deep": {
+    "positions": 20,
+    "first_stop": 0.18,
+    "stopped": 0.6,
+    "hold_h": 134.28,
+    "giveback_max": 367.83,
+    "giveback_p95": 360.35,
+    "whipsaw": 0.0,
+    "rebound": 0.036767,
+    "net_30": -213.86,
+    "worst_200_30": -338.7,
+    "capture_30": -0.12948,
+    "net_60": -223.35,
+    "worst_200_60": -347.44,
+    "capture_60": -0.18371,
+    "filled_fast": 0.25,
+    "stranded": 0.16667,
+    "never": 0.083333,
+    "shortfall": -0.0048575
+   },
+   "tight": {
+    "positions": 20,
+    "first_stop": 0.010629,
+    "stopped": 1.0,
+    "hold_h": 2.3417,
+    "giveback_max": 404.89,
+    "giveback_p95": 171.54,
+    "whipsaw": 0.3,
+    "rebound": 0.0029801,
+    "net_30": -54.885,
+    "worst_200_30": -370.15,
+    "capture_30": -0.10219,
+    "net_60": -65.324,
+    "worst_200_60": -378.7,
+    "capture_60": -0.15658,
+    "filled_fast": 0.3,
+    "stranded": 0.4,
+    "never": 0.15,
+    "shortfall": -0.020367
+   },
+   "current": {
+    "positions": 20,
+    "first_stop": 0.027397,
+    "stopped": 1.0,
+    "hold_h": 2.9167,
+    "giveback_max": 159.26,
+    "giveback_p95": 77.208,
+    "whipsaw": 0.25,
+    "rebound": 0.016339,
+    "net_30": -58.598,
+    "worst_200_30": -162.92,
+    "capture_30": -0.20012,
+    "net_60": -69.015,
+    "worst_200_60": -172.71,
+    "capture_60": -0.25393,
+    "filled_fast": 0.1,
+    "stranded": 0.25,
+    "never": 0.05,
+    "shortfall": -0.0068862
+   },
+   "ratchet": {
+    "positions": 20,
+    "first_stop": 0.027397,
+    "stopped": 1.0,
+    "hold_h": 2.9167,
+    "giveback_max": 159.26,
+    "giveback_p95": 77.208,
+    "whipsaw": 0.25,
+    "rebound": 0.016339,
+    "net_30": -58.598,
+    "worst_200_30": -162.92,
+    "capture_30": -0.20012,
+    "net_60": -69.015,
+    "worst_200_60": -172.71,
+    "capture_60": -0.25393,
+    "filled_fast": 0.1,
+    "stranded": 0.25,
+    "never": 0.05,
+    "shortfall": -0.0068862
+   },
+   "tiered": {
+    "positions": 20,
+    "first_stop": 0.027397,
+    "stopped": 1.0,
+    "hold_h": 2.1833,
+    "giveback_max": 101.28,
+    "giveback_p95": 96.97,
+    "whipsaw": 0.25,
+    "rebound": 0.016339,
+    "net_30": -77.412,
+    "worst_200_30": -91.445,
+    "capture_30": -0.34322,
+    "net_60": -87.717,
+    "worst_200_60": -101.67,
+    "capture_60": -0.39617,
+    "filled_fast": 0.6,
+    "stranded": 0.1,
+    "never": 0.0,
+    "shortfall": -0.017586
+   },
+   "ratchet_tiered": {
+    "positions": 20,
+    "first_stop": 0.027397,
+    "stopped": 1.0,
+    "hold_h": 2.1833,
+    "giveback_max": 101.28,
+    "giveback_p95": 96.97,
+    "whipsaw": 0.25,
+    "rebound": 0.016339,
+    "net_30": -77.412,
+    "worst_200_30": -91.445,
+    "capture_30": -0.34322,
+    "net_60": -87.717,
+    "worst_200_60": -101.67,
+    "capture_60": -0.39617,
+    "filled_fast": 0.6,
+    "stranded": 0.1,
+    "never": 0.0,
+    "shortfall": -0.017586
+   },
+   "hold": {
+    "positions": 20,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 508.95,
+    "giveback_p95": 498.67,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": -227.48,
+    "worst_200_30": -501.54,
+    "capture_30": -0.033596,
+    "net_60": -236.89,
+    "worst_200_60": -509.3,
+    "capture_60": -0.0884
+   }
+  },
+  "steady_climb": {
+   "deep": {
+    "positions": 20,
+    "first_stop": 0.18,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 166.65,
+    "giveback_p95": 153.73,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": 317.13,
+    "worst_200_30": -14.812,
+    "capture_30": 0.82676,
+    "net_60": 304.47,
+    "worst_200_60": -25.491,
+    "capture_60": 0.79375
+   },
+   "tight": {
+    "positions": 20,
+    "first_stop": 0.0097444,
+    "stopped": 1.0,
+    "hold_h": 2.125,
+    "giveback_max": 23.057,
+    "giveback_p95": 22.675,
+    "whipsaw": 0.85,
+    "rebound": 0.024157,
+    "net_30": -11.668,
+    "worst_200_30": -28.796,
+    "capture_30": -0.030418,
+    "net_60": -22.366,
+    "worst_200_60": -39.392,
+    "capture_60": -0.058308,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0015028
+   },
+   "current": {
+    "positions": 20,
+    "first_stop": 0.024277,
+    "stopped": 1.0,
+    "hold_h": 14.717,
+    "giveback_max": 54.194,
+    "giveback_p95": 53.701,
+    "whipsaw": 0.7,
+    "rebound": 0.037313,
+    "net_30": 22.293,
+    "worst_200_30": -50.543,
+    "capture_30": 0.058116,
+    "net_60": 11.391,
+    "worst_200_60": -61.009,
+    "capture_60": 0.029697,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0015602
+   },
+   "ratchet": {
+    "positions": 20,
+    "first_stop": 0.024277,
+    "stopped": 1.0,
+    "hold_h": 14.717,
+    "giveback_max": 54.194,
+    "giveback_p95": 53.701,
+    "whipsaw": 0.7,
+    "rebound": 0.037313,
+    "net_30": 22.293,
+    "worst_200_30": -50.543,
+    "capture_30": 0.058116,
+    "net_60": 11.391,
+    "worst_200_60": -61.009,
+    "capture_60": 0.029697,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0015602
+   },
+   "tiered": {
+    "positions": 20,
+    "first_stop": 0.024277,
+    "stopped": 1.0,
+    "hold_h": 14.717,
+    "giveback_max": 54.194,
+    "giveback_p95": 53.701,
+    "whipsaw": 0.7,
+    "rebound": 0.037313,
+    "net_30": 22.293,
+    "worst_200_30": -50.543,
+    "capture_30": 0.058116,
+    "net_60": 11.391,
+    "worst_200_60": -61.009,
+    "capture_60": 0.029697,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0015602
+   },
+   "ratchet_tiered": {
+    "positions": 20,
+    "first_stop": 0.024277,
+    "stopped": 1.0,
+    "hold_h": 14.717,
+    "giveback_max": 54.194,
+    "giveback_p95": 53.701,
+    "whipsaw": 0.7,
+    "rebound": 0.037313,
+    "net_30": 22.293,
+    "worst_200_30": -50.543,
+    "capture_30": 0.058116,
+    "net_60": 11.391,
+    "worst_200_60": -61.009,
+    "capture_60": 0.029697,
+    "filled_fast": 1.0,
+    "stranded": 0.0,
+    "never": 0.0,
+    "shortfall": -0.0015602
+   },
+   "hold": {
+    "positions": 20,
+    "first_stop": null,
+    "stopped": 0.0,
+    "hold_h": 168.0,
+    "giveback_max": 166.65,
+    "giveback_p95": 153.73,
+    "whipsaw": null,
+    "rebound": null,
+    "net_30": 317.13,
+    "worst_200_30": -14.812,
+    "capture_30": 0.82676,
+    "net_60": 304.47,
+    "worst_200_60": -25.491,
+    "capture_60": 0.79375
+   }
+  }
+ }
+}

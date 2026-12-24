@@ -1,6 +1,6 @@
 import sys
-import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,7 +9,7 @@ import app as backend_app
 import paper_execution_store as store
 import watchlist
 
-BASE = (int(time.time()) // 900) * 900 + 900
+BASE = 1_699_992_000  # 2023-11-14 20:00 UTC, when a 15-minute candle opens
 
 
 @pytest.fixture
@@ -37,6 +37,9 @@ def test_tick_reports_a_missing_feed_and_still_fills_pending_tickets(
     monkeypatch.setenv("MW_PAPER_EXECUTION_DB", str(tmp_path / "paper.sqlite"))
     monkeypatch.setenv("COINBASE_PAPER_LOOP_ENABLED", "1")
     monkeypatch.setattr(backend_app, "_PAPER_LOOP_FEED", None)
+    # Staged at :59:59. On the real clock a quarter hour could pass first, and the
+    # candle below would then have opened before its ticket.
+    monkeypatch.setattr(store, "time", SimpleNamespace(time=lambda: BASE - 1))
     ticket = store.stage_ticket(
         -1,
         {
