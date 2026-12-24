@@ -42,12 +42,93 @@
     padding: 10px;
 }
 .cp-cycle-story svg { width: 100%; color: var(--sentiment-text); }
-.cp-cycle-layout { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; }
-.cp-cycle-layout > * { min-width: 0; }
-@media (max-width: 760px) {
-    .cp-cycle-layout { grid-template-columns: minmax(0, 1fr); }
-}
+.cp-cycle-story { container-type: inline-size; }
 .cp-cycle-story li { margin-bottom: 8px; }
+.cp-cycle-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 24px;
+    margin: 12px 0 16px;
+    font-variant-numeric: lining-nums tabular-nums;
+}
+.cp-cycle-layout > * { min-width: 0; }
+/* Outside markers keep wrapped lines aligned under the text, not the number. */
+.cp-cycle-steps {
+    margin: 0;
+    padding: 0 0 0 1.6em;
+    list-style: decimal outside;
+    font-size: 0.85rem;
+    line-height: 1.5;
+}
+.cp-cycle-steps li { padding-left: 4px; overflow-wrap: anywhere; }
+.cp-cycle-steps li:last-child { margin-bottom: 0; }
+.cp-cycle-steps li::marker { color: var(--sentiment-subtext); font-weight: 600; }
+.cp-cycle-targets {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+    align-content: start;
+    gap: 8px;
+    margin: 0;
+    padding-left: 24px;
+    border-left: 1px solid var(--sentiment-border-hover);
+}
+.cp-cycle-target {
+    --cycle-tone: var(--sentiment-teal);
+    display: flex;
+    flex-direction: column;
+    /* Labels may wrap; prices still share a line across a row of tiles. */
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+    padding: 9px 11px;
+    border: 1px solid var(--sentiment-border);
+    border-left: 2px solid color-mix(in srgb, var(--cycle-tone) 55%, transparent);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.025);
+}
+.cp-cycle-target[data-tone="floor"] {
+    --cycle-tone: var(--sentiment-neu);
+    grid-column: 1 / -1;
+}
+.cp-cycle-target dt {
+    color: var(--sentiment-subtext);
+    font-size: 0.64rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    line-height: 1.35;
+    text-transform: uppercase;
+}
+.cp-cycle-target dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin: 0;
+}
+.cp-cycle-target__price { font-size: 0.95rem; font-weight: 700; line-height: 1.3; }
+.cp-cycle-target__move {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--sentiment-subtext);
+    font-size: 0.7rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+.cp-cycle-target[data-tone="floor"] .cp-cycle-target__move,
+.cp-cycle-target__move[data-above="true"] {
+    background: color-mix(in srgb, var(--cycle-tone) 12%, transparent);
+    color: var(--cycle-tone);
+}
+/* Sized by the card, not the window: the dossier can be narrow on a wide screen. */
+@container (max-width: 640px) {
+    .cp-cycle-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .cp-cycle-targets {
+        padding: 16px 0 0;
+        border-top: 1px solid var(--sentiment-border-hover);
+        border-left: 0;
+    }
+}
 .bh-workspace-tabs {
     display: flex;
     flex-wrap: wrap;

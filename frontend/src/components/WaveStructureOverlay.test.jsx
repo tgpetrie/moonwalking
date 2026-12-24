@@ -106,7 +106,11 @@ describe("multi-year cycle anatomy", () => {
       })),
       chart_closes: [[0, 100], [5 * 86400, 12]],
       story: [{ step: "base", text: "21-month base after the A-B-C retreat." }],
-      projections: [{ key: "target_1", label: "Target 1", price: 60, distance_pct: 400 }],
+      projections: [
+        { key: "target_1", label: "Target 1", price: 60, distance_pct: 400 },
+        { key: "invalidation", label: "Invalidated Support · Accumulation Floor", price: 10, distance_pct: -16.67 },
+        { key: "target_2", label: "Target 2", price: 44, distance_pct: null },
+      ],
     };
     render(<ChartReadPanel data={read({ horizon: "cycle", multiyear_cycle_anatomy: anatomy, wave_analysis: { available: false } })} horizon="cycle" />);
     const chart = screen.getByTestId("chart-read-chart");
@@ -119,6 +123,15 @@ describe("multi-year cycle anatomy", () => {
     expect(within(chart).getByTestId("cycle-overlay").querySelectorAll('line[stroke-dasharray="6 4"]')).toHaveLength(3);
     expect(screen.getByText("21-month base after the A-B-C retreat.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Multi-Year Cycle Story & Projected Targets" })).toBeInTheDocument();
+    const target = screen.getByTestId("cycle-target-target_1");
+    expect(target).toHaveAttribute("data-tone", "upside");
+    expect(within(target).getByRole("term")).toHaveTextContent("Target 1");
+    expect(within(target).getByRole("definition")).toHaveTextContent("$60.00 +400%");
+    const floor = screen.getByTestId("cycle-target-invalidation");
+    expect(floor).toHaveAttribute("data-tone", "floor");
+    expect(within(floor).getByRole("definition")).toHaveTextContent("$10.00 -16.67%");
+    // No distance from the backend: the price stands alone, with no empty pill.
+    expect(within(screen.getByTestId("cycle-target-target_2")).getByRole("definition").textContent).toBe("$44.00");
   });
 });
 
