@@ -82,6 +82,8 @@ const buildTradingViewEmbedUrl = (tvSymbol) => {
 };
 
 const toNumber = (value) => {
+  // Number(null) and Number('') are 0, which would print missing data as a real 0.00%.
+  if (value === null || value === '') return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 };
@@ -152,6 +154,7 @@ const parseCoinInsights = (payload) => {
   const root = payload?.data && typeof payload.data === 'object' ? payload.data : (payload || {});
   return {
     symbol: normalizeSymbol(root.symbol) || null,
+    price: toNumber(root.price),
     change1m: toNumber(root.change_1m ?? root.change1m ?? root.metrics?.change_1m ?? root.metrics?.change1m),
     change3m: toNumber(root.change_3m ?? root.change3m ?? root.metrics?.change_3m ?? root.metrics?.change3m),
     change1h: toNumber(root.change_1h ?? root.change1h ?? root.d1h ?? root.metrics?.change_1h ?? root.metrics?.change1h),
@@ -1054,7 +1057,7 @@ export function RiskLevelsPanel({ data, loading, error, compact = false, onOpen,
         <article className="risk-level-card risk-level-card--stop">
           <span>Stop trigger</span>
           <strong>{formatPlanPrice(stop.trigger_price)}</strong>
-          <small>{formatPercent(stop.distance_pct)} from now · {stop.risk_band || 'structural'} risk</small>
+          <small>{stop.distance_pct == null && stop.note ? stop.note : `${formatPercent(stop.distance_pct)} from now · ${stop.risk_band || 'structural'} risk`}</small>
         </article>
         <article className="risk-level-card risk-level-card--limit">
           <span>Sell limit (uncalibrated)</span>
@@ -1250,7 +1253,7 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
 
   const [ownRiskLevels, setRiskLevels] = useState(null);
   // A held coin shows its portfolio row's levels everywhere in this sheet.
-  const riskLevels = useMemo(() => riskLevelsForPosition(ownRiskLevels, position), [ownRiskLevels, position]);
+  const riskLevels = useMemo(() => riskLevelsForPosition(ownRiskLevels, position, coinInsights?.price), [ownRiskLevels, position, coinInsights?.price]);
   const [riskLevelsLoading, setRiskLevelsLoading] = useState(false);
   const [riskLevelsError, setRiskLevelsError] = useState(null);
 
@@ -1431,6 +1434,12 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
       if (!silent) setRiskLevelsLoading(false);
     }
   }, [coinSymbol, isOpen]);
+
+  // Price fell through a plan made earlier: ask once for levels at the new price.
+  const passedPlan = riskLevels?.plan?.from_position ? null : riskLevels?.plan?.stop?.passed_price ?? null;
+  useEffect(() => {
+    if (passedPlan !== null) loadRiskLevels({ silent: true });
+  }, [passedPlan, loadRiskLevels]);
 
   useEffect(() => {
     if (!isOpen || !coinSymbol) {

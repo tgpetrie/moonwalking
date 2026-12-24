@@ -19374,9 +19374,11 @@ def api_insights(symbol):
         if isinstance(last_current_prices, dict)
         else None
     )
+    price_ts = last_current_prices.get("timestamp") or 0 if current_prices else 0
     if not current_prices:
         try:
             current_prices = get_current_prices()
+            price_ts = time.time()
         except Exception:
             current_prices = {}
 
@@ -19415,7 +19417,13 @@ def api_insights(symbol):
             tape_rows = candidate
             tape_product_id = product_id
 
+    # A change up to now needs a price from now. After a stall the last price is
+    # compared with itself, which would read as a real 0.00%.
+    price_is_old = now - price_ts > 60
+
     def _insight_baseline_price(window_key):
+        if price_is_old:
+            return None
         for product_id in product_variants:
             try:
                 baseline = _db_baseline_for_window(product_id, int(now), window_key)

@@ -1,4 +1,4 @@
-import { postureFacts } from "./postureResolver.js";
+import { breachedLabel, postureFacts } from "./postureResolver.js";
 import { noPairText, passedNote, stopFor } from "./stopGuard.js";
 
 // A held coin's sheet shows the levels its table row shows. Both read
@@ -25,10 +25,25 @@ export function positionWithPlan(position, plan) {
   };
 }
 
-/** The risk-levels payload redrawn at the row's levels. Untouched for coins not held. */
-export function riskLevelsForPosition(data, position) {
-  if (!hasOwnLevels(position)) return data;
-  const facts = postureFacts(position);
+/** The coin's own plan is worked out once per load, so a newer price can already be through its stop. */
+function planUnderPrice(data, price) {
+  const { plan } = data || {};
+  const trigger = plan?.stop?.trigger_price;
+  if (!(price > 0) || !(trigger > 0) || price > trigger) return data;
+  return {
+    ...data,
+    plan: {
+      ...plan, current_price: price,
+      stop: { ...plan.stop, trigger_price: null, limit_price: null, distance_pct: null, passed_price: trigger,
+        note: `${breachedLabel(trigger)}. New levels need a refresh.` },
+    },
+  };
+}
+
+/** The risk-levels payload redrawn at the row's levels. A coin with none keeps its own plan, checked against `livePrice`. */
+export function riskLevelsForPosition(data, position, livePrice = null) {
+  const facts = position ? postureFacts(position) : null;
+  if (!hasOwnLevels(position)) return planUnderPrice(data, facts?.priceTrusted ? facts.price : livePrice);
   const plan = data?.plan || {};
   // The playbook's own guard, so no tab can show a stop at or above the price.
   const guard = stopFor(position);
@@ -46,7 +61,7 @@ export function riskLevelsForPosition(data, position) {
       stop: {
         ...plan.stop,
         trigger_price: pair?.trigger ?? null, limit_price: pair?.limit ?? null,
-        passed_price: guard.state === "passed" ? guard.level : null,
+        level_on_file: guard.level, passed_price: guard.state === "passed" ? guard.level : null,
         note: passedNote(guard) ?? (guard.state === "none" || pair ? null : `${noPairText(guard)}.`),
         distance_pct: pct(price, pair?.trigger ?? null), invalidation_price: facts.supportLow,
         why: [

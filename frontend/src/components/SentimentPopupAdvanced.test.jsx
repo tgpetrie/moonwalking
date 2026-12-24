@@ -227,6 +227,18 @@ describe("RiskLevelsPanel", () => {
   });
 });
 
+describe("SentimentPopupAdvanced - missing price changes", () => {
+  it("says a change is unavailable instead of printing 0.00%", async () => {
+    vi.mocked(useData).mockReturnValue({});
+    vi.mocked(fetchData).mockImplementation(async (endpoint) => (String(endpoint).includes("/api/insights/")
+      ? { symbol: "QNT", price: 117.87, change_1m: null, change_3m: null, change_1h: 0.4, volume_change_1h: null } : null));
+    const { container } = render(<SentimentPopupAdvanced isOpen onClose={vi.fn()} symbol="QNT" />);
+    expect(await screen.findByTestId("coin-identity-change")).toHaveTextContent("+0.400% 1H");
+    expect(container).toHaveTextContent("1M unavailable / 3M unavailable");
+    expect(container).not.toHaveTextContent("0.00% 1M");
+  });
+});
+
 describe("SentimentPopupAdvanced - rendered semantic consistency", () => {
   afterEach(() => {
     vi.restoreAllMocks();

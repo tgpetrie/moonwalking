@@ -121,6 +121,19 @@ describe("stopFor", () => {
   });
 });
 
+describe("the Dossier payload for a coin that is not held", () => {
+  const plan = { available: true, current_price: 120, stop: { trigger_price: 118.65, limit_price: 118.17 } };
+
+  it("drops its stop and limit once a newer price is through them", () => {
+    expect(riskLevelsForPosition({ plan }, null, 119).plan).toBe(plan);
+    expect(riskLevelsForPosition({ plan }, null).plan).toBe(plan);
+    const passed = riskLevelsForPosition({ plan }, null, 117.87).plan;
+    expect(passed).toMatchObject({ current_price: 117.87, stop: { trigger_price: null, limit_price: null, passed_price: 118.65 } });
+    expect(buildCoinStrip({ plan: passed }).levels.find((level) => level.key === "stop"))
+      .toMatchObject({ label: "Stop already breached ($118.65 passed)", value: "— / —" });
+  });
+});
+
 describe("the Dossier payload for a held coin", () => {
   const qnt = {
     symbol: "QNT", quantity: 10, price_usd: 117.87, market_value_usd: 1178.7, tier: "medium", price_increment: "0.01", volume_24h_usd: 9e6,
@@ -140,6 +153,7 @@ describe("the Dossier payload for a held coin", () => {
 
   it("shows no pair on a stale price, and the usual one above the stop", () => {
     expect(stopCell({ ...qnt, price_feed_stale: true })).toMatchObject({ label: "Stop already breached ($118.65 passed)", value: "— / —" });
+    expect(stopCell({ ...qnt, price_usd: 121, price_feed_stale: true })).toMatchObject({ label: "Stop level (price not live)", value: "$118.65" });
     expect(stopCell({ ...qnt, price_usd: 121 })).toMatchObject({ label: "Stop / limit (uncal.)", value: "$118.65 / $118.17" });
   });
 });
