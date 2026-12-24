@@ -582,3 +582,113 @@ def test_repeated_migrations_never_destroy_an_earlier_archive(tmp_path):
         assert preserved == {1}
     finally:
         conn.close()
+
+
+def test_balance_and_median_match_a_hand_computed_answer(tmp_path):
+    """The database does the arithmetic; pin it to statistics computed in Python."""
+    import statistics
+
+    store = _store(tmp_path, "math.sqlite")
+    store.record(_universe(), 1_700_000_000, [_event(f"C{i}") for i in range(5)])
+    conn = _sqlite(store.db_path)
+    rows = conn.execute(
+        "SELECT * FROM dry_run_observations WHERE rung = 'omitted' AND horizon = '1h'"
+    ).fetchall()
+    conn.close()
+    matched = [r for r in rows if r["basket_met_minimum"]]
+    assert len(matched) > 2
+    signal = [r["signal_move_pct"] for r in matched]
+    basket = [r["basket_mean_move_pct"] for r in matched]
+    pooled = ((statistics.variance(signal) + statistics.variance(basket)) / 2) ** 0.5
+    expected = (statistics.mean(signal) - statistics.mean(basket)) / pooled
+
+    cell = store.report()["rungs"]["omitted"]["1h"]
+    assert cell["balance"]["move_pct"] == pytest.approx(expected, abs=1e-4)
+    assert cell["coverage"] == round(len(matched) / len(rows), 4)
+    assert (
+        cell["median_basket_size"]
+        == sorted(r["basket_size"] for r in rows)[len(rows) // 2]
+    )
+
+
+def test_identical_values_are_balanced_not_rounding_noise(tmp_path):
+    store = _store(tmp_path, "flat.sqlite")
+    universe = {f"C{i}": _row(f"C{i}", move=0.7, vol=0.1) for i in range(12)}
+    store.record(universe, 1_700_000_000, [_event(f"C{i}") for i in range(7)])
+    assert store.report()["rungs"]["omitted"]["1h"]["balance"] == {
+        "move_pct": 0.0,
+        "volatility": 0.0,
+        "quote_volume": 0.0,
+    }
+
+
+def test_report_memory_does_not_grow_with_the_table(tmp_path):
+    """The ledger is never pruned, so the report must not load it."""
+    import tracemalloc
+
+    store = _store(tmp_path, "big.sqlite")
+    store.record(_universe(), 1_700_000_000, [_event("C0")])
+    conn = _sqlite(store.db_path)
+    columns = [
+        r["name"] for r in conn.execute("PRAGMA table_info(dry_run_observations)")
+    ]
+    rest = ", ".join(c for c in columns if c != "signal_id")
+    conn.execute(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000) "
+        f"INSERT INTO dry_run_observations (signal_id, {rest}) "
+        f"SELECT 'copy-' || i, {rest} FROM dry_run_observations, n"
+    )
+    conn.commit()
+    conn.close()
+
+    tracemalloc.start()
+    try:
+        report = store.report()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert report["signals_observed"] == 3001
+    assert report["observations"] == 3001 * 9
+    # Loading these 27,009 rows would take about 50 MB.
+    assert peak < 2_000_000
+
+
+def test_repeat_reports_share_one_scan(monkeypatch):
+    import control_dry_run
+
+    calls = []
+    clock = [1000.0]
+    monkeypatch.setattr(control_dry_run, "_report_cache", None)
+    monkeypatch.setattr(control_dry_run.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        control_dry_run.store, "report", lambda: calls.append(1) or {"n": len(calls)}
+    )
+    assert control_dry_run.dry_run_report() == {"n": 1}
+    clock[0] += control_dry_run.REPORT_CACHE_SECONDS - 1
+    assert control_dry_run.dry_run_report() == {"n": 1}
+    clock[0] += 1
+    assert control_dry_run.dry_run_report() == {"n": 2}
+
+
+@pytest.mark.parametrize(
+    "user, status",
+    [
+        (None, 401),
+        ({"id": 2, "email": "someone@example.test"}, 403),
+        ({"id": 1, "email": "owner@example.test"}, 200),
+    ],
+)
+def test_only_the_owner_can_run_the_report(monkeypatch, user, status):
+    import app as backend_app
+    import watchlist
+
+    calls = []
+    monkeypatch.setenv("COINBASE_PORTFOLIO_OWNER_EMAIL", "owner@example.test")
+    monkeypatch.setattr(watchlist, "get_authenticated_user", lambda: user)
+    monkeypatch.setattr(backend_app, "_mw_ensure_background_started", lambda: None)
+    monkeypatch.setattr(
+        backend_app, "dry_run_report", lambda: calls.append(1) or {"observations": 0}
+    )
+    response = backend_app.app.test_client().get("/api/signals/control-dry-run")
+    assert response.status_code == status
+    assert len(calls) == (1 if status == 200 else 0)
