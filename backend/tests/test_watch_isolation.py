@@ -236,7 +236,7 @@ def loop(monkeypatch):
         )
         thread.start()
         thread.join(10)
-        return log
+        return list(log)  # a brief released later still writes to its own
 
     return run
 
