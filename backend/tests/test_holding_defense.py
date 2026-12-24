@@ -190,6 +190,29 @@ def test_the_limit_always_rests_below_the_stop():
         assert 0 < defense.stop_limit(stop, None, step) < stop
 
 
+# frontend/src/mvp/stopLimit.test.js holds the app to the same table.
+@pytest.mark.parametrize(
+    "volume, limit",
+    [
+        (None, 99.6),
+        (1_000_000, 99.6),
+        (999_999.99, 99.0),
+        (250_000, 99.0),
+        (249_999.99, 98.5),
+        (0, 98.5),
+    ],
+)
+def test_a_coin_that_trades_less_gets_more_room_to_fill(volume, limit):
+    assert defense.stop_limit(100.0, volume, "0.01") == limit
+    entry = dict(available=True, stop_trigger=100.0, volume_24h_usd=volume)
+    assert defense.project(entry, None)["stop_limit"] == pytest.approx(limit)
+
+
+def test_a_limit_already_on_a_price_step_stays_there():
+    # The app shows 18.3348 too. In floats, 18.52 * 0.99 falls just under it.
+    assert defense.stop_limit(18.52, 600_000, "0.0001") == 18.3348
+
+
 def test_every_published_plan_carries_the_buffered_limit():
     entry = dict(
         available=True, stop_trigger=10.0, stop_limit=10.0, volume_24h_usd=100_000
