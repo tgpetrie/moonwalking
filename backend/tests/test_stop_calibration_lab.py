@@ -314,6 +314,24 @@ def test_touching_the_limit_is_not_a_fill():
     assert price == pytest.approx(95 * 0.999)
 
 
+def test_a_strict_resting_order_waits_until_its_own_size_has_traded():
+    above, under = (99, 99.7, 99, 99), (98, 98, 97, 98)
+    book = Book([(97,) * 4, above, under, above, above], minute_usd=1_000)
+    assert book.sell(100.0, buffer=0.004) == (pytest.approx(99.6), 1)
+    # $1,000 is not $1,800, and the minute under the limit adds nothing.
+    assert book.sell(100.0, buffer=0.004, queue=True) == (pytest.approx(99.6), 3)
+
+
+def test_what_a_strict_resting_order_never_sold_goes_at_the_end():
+    book = Book([(97,) * 4, (99, 99.7, 99, 99), (95,) * 4], minute_usd=450)
+    price, at = book.sell(100.0, buffer=0.004, queue=True)
+    assert at == book.horizon
+    assert price == pytest.approx(0.25 * 99.6 + 0.75 * 95 * 0.999)
+    # Fired in the last candle: nothing is left to wait for.
+    price, at = Book([(97,) * 4]).sell(100.0, buffer=0.004, queue=True)
+    assert (price, at) == (pytest.approx(97 * 0.999), 1)
+
+
 def test_a_bigger_order_in_a_quiet_minute_sells_nearer_the_low():
     candle = [(101, 101, 98, 99)]
     busy = Book(candle, minute_usd=1e9).sell(100.0, buffer=0.05)[0]
@@ -357,6 +375,7 @@ def _stage(gross, hold, path, days, **extra):
         "ts": np.asarray(days) * DAY,
         "volume": np.full(n, 5e6),
         "run": np.full(n, 0.10),
+        "trails": np.ones(n, dtype=bool),
         "path": np.asarray(path, dtype=float),
         "rows": {"x|live": rows},
     }
@@ -370,6 +389,21 @@ def test_net_and_capture_charge_both_fees():
     assert row["net_60"] == pytest.approx(1800 * np.mean(net))
     assert row["capture_60"] == pytest.approx(sum(net) / 0.20)
     assert row["net_30"] > row["net_60"]
+
+
+def test_the_worst_1_in_200_is_the_average_of_the_tail():
+    gross = np.r_[np.full(398, 0.01), -0.5, -0.3]
+    stage = _stage(gross, np.full(400, 5), np.zeros((400, 168)), np.arange(400) % 7)
+    row = lab.summary(stage, "x|live", np.ones(400, bool))
+    net = np.array([0.5, 0.7]) * 0.994 / 1.006 - 1
+    assert row["worst_200_60"] == pytest.approx(1800 * net.mean())
+
+
+def test_the_worst_givebacks_are_split_by_whether_the_order_sold():
+    tail = {"giveback": [10, 900, 800, 5], "delay": [np.inf, np.inf, 3, 0]}
+    stage = _stage(np.zeros(4), np.ones(4), np.zeros((4, 168)), np.zeros(4), **tail)
+    worst = lab.worst_givebacks(stage, "x|live", top=2)
+    assert worst == {"looked_at": 2, "never_sold": 1}
 
 
 def test_giveback_whipsaw_and_rebound_by_hand():
@@ -390,6 +424,7 @@ def test_giveback_whipsaw_and_rebound_by_hand():
     assert got["fired"] == got["regained"] == 1
     assert got["rebound"] == pytest.approx(110 / 105 - 1, rel=1e-5)
     assert got["delay"] == 0
+    assert got["distance"] == pytest.approx(0.05)
 
 
 def test_drift_earns_no_timing_value():
@@ -433,6 +468,7 @@ def _tuning_stage(gains):
         "ts": ts,
         "volume": np.full(len(ts), 5e6),
         "run": np.zeros(len(ts)),
+        "trails": np.ones(len(ts), dtype=bool),
         "path": np.zeros((len(ts), 168)),
         "rows": rows,
     }
@@ -602,6 +638,10 @@ def test_the_study_runs_end_to_end(results):
     assert data["tune"]["products"] == data["check"]["products"] == 2
     assert data["tune"]["positions"] == 2 * lab.TUNE_BLOCK * lab.TUNE_BLOCKS // DAY
     assert data["rebuilt_hours_equal"] == data["rebuilt_hours_compared"] > 0
+    assert data["rebuilt_atr_gap"]["p95"] == pytest.approx(0, abs=1e-6)
+    assert sum(row["positions"] for row in data["trails"].values()) == (
+        data["check"]["positions"]
+    )
     # Tuning outcomes end before the first position of the check opens.
     assert data["tune"]["last"] + lab.OUTCOME_S < data["check"]["first"]
     assert set(results["policies"]["all"]) == set(lab.HEADLINE)
@@ -619,6 +659,18 @@ def test_the_report_tables_fill_their_markers(results):
     assert once.startswith("Prose.\n<!-- lab:policies -->\n| Policy |")
     assert once.endswith("<!-- /lab:policies -->\nMore.") and "STALE" not in once
     assert lab.refresh_report(once, results) == once
+    tables = lab.report_tables(results)
+    assert all("| --- |" in table and "nan" not in table for table in tables.values())
+    never_sold = next(
+        row for row in tables["policies"].splitlines() if "No stop" in row
+    )
+    assert never_sold.startswith("| No stop, sold after 7 days | - | 0% | 168h |")
+
+
+def test_report_labels():
+    assert lab._picks("ratchet", ["ratchet"] * 4) == "1.5x to 1.2x in all 4"
+    assert lab._picks("width", ["current", "width_5.0"]) == "2.5x, 5.0x"
+    assert [lab._volume(v) for v in (18_880, 112_070_000)] == ["$19K", "$112.1M"]
 
 
 @pytest.mark.skipif(not RESULTS.exists(), reason="the study has not been run yet")

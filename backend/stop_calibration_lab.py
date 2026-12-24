@@ -12,7 +12,8 @@ in force during a candle uses only earlier candles and hours that had closed.
 
 Two stages. Hourly candles tune the trail walk-forward. Minute candles, all of them
 later, then check the choice, compare the policies and price the limit buffer.
-Every constant below was fixed before any outcome was computed.
+Every rule and constant was fixed before any outcome was computed. The ``queue``
+fills and some report columns were added after the first full run; no rule changed.
 """
 
 from __future__ import annotations
@@ -380,6 +381,7 @@ class Fill:
     buffer: float | str = FLAT_BUFFER  # a share of the stop, or "live" / "tiered"
     wick: float | None = None  # 0 fills at the stop, 1 at the minute's low
     impact: bool = True
+    queue: bool = False  # a resting order needs $1,800 of trades above its limit
 
 
 def buffer_for(rule, volume_24h):
@@ -397,6 +399,8 @@ def sell(p, bar, stop, fill):
     slippage, and a bigger order in a quieter minute gets closer to that minute's
     low. If the result is under the limit, the order rests there until a later
     trade goes above it. One that never fills is sold at the end of the 7 days.
+    With ``queue`` a resting order also needs its own size in dollars traded during
+    minutes that went above the limit, and what is left at the end is sold there.
     """
     rows = np.arange(len(bar))
     slippage = p.slippage if fill.impact else np.full(len(bar), BASE_SLIPPAGE)
@@ -412,10 +416,17 @@ def sell(p, bar, stop, fill):
     for i in np.flatnonzero(got < limit):
         after = slice(bar[i] + 1, p.horizon)
         reached = p.traded[i, after] & (p.high[i, after] > limit[i])
-        if reached.any():
-            price[i], at[i] = limit[i], bar[i] + 1 + reached.argmax()
+        sold = np.ones(len(reached))
+        if fill.queue:
+            bought = np.cumsum(reached * p.dollars[i, after])
+            sold = np.minimum(bought / ORDER_USD, 1)
+        done = reached & (sold >= 1)
+        if done.any():
+            price[i], at[i] = limit[i], bar[i] + 1 + done.argmax()
         else:
-            price[i], at[i] = p.close[i, -1] * (1 - slippage[i]), p.horizon
+            part = sold[-1] if fill.queue and len(sold) else 0.0
+            rest = p.close[i, -1] * (1 - slippage[i])
+            price[i], at[i] = part * limit[i] + (1 - part) * rest, p.horizon
     return price, at
 
 
@@ -429,6 +440,7 @@ FIELDS = (
     "delay",  # minutes from firing to sale, infinite if it never filled
     "shortfall",  # sale over stop price
     "armed",  # the ratchet armed before the exit
+    "distance",  # first stop, as a share under the entry
 )
 
 
@@ -442,6 +454,7 @@ def replay(p, policy, fills):
     peak = np.where(fired, p.peak[rows, bar], p.top)
     after = bar[:, None] + 1 + np.arange(p.rebound)
     best_after = np.take_along_axis(p.high, after, axis=1).max(axis=1)
+    distance = np.where(stop[:, 0] > 0, 1 - stop[:, 0] / p.entry, np.nan)
     out = {}
     for name, fill in fills.items():
         slippage = p.slippage if fill.impact else BASE_SLIPPAGE
@@ -460,6 +473,7 @@ def replay(p, policy, fills):
                 np.where(fired, waited, np.nan),
                 np.where(fired, price / level - 1, np.nan),
                 armed_at <= np.where(fired, bar, p.horizon - 1),
+                distance,
             ]
         ).astype(np.float32)
     return out
@@ -470,11 +484,20 @@ def replay(p, policy, fills):
 # "live" is the limit the app ships today: 0.4%, or 1.5% under $250K a day.
 HOURLY_FILLS = {"live": Fill(buffer=1.0, wick=0.0)}  # hours cannot price a limit
 BOTH = {"flat": Fill(), "live": Fill("live")}
+# How each buffer is priced: the central case, its two extremes, and "queue", a
+# stricter resting order that was added after the first full run.
+FILL_CASES = {
+    "central": ("", {}),
+    "at_stop": ("_at_stop", {"wick": 0.0}),
+    "at_low": ("_at_low", {"wick": 1.0}),
+    "queue": ("_queue", {"queue": True}),
+}
 _EDGES = {
     **BOTH,
     "flat_at_stop": Fill(wick=0.0),
     "flat_at_low": Fill(wick=1.0),
     "flat_no_impact": Fill(impact=False),
+    "flat_queue": Fill(queue=True),
 }
 MINUTE_FILLS = {
     "deep": _EDGES,
@@ -482,9 +505,12 @@ MINUTE_FILLS = {
     "current": {
         **_EDGES,
         "tiered": Fill("tiered"),
-        **{f"b{b}": Fill(b) for b in BUFFERS},
-        **{f"b{b}_at_stop": Fill(b, wick=0.0) for b in BUFFERS},
-        **{f"b{b}_at_low": Fill(b, wick=1.0) for b in BUFFERS},
+        "tiered_queue": Fill("tiered", queue=True),
+        **{
+            f"b{b}{suffix}": Fill(b, **assumption)
+            for b in BUFFERS
+            for suffix, assumption in FILL_CASES.values()
+        },
     },
     "ratchet": {**_EDGES, "tiered": Fill("tiered")},
 }
@@ -505,6 +531,7 @@ def outcomes(p, fills=None):
         "ts": p.ts,
         "volume": p.volume_24h,
         "run": p.top / p.entry - 1,
+        "trails": np.isfinite(p.slow[:, 0]),  # 48 clean hours behind the first stop
         # What selling at the end of each hour would have returned.
         "path": (p.path * (1 - p.slippage[:, None]) - 1).astype(np.float32),
         "rows": replay_all(p, fills),
@@ -520,13 +547,15 @@ def study_product(job):
     paths, product, split = job
     minutes, minute_spans = load(paths, product, 60)
     hourly, hourly_spans = load(paths, product, HOUR)
-    out = {"product": product, "tune": None, "check": None, "rebuilt": (0, 0)}
+    out = {"product": product, "tune": None, "check": None, "rebuilt": (0, 0, [])}
+    archived = None
     if len(hourly) and hourly_spans:
         tape = grid(hourly, HOUR, hourly_spans[-1][1])
+        archived = hour_state(tape)
         end = split - OUTCOME_S
         out["tune"] = _stage(
             tape,
-            hour_state(tape),
+            archived,
             [[start, min(stop, split)] for start, stop in hourly_spans],
             product,
             end - TUNE_BLOCK * TUNE_BLOCKS,
@@ -540,18 +569,30 @@ def study_product(job):
         others = hourly[~np.isin(hourly[:, 0], rebuilt[:, 0])]
         joined = np.vstack([others, rebuilt])
         joined = joined[np.argsort(joined[:, 0])]
+        state = hour_state(grid(joined, HOUR, minute_spans[-1][1]))
         out["check"] = _stage(
             tape,
-            hour_state(grid(joined, HOUR, minute_spans[-1][1])),
+            state,
             minute_spans,
             product,
             split,
             minute_spans[-1][1],
         )
-        _, a, b = np.intersect1d(hourly[:, 0], rebuilt[:, 0], return_indices=True)
+        shared, a, b = np.intersect1d(hourly[:, 0], rebuilt[:, 0], return_indices=True)
         same = np.isclose(hourly[a, 1:5], rebuilt[b, 1:5], rtol=1e-9).all(axis=1)
-        out["rebuilt"] = (int(same.sum()), len(same))
+        out["rebuilt"] = (int(same.sum()), len(same), _atr_gap(archived, state, shared))
     return out
+
+
+def _atr_gap(archived, rebuilt, hours):
+    """How far the rebuilt hours move the 48h ATR, at each hour both can give one."""
+    if archived is None or not len(hours):
+        return []
+    a, b = (
+        s.slow[((hours - s.start) // HOUR).astype(int)] for s in (archived, rebuilt)
+    )
+    gap = np.abs(b / a - 1)
+    return gap[np.isfinite(gap)].astype(np.float32)
 
 
 # --- statistics ------------------------------------------------------------
@@ -564,9 +605,9 @@ class Stage:
         self.product = np.repeat(
             [name for name, _ in parts], [len(part["ts"]) for _, part in parts]
         )
-        self.ts, self.volume, self.run, path = (
+        self.ts, self.volume, self.run, self.trails, path = (
             np.concatenate([part[key] for _, part in parts])
-            for key in ("ts", "volume", "run", "path")
+            for key in ("ts", "volume", "run", "trails", "path")
         )
         self.path = np.minimum(path, CLIP)
         self.rows = {
@@ -673,9 +714,10 @@ def summary(stage, key, mask):
         return stage.field(key, name)[mask].astype(float)
 
     gross, fired, run = get("gross"), get("fired") > 0, stage.run[mask]
-    big = run >= BIG_RUN
+    big, distance = run >= BIG_RUN, float(np.median(get("distance")))
     out = {
         "positions": len(gross),
+        "first_stop": distance if math.isfinite(distance) else None,
         "stopped": _rate(fired),
         "hold_h": float(np.median(get("hold"))),
         "giveback_max": get("giveback").max(),
@@ -685,7 +727,9 @@ def summary(stage, key, mask):
     }
     for label, fee in FEES.items():
         net = (1 + gross) * (1 - fee) / (1 + fee) - 1
+        worst = np.sort(net)[: max(1, len(net) // 200)]
         out[f"net_{label}"] = float(ORDER_USD * net.mean())
+        out[f"worst_200_{label}"] = float(ORDER_USD * worst.mean())
         out[f"capture_{label}"] = (
             float(net[big].sum() / run[big].sum()) if big.any() else None
         )
@@ -697,7 +741,6 @@ def summary(stage, key, mask):
             "stranded": _rate(delay > STRANDED_MINUTES),
             "never": _rate(np.isinf(delay)),
             "shortfall": float(shortfall.mean()),
-            "shortfall_p5": float(np.percentile(shortfall, 5)),
         }
     return out
 
@@ -753,6 +796,13 @@ def mean_gap(stage, new, old, mask):
     }
 
 
+def worst_givebacks(stage, key, top=20):
+    """Of the largest givebacks, how many were stops that fired and never sold."""
+    worst = np.argsort(-stage.field(key, "giveback"), kind="stable")[:top]
+    unsold = np.isinf(stage.field(key, "delay")[worst])
+    return {"looked_at": len(worst), "never_sold": int(unsold.sum())}
+
+
 def buffer_choice(rows):
     """Smallest buffer that fills 95% of fired stops within five minutes."""
     for buffer, row in rows.items():
@@ -765,18 +815,18 @@ def buffer_study(check):
     out = {}
     for book, bounds in BOOKS.items():
         mask = check.between(bounds)
-        tables = {}
-        for label, suffix in (
-            ("central", ""),
-            ("at_stop", "_at_stop"),
-            ("at_low", "_at_low"),
-        ):
-            tables[label] = {
-                str(b): summary(check, f"current|b{b}{suffix}", mask) for b in BUFFERS
+        tables, cost = {}, {}
+        for case, (suffix, _) in FILL_CASES.items():
+            keys = {b: f"current|b{b}{suffix}" for b in BUFFERS}
+            tables[case] = {str(b): summary(check, k, mask) for b, k in keys.items()}
+            cost[case] = {
+                str(b): mean_gap(check, k, keys[FLAT_BUFFER], mask)
+                for b, k in keys.items()
             }
         out[book] = {
             "tables": tables,
-            "choice": {label: buffer_choice(rows) for label, rows in tables.items()},
+            "cost": cost,
+            "choice": {case: buffer_choice(rows) for case, rows in tables.items()},
         }
     return out
 
@@ -808,7 +858,8 @@ def analyse(parts, split):
     groups = {"all": (0.0, math.inf), **TIERS}
     names = [n for n in POLICIES if n != "hold"]
     ratcheted = check.field("ratchet|flat", "armed") > 0
-    same, compared = np.sum([p["rebuilt"] for p in parts], axis=0)
+    same, compared = np.sum([p["rebuilt"][:2] for p in parts], axis=0)
+    atr_gap = np.concatenate([p["rebuilt"][2] for p in parts])
     timing = {
         stage_name: {
             group: curve(stage, names, stage.between(bounds))
@@ -827,7 +878,21 @@ def analyse(parts, split):
             }
             for stage_name, stage in (("tune", tune), ("check", check))
         }
-        | {"rebuilt_hours_equal": int(same), "rebuilt_hours_compared": int(compared)},
+        | {
+            "rebuilt_hours_equal": int(same),
+            "rebuilt_hours_compared": int(compared),
+            "rebuilt_atr_gap": {
+                f"p{q}": float(np.percentile(atr_gap, q)) if len(atr_gap) else None
+                for q in (50, 95)
+            },
+            "trails": {
+                book: {"positions": len(clean), "share": _rate(clean)}
+                for book, clean in (
+                    (book, check.trails[check.between(bounds)])
+                    for book, bounds in BOOKS.items()
+                )
+            },
+        },
         "policies": {
             group: {
                 name: summary(check, key, check.between(bounds))
@@ -873,6 +938,7 @@ def analyse(parts, split):
             }
             for group, bounds in groups.items()
         },
+        "worst_givebacks": worst_givebacks(check, HEADLINE["current"]),
         "buffers": buffer_study(check),
         "edges": {
             edge: {
@@ -1037,6 +1103,11 @@ def _matrix(corner, rows, columns, cell):
     return _table([corner, *columns.values()], body)
 
 
+def _pair(rows, show):
+    """The central case and the stricter resting order in one cell."""
+    return " / ".join("-" if row is None else show(row) for row in rows)
+
+
 def _brief(row):
     """Net at 0.60%, whipsaw rate and worst giveback in one cell."""
     if row is None:
@@ -1046,6 +1117,7 @@ def _brief(row):
 
 
 POLICY_COLUMNS = {
+    "First stop": lambda r: _share(r["first_stop"], 1),
     "Stopped out": lambda r: _share(r["stopped"]),
     "Median hold": lambda r: f"{r['hold_h']:.0f}h",
     "Net, 0.30% fee": lambda r: _usd(r["net_30"]),
@@ -1054,15 +1126,20 @@ POLICY_COLUMNS = {
     "Capture, 0.60%": lambda r: _share(r["capture_60"]),
     "Whipsaw": lambda r: _share(r["whipsaw"]),
     "Median rebound": lambda r: _share(r["rebound"], 1),
+    "Giveback, 1 in 20": lambda r: _usd(r["giveback_p95"]),
     "Worst giveback": lambda r: _usd(r["giveback_max"]),
     "Unsold after 1h": lambda r: _share(r.get("stranded"), 1),
 }
-BUFFER_COLUMNS = {
-    "Sold within 5 min": lambda r: _share(r["filled_fast"], 1),
-    "Unsold after 1h": lambda r: _share(r["stranded"], 1),
-    "Never sold": lambda r: _share(r["never"], 1),
-    "Average sale vs stop": lambda r: _signed(r["shortfall"]),
-    "Worst 5% vs stop": lambda r: _signed(r["shortfall_p5"]),
+TIER_CELLS = {
+    "tier_net": lambda r: f"{_usd(r['net_30'])} / {_usd(r['net_60'])}",
+    "tier_capture": lambda r: f"{_share(r['capture_30'])} / {_share(r['capture_60'])}",
+    "tier_whipsaw": lambda r: f"{_share(r['whipsaw'])} / {_share(r['rebound'], 1)}",
+    "tier_giveback": lambda r: f"{_usd(r['giveback_p95'])} / {_usd(r['giveback_max'])}",
+}
+BUFFER_CELLS = {
+    "buffer_fast": lambda r: _share(r.get("filled_fast"), 1),
+    "buffer_stranded": lambda r: _share(r.get("stranded"), 1),
+    "buffer_worst": lambda r: _usd(r["worst_200_60"]),
 }
 
 
@@ -1088,7 +1165,7 @@ def report_tables(results):
         [
             TIER_LABELS[tier],
             {"width": "Trail width", "ratchet": "Ratchet"}[family],
-            ", ".join(_pick(family, name) for name in row["picks"]),
+            _picks(family, row["picks"]),
             _pick(family, row["final"]),
             _gap(row),
             "-" if row["final"] == "current" else _gap(row["check"]),
@@ -1107,18 +1184,33 @@ def report_tables(results):
         ]
         for group, row in results["ratchet_armed"].items()
     ]
+    trails = [
+        [book, f"{row['positions']:,}", _share(row["share"])]
+        for book, row in data["trails"].items()
+    ]
+    live = buffer_for("live", np.array([low for low, _ in BOOKS.values()]))
     choices = [
-        [book, *(_share(row["choice"][case], 2) for case in row["choice"])]
-        for book, row in books.items()
+        [book, *(_share(value, 2) for value in (today, *row["choice"].values()))]
+        for (book, row), today in zip(books.items(), live)
     ]
-    buffers = [
-        (f"{book}, {_share(float(buffer), 2)}", row)
-        for book, study in books.items()
-        for buffer, row in study["tables"]["central"].items()
-        if row and "stranded" in row
-    ]
+    widths = {str(b): _share(b, 2) for b in BUFFERS}
+
+    def by_book(part, show):
+        def cell(buffer, book):
+            study = books[book][part]
+            return _pair([study[case][buffer] for case in ("central", "queue")], show)
+
+        return _matrix("Buffer", widths, {book: book for book in books}, cell)
+
+    def by_tier(show):
+        def cell(name, group):
+            row = policies[group][name]
+            return "-" if row is None else show(row)
+
+        return _matrix("Policy", LABELS, GROUP_LABELS, cell)
+
     coins = {
-        coin: f"{coin.removesuffix('-USD')} ({_usd(row['volume'] / 1e3)}K a day)"
+        coin: f"{coin.removesuffix('-USD')} ({_volume(row['volume'])} a day)"
         for coin, row in results["coins"].items()
     }
     edges = {
@@ -1126,6 +1218,7 @@ def report_tables(results):
         "flat_at_stop": "First trade is at the stop",
         "flat_at_low": "First trade is at the minute's low",
         "flat_no_impact": "Order size costs nothing extra",
+        "flat_queue": "A resting order waits for $1,800 of trades",
     }
     facts = {
         "Coins": lambda d: d["products"],
@@ -1140,14 +1233,13 @@ def report_tables(results):
     return {
         "policies": headline(policies["all"]),
         "hourly": headline(results["policies_hourly"]["all"]),
-        "tiers": _matrix(
-            "Policy", LABELS, TIER_LABELS, lambda n, t: _brief(policies[t][n])
-        ),
-        "capture": _matrix(
-            "Policy",
-            LABELS,
-            GROUP_LABELS,
-            lambda n, g: _share((policies[g][n] or {}).get("capture_60")),
+        **{name: by_tier(show) for name, show in TIER_CELLS.items()},
+        "timing": _matrix(
+            "Stop rule",
+            {n: LABELS[n] for n in ("deep", "tight", "current", "ratchet")},
+            stages,
+            lambda n, s: _signed(timing[s]["all"][n]["value"])
+            + ("" if n == "current" else f", gap {_gap(timing[s]['all'][n])}"),
         ),
         "against_current": _matrix(
             "Policy", rivals, GROUP_LABELS, lambda n, g: _gap(gaps[g][n], _cents)
@@ -1189,13 +1281,16 @@ def report_tables(results):
         "buffer_choice": _table(
             [
                 "24h volume",
-                "Smallest buffer that sells 95% within 5 min",
+                "Live today",
+                "Picked by the fixed rule",
                 "If the first trade is at the stop",
                 "If it is at the minute's low",
+                "If a resting order waits for $1,800 of trades",
             ],
             choices,
         ),
-        "buffers": _columns("24h volume, buffer", buffers, BUFFER_COLUMNS),
+        **{name: by_book("tables", show) for name, show in BUFFER_CELLS.items()},
+        "buffer_cost": by_book("cost", lambda row: _cents(row["gap"] or 0.0)),
         "edges": _matrix(
             "Execution assumption",
             edges,
@@ -1213,6 +1308,9 @@ def report_tables(results):
             shown,
             lambda regime, n: _brief(results["fixtures"][regime][n]),
         ),
+        "trails": _table(
+            ["24h volume", "Test positions", "48h ATR available at the start"], trails
+        ),
         "data": _table(
             ["", "Tuning, hourly candles", "Check, 1-minute candles"],
             [
@@ -1229,6 +1327,17 @@ def _cents(value):
 
 def _pick(family, name):
     return "none" if (family, name) == ("ratchet", "current") else SETTINGS[name]
+
+
+def _picks(family, names):
+    """Each fold's pick, or the one they all made."""
+    shown = [_pick(family, name) for name in names]
+    same = len(set(shown)) == 1
+    return f"{shown[0]} in all {len(shown)}" if same else ", ".join(shown)
+
+
+def _volume(value):
+    return f"${value / 1e6:,.1f}M" if value >= 1e6 else f"${value / 1e3:,.0f}K"
 
 
 def refresh_report(text, results):
