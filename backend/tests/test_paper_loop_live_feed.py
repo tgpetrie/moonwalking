@@ -38,11 +38,25 @@ LOOP_ENV = (
 )
 
 
-def _avoid_boundary(margin=8.0):
-    """Wait out the last seconds of a 15m bar so a test never straddles a close."""
-    left = 900 - time.time() % 900
-    if left < margin:
-        time.sleep(left + 0.5)
+NOW = 1_699_992_000 + 450.0  # 2023-11-14 20:07:30 UTC, halfway through a 15m bar
+
+
+@pytest.fixture(autouse=True)
+def stopped_clock(monkeypatch):
+    """Every test here runs at NOW, except where it brings its own clock.
+
+    The feed, the fetch and the ledger each read the time. When a bar closed between
+    two of those reads they disagreed about the newest closed bar, so these tests
+    failed whenever a quarter hour passed inside one.
+    """
+
+    def clock():
+        return NOW
+
+    monkeypatch.setattr(time, "time", clock)
+    # These took the real clock as a default argument when they were defined.
+    for reader in (PaperLoopFeed.__init__, paper_loop_feed.build_product_evidence):
+        monkeypatch.setitem(reader.__kwdefaults__, "clock", clock)
 
 
 def _series(now, step, count=60, *, forming=True, duplicate=True, lag_bars=0):
@@ -147,7 +161,6 @@ class CachedSentiment:
 
 @pytest.fixture
 def desk(monkeypatch, tmp_path, macro_scan_state):
-    _avoid_boundary()
     for name in LOOP_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("MW_AGENT_OBSERVATIONS_DB", str(tmp_path / "agents.sqlite"))
@@ -440,8 +453,8 @@ def test_feed_thread_starts_and_stops_cleanly(desk, monkeypatch):
     _enable(monkeypatch)
     feed = backend_app._start_paper_loop_feed()
     try:
-        deadline = time.time() + 5
-        while "BTC-USD" not in feed.snapshot() and time.time() < deadline:
+        deadline = time.monotonic() + 5
+        while "BTC-USD" not in feed.snapshot() and time.monotonic() < deadline:
             time.sleep(0.02)
         assert feed.running and "BTC-USD" in feed.snapshot()
     finally:
@@ -742,7 +755,6 @@ def test_refresh_that_crosses_an_hour_close_refetches_the_hour(monkeypatch):
 def test_posture_that_lapses_before_the_in_lock_clock_is_withheld(desk, monkeypatch):
     # Inputs are gathered with sentiment good for 30s; the pass then reads a
     # clock 60s later inside the ledger's lock.
-    _avoid_boundary(margin=75.0)
     _enable(monkeypatch, mode="autonomous")
     desk["sentiment"].sources["news:outlet"]["fresh_until"] = time.time() + 30
 

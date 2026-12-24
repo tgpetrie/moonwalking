@@ -1,7 +1,7 @@
 import sqlite3
 import sys
-import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,12 +11,26 @@ import paper_execution_store as store
 
 COST = {"fee_bps": 60.0, "slippage_bps": 10.0, "source": "test"}
 OWNER = -1
-BASE = (int(time.time()) // 900) * 900 + 900  # first bar opens after the ticket
+BASE = 1_699_992_000  # 2023-11-14 20:00 UTC, when the first bar opens
 
 
 @pytest.fixture(autouse=True)
 def ledger(monkeypatch, tmp_path):
     monkeypatch.setenv("MW_PAPER_EXECUTION_DB", str(tmp_path / "paper.sqlite"))
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    """The ledger's clock: a second before the first bar, until a test moves it.
+
+    A ticket is stamped with this clock and fills only from a bar that opens at or
+    after its stamp. On the real clock, a quarter hour passing mid-run stamped
+    tickets after the first bar had opened.
+    """
+    clock = SimpleNamespace(now=BASE - 1)
+    clock.time = lambda: clock.now
+    monkeypatch.setattr(store, "time", clock)
+    return clock
 
 
 def bar(i, low, high, opened, close=None):
@@ -76,6 +90,29 @@ def test_no_fill_on_a_candle_before_the_ticket_or_after_its_evidence_expires():
     early = [BASE - 900, 99.0, 101.0, 100.0, 100.0, 1.0]
     assert run([early])["filled"] == []
     assert run([bar(1, 99.0, 101.0, 100.0)])["filled"] == []  # closes at expiry
+
+
+@pytest.mark.parametrize(
+    "seconds, first_bar",
+    [(-1, 0), (0, 0), (1, 1), (899, 1), (900, 1), (901, 2)],
+    ids=[":59:59", ":00:00", ":00:01", ":14:59", ":15:00", ":15:01"],
+)
+def test_the_first_bar_to_fill_a_ticket_opens_at_or_after_it(clock, seconds, first_bar):
+    clock.now = BASE + seconds
+    ticket = stage()
+    out = run([bar(i, 99.0, 101.0, 100.0) for i in range(-1, 4)])
+    assert out["filled"] == [ticket["id"]]
+    assert store.list_tickets(OWNER)[0]["fill_bar_ts"] == BASE + 900 * first_bar
+
+
+def test_a_quarter_hour_may_pass_between_two_tickets(clock):
+    clock.now = BASE + 899.9  # :14:59
+    before = stage()
+    clock.now = BASE + 901.0  # :15:01
+    after = stage()
+    run([bar(i, 99.0, 101.0, 100.0) for i in range(4)])
+    filled = {t["id"]: t["fill_bar_ts"] for t in store.list_tickets(OWNER)}
+    assert filled == {before["id"]: BASE + 900, after["id"]: BASE + 1800}
 
 
 def test_stop_exit_is_a_net_loss_after_fees_and_slippage():

@@ -1,6 +1,12 @@
 import asyncio
 
-from backend import sentiment_api
+import pytest
+
+# FastAPI can be installed and still fail to import, when typing_extensions is older
+# than one of its own packages needs. Only that skips; a broken import in our code fails.
+pytest.importorskip("fastapi", exc_type=ImportError)
+
+from backend import sentiment_api  # noqa: E402
 
 
 def test_sentiment_payload_stays_unavailable_without_real_sources(monkeypatch):

@@ -125,6 +125,23 @@ sudo -u moonwalking git pull
 sudo systemctl restart moonwalking-backend moonwalking-sentiment
 ```
 
+### Old frontend builds
+
+`setup.sh` builds straight into `frontend/dist`. If you swap builds instead (build
+into `frontend/dist-next`, rename `dist` to `dist-prev-<commit>`, rename `dist-next` to
+`dist`), every deploy leaves an old build behind. After each good build, `setup.sh`
+keeps the 2 newest `dist-prev-*` folders and deletes the rest. After a swap by hand,
+run the same cleanup yourself:
+
+```bash
+./deploy/homeserver/prune_rollbacks.sh --dry-run   # list what would go
+./deploy/homeserver/prune_rollbacks.sh
+```
+
+It never touches the live build, and it deletes nothing if there is no live build.
+"Newest" means built last. To keep a build for good, rename it so that it no longer
+starts with `dist-prev-`.
+
 ### Back up accounts/watchlists
 
 The whole database is one file:

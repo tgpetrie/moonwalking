@@ -4,7 +4,11 @@ import asyncio
 
 import pytest
 
-from backend import sentiment_api
+# Skips only where FastAPI itself cannot be imported. The same guard, explained, is in
+# backend/tests/test_sentiment_api_truth.py.
+pytest.importorskip("fastapi", exc_type=ImportError)
+
+from backend import sentiment_api  # noqa: E402
 
 extract = sentiment_api._extract_all_hyperliquid_coin_positioning
 

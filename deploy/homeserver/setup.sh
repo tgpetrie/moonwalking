@@ -30,6 +30,12 @@ fi
 VITE_API_BASE= VITE_API_BASE_URL= VITE_API_URL= npm run build
 cd "$REPO_ROOT"
 
+# --- old rollback builds ---
+# A failed build has already stopped the script, so rollbacks are only removed once
+# there is a new build to serve. A failed cleanup must not stop the setup.
+bash deploy/homeserver/prune_rollbacks.sh \
+  || echo "[setup] could not remove old rollback builds; continuing"
+
 # --- env file ---
 ENV_FILE="deploy/homeserver/.env"
 if [ ! -f "$ENV_FILE" ]; then
