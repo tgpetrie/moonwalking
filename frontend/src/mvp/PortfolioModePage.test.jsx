@@ -786,6 +786,30 @@ it("headlines only alerts that are still true of a held position", async () => {
   expect(screen.getByRole("button", { name: /^Trim Zone/ })).toHaveTextContent("Trim Zone 1");
 });
 
+it("opens alert coins in the page: a held one at its playbook, an unheld one at its chart", async () => {
+  fetchPortfolioIntel.mockResolvedValue({ status: "live", holdings: [
+    { symbol: "ZEC", quantity: 2, price_usd: 700, market_value_usd: 1400 }, { symbol: "RSC", quantity: 1, price_usd: 0.4, market_value_usd: 0.4 },
+  ] });
+  const now = 1_800_000_000;
+  fetchHoldingsBrief.mockResolvedValue({
+    status: "ok", freshness: { stale: false, server_now: now }, recent_changes: [], snapshot: { created_ts: 1, entries: [] },
+    recent_alerts: ["ZEC", "RSC", "META"].map((symbol) => ({ ts: now - 60, symbol, kind: "sharp_rise", text: `${symbol} rose 9.0% in 15 min` })),
+  });
+  try {
+    renderWithSheet({ owner: "alpha" });
+    fireEvent.click(await screen.findByRole("button", { name: "Hide dust (1)", hidden: true }));
+    for (const [symbol, tab] of [["ZEC", "playbook"], ["RSC", "playbook"], ["META", "coin"]]) {
+      const list = document.querySelector(".mw-holdings-brief__alerts");
+      fireEvent.click(within(list).getByRole("button", { name: new RegExp(`${symbol} rose`), hidden: true }));
+      expect(screen.getByRole("dialog", { name: `${symbol} coin sheet` })).toHaveAttribute("data-tab", tab);
+      fireEvent.click(screen.getByRole("button", { name: "Close sheet" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+  } finally {
+    window.history.replaceState({}, "", "/");
+  }
+});
+
 describe("Portfolio triage", () => {
   const levels = { stop: 90, support_low: 95, support_high: 98, trim: 120, hourly_atr: 1, atr: 2, volatility_pct: 1.85 };
   const holding = (symbol, price_usd, market_value_usd, extra = {}) => ({
@@ -896,6 +920,24 @@ describe("Portfolio triage", () => {
     expect(symbols()).toEqual(["DIP"]);
     fireEvent.click(pill(/^Show dust/));
     expect(symbols()).toEqual(["DIP", "CRUMB"]);
+  });
+
+  it("sums up Coinbase stops in the header and re-sorts the list", async () => {
+    const order = (extra) => ({ side: "SELL", order_type: "stop_limit", protects_downside: true, stop_price: 100, limit_price: 99.6, covered_pct_of_holding: 100, ...extra });
+    await show([
+      holding("FULL", 108, 1080, { orders_known: true, open_orders: [order({ product_id: "FULL-USDC" })] }),
+      holding("BARE", 108, 2160, { orders_known: true, open_orders: [] }),
+      holding("USDT", 1, 900, { orders_known: true, open_orders: [] }),
+    ]);
+    expect(document.querySelector(".desk-title")).toHaveTextContent("Stops armed: 1/2 held · Est. risk to stops: ~$440 · 1 over $250 without a stop");
+    const bare = screen.getByLabelText("Select BARE").closest("tr");
+    expect(bare).toHaveTextContent("No CB stop");
+    expect(bare).not.toHaveTextContent("Nothing to do");
+    const sort = screen.getByRole("combobox", { name: "Sort by" });
+    fireEvent.change(sort, { target: { value: "closest" } });
+    expect(symbols()).toEqual(["FULL", "BARE", "USDT"]);
+    fireEvent.change(sort, { target: { value: "risk" } });
+    expect(symbols()).toEqual(["BARE", "FULL", "USDT"]);
   });
 
   it("does not suggest accumulating while BTC is falling", async () => {

@@ -163,3 +163,123 @@
 .mw-holdings-brief__alerts li.is-urgent span {
   font-weight: 600;
 }
+
+/* Alert rows: the row opens the coin, the link beside it opens Coinbase. */
+.mw-holdings-brief__alerts > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 16px 0 6px;
+}
+
+.mw-holdings-brief__alerts > header h3 {
+  margin: 0;
+}
+
+.mw-holdings-brief__alerts > header .mw-button {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 0.75rem;
+}
+
+.mw-holdings-brief__alerts > header .mw-button[aria-pressed="true"] {
+  border-color: currentColor;
+}
+
+.mw-holdings-brief .mw-holdings-brief__alerts ul > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+}
+
+.mw-holdings-brief__open {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.mw-holdings-brief__open > span {
+  min-width: 0;
+}
+
+button.mw-holdings-brief__open,
+.mw-holdings-brief__headline {
+  cursor: pointer;
+}
+
+button.mw-holdings-brief__open:hover {
+  background: var(--wash);
+}
+
+.mw-holdings-brief__ticker {
+  color: var(--mw-signal);
+  font-weight: 700;
+}
+
+.mw-holdings-brief__headline {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
+.mw-holdings-brief__headline:hover {
+  color: var(--mw-text);
+  text-decoration: underline;
+}
+
+.mw-holdings-brief__cb {
+  padding: 7px 8px;
+  border: 1px solid var(--mw-line);
+  border-radius: 3px;
+  color: var(--mw-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.mw-holdings-brief__cb:hover {
+  border-color: currentColor;
+  color: var(--mw-signal);
+}
+
+.mw-holdings-brief__open:focus-visible,
+.mw-holdings-brief__headline:focus-visible,
+.mw-holdings-brief__cb:focus-visible {
+  outline: 2px solid var(--mw-signal);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .mw-holdings-brief__open {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 10px;
+  }
+
+  .mw-holdings-brief__open > span {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}

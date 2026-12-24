@@ -32,15 +32,15 @@ describe("buildPlaybook", () => {
     expect(trim.gross).toBeCloseTo(562.5, 6);
   });
 
-  it("gives the stop trigger, the feed's limit and the same risk as the table at 100%", () => {
+  it("gives the stop trigger, a limit under it and the same risk as the table at 100%", () => {
     const { protect } = build(amp(), { slicePct: 100 });
-    expect(protect).toMatchObject({ trigger: 0.0004297, limit: 0.00042, limitFromFeed: true, estimated: false, breached: false });
+    expect(protect).toMatchObject({ trigger: 0.0004297, limit: 0.0004279, bufferPct: 0.4, estimated: false, breached: false });
     expect(protect.atRisk).toBeCloseTo((0.000445 - 0.0004297) * 4500000, 6);
   });
 
   it("falls back to support minus one ATR and says it is an estimate", () => {
     const { protect } = build(amp({ briefEntry: null, risk_levels: { support: 0.0004346, resistance: 0.0004818, atr: 0.00000491 } }));
-    expect(protect).toMatchObject({ estimated: true, trigger: 0.0004297, limitFromFeed: false });
+    expect(protect).toMatchObject({ estimated: true, trigger: 0.0004297 });
     expect(protect.limit).toBeLessThan(protect.trigger);
   });
 
@@ -60,6 +60,22 @@ describe("buildPlaybook", () => {
     expect(card).toHaveTextContent("Value at risk$109.41");
     const book = buildPlaybook({ holding: zec, rules: zecRules });
     expect(paperPlanFrom(book, { slicePct: 25, assumptions: {} }).stop_trigger_price).toBe(680.70);
+  });
+
+  it("pairs the swing stop and a tighter lock-gains stop, each with its limit below it", () => {
+    render(<LevelPlaybook holding={{ ...zec, ...zecRules, price_usd: 770, risk_levels: { ...zec.risk_levels, hourly_atr: 12 } }} owner="alpha" />);
+    expect(screen.getByRole("region", { name: "Protect / stop at" })).toHaveTextContent("Stop $680.70 / Limit $677.97");
+    // 3.5% under 770 beats 1.2 x 12.
+    expect(screen.getByRole("region", { name: "Lock gains" })).toHaveTextContent("Stop $743.05 / Limit $740.07");
+  });
+
+  it("widens lock gains to 1.2 hourly ATR and drops it when it adds nothing", () => {
+    const at = (price_usd, hourly_atr, extra) => buildPlaybook({ rules: zecRules,
+      holding: { ...zec, price_usd, risk_levels: { ...zec.risk_levels, hourly_atr }, ...extra } }).lock;
+    expect(at(770, 30)).toMatchObject({ trigger: 734, basis: "1.2x 1H ATR" });
+    expect(at(700, 12).unavailable).toMatch(/already this tight/);
+    expect(at(679, 12).unavailable).toMatch(/under the swing stop/);
+    expect(at(770, 12, { price_feed_stale: true }).unavailable).toMatch(/live price/);
   });
 
   it("flags a capped stop and hides a floor that is the stop itself", () => {

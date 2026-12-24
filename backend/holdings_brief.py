@@ -33,6 +33,8 @@ import holding_defense
 from pathlib import Path
 from typing import Any, Iterable
 
+from macro_industry_scanner import STABLECOINS
+
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "holdings_brief.sqlite"
 DEFAULT_INTERVAL_SECONDS = 1800
 DEFAULT_NEAR_PCT = 2.0
@@ -64,6 +66,18 @@ CHANGE_PRIORITY = (
 )
 DEFAULT_NOTIFY_KINDS = ("stop_moved",)
 NOTIFY_TIERS = ("large", "medium")
+
+# Alerts and changes about a stop, trim or support line. A stablecoin has no
+# such lines; its sharp moves and halted pairs still alert.
+LEVEL_ALERT_KINDS = (
+    "stop_hit",
+    "near_stop",
+    "support_broken",
+    "support_held",
+    "trim_hit",
+    "near_trim",
+)
+STABLECOIN_REASON = "Stablecoin: no stop or trim levels."
 
 
 def _number(value: Any) -> float | None:
@@ -195,7 +209,8 @@ def entries_from_rows(
             continue
         plan = row.get("plan") or {}
         price = _number(row.get("price_usd")) or _number(plan.get("current_price"))
-        available = bool(plan.get("available"))
+        stablecoin = symbol in STABLECOINS
+        available = bool(plan.get("available")) and not stablecoin
         stop = plan.get("stop") or {}
         profit = plan.get("profit") or {}
         zone = plan.get("support_zone") or {}
@@ -211,7 +226,11 @@ def entries_from_rows(
             {
                 "symbol": symbol,
                 "available": available and stop_trigger is not None,
-                "reason": None if available else plan.get("reason"),
+                "reason": (
+                    STABLECOIN_REASON
+                    if stablecoin
+                    else None if available else plan.get("reason")
+                ),
                 "price": price,
                 "quantity": quantity,
                 "value_usd": round(value, 2) if value is not None else None,
@@ -222,6 +241,7 @@ def entries_from_rows(
                 "hourly_atr": _number(structure.get("atr")),
                 "atr_48h": _number(structure.get("atr_48h")),
                 "price_increment": row.get("price_increment"),
+                "volume_24h_usd": _number(row.get("volume_24h_usd")),
                 "orders_known": row.get("orders_known"),
                 "stop_orders": row.get("stop_orders") or [],
                 "orders_as_of": row.get("orders_as_of"),
@@ -360,6 +380,7 @@ def carry_forward(
         prior = before.get(entry["symbol"])
         if (
             not entry.get("available")
+            and entry["symbol"] not in STABLECOINS
             and prior
             and prior.get("available")
             and (oldest is None or (_number(prior.get("as_of")) or 0) >= oldest)
@@ -401,29 +422,35 @@ LEVEL_FIELDS = (
 )
 
 
+def without_levels(entry: dict[str, Any], reason: str) -> dict[str, Any]:
+    return {
+        **entry,
+        **dict.fromkeys(LEVEL_FIELDS),
+        "available": False,
+        "stale": False,
+        "reason": reason,
+    }
+
+
 def expire_carried(entries: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
     """Carried levels past ``carry_max_seconds()`` lose their levels.
 
     The watch reads the latest snapshot between briefs, and briefs can keep
     skipping (for example while the portfolio is unavailable), so the age
     limit is enforced here too. Size, price and ATR stay, so move and volume
-    alerts keep working.
+    alerts keep working. Stablecoin levels saved by older snapshots go too.
     """
     oldest = now - carry_max_seconds()
     kept = []
     for entry in entries:
-        if (
+        if entry.get("available") and entry["symbol"] in STABLECOINS:
+            entry = without_levels(entry, STABLECOIN_REASON)
+        elif (
             entry.get("stale")
             and entry.get("available")
             and (_number(entry.get("as_of")) or 0) < oldest
         ):
-            entry = {
-                **entry,
-                **dict.fromkeys(LEVEL_FIELDS),
-                "available": False,
-                "stale": False,
-                "reason": "Carried levels expired.",
-            }
+            entry = without_levels(entry, "Carried levels expired.")
         kept.append(entry)
     return kept
 
@@ -782,12 +809,17 @@ class HoldingsBriefStore:
         return int(row[0] if row else 0)
 
     def recent_alerts(self, limit: int = 20) -> list[dict[str, Any]]:
+        """Newest first, without level alerts older builds sent for stablecoins."""
+        coins, kinds = sorted(STABLECOINS), LEVEL_ALERT_KINDS
         conn = self._connect()
         try:
             rows = conn.execute(
                 "SELECT ts, symbol, kind, tier, urgent, text, delivery "
-                "FROM holdings_watch_alerts WHERE kind != 'test' ORDER BY id DESC LIMIT ?",
-                (max(1, min(int(limit), 200)),),
+                "FROM holdings_watch_alerts WHERE kind != 'test' "
+                f"AND NOT (symbol IN ({','.join('?' * len(coins))}) "
+                f"AND kind IN ({','.join('?' * len(kinds))})) "
+                "ORDER BY id DESC LIMIT ?",
+                (*coins, *kinds, max(1, min(int(limit), 200))),
             ).fetchall()
         finally:
             conn.close()

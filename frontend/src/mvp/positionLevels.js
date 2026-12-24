@@ -1,4 +1,5 @@
 import { postureFacts } from "./postureResolver.js";
+import { limitUnder } from "./stopLimit.js";
 
 // A held coin's sheet shows the levels its table row shows. Both read
 // postureFacts(), so stop, support, trim and ATR cannot disagree.
@@ -42,7 +43,8 @@ export function riskLevelsForPosition(data, position) {
       from_position: true,
       stop: {
         ...plan.stop,
-        trigger_price: stop, limit_price: facts.stop === null ? null : position.briefEntry?.stop_limit ?? null,
+        trigger_price: stop, limit_price: stop === null ? null
+          : limitUnder(stop, { volumeUsd: position.volume_24h_usd, step: position.price_increment }),
         distance_pct: pct(price, stop), invalidation_price: facts.supportLow,
         why: [
           facts.supportLow === null ? null : `Your portfolio row puts support at ${facts.supportLow}.`,

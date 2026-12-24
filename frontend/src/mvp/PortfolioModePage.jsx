@@ -21,7 +21,7 @@ import {
 } from "./portfolioSignals.js";
 import { consistentProximityState, portfolioRiskSummary } from "./portfolioRisk.js";
 import { dateTime, money, percent, signClass, unitPrice } from "./portfolioFormat.js";
-import { marketTrend } from "./postureResolver.js";
+import { MATERIAL_USD, marketTrend, stopRollup } from "./postureResolver.js";
 import PortfolioTriage from "./PortfolioTriage.jsx";
 import { portfolioTotals, revalue, withAllocation } from "./portfolioTotals.js";
 import { CleanZoneRadar } from "./PortfolioCockpitExtensions.jsx";
@@ -41,6 +41,22 @@ function finiteOrNull(value) {
   if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** How much of the book has a full Coinbase stop, and the drop to every stop. */
+function StopRollup({ holdings }) {
+  const { held, armed, unprotected, unchecked, unmeasured, riskUsd } = stopRollup(holdings);
+  if (!held) return null;
+  return (
+    <span className="desk-total-parts">
+      {[
+        `Stops armed: ${armed}/${held} held`,
+        `Est. risk to stops: ${unmeasured === held ? "unavailable" : `~$${Math.round(riskUsd).toLocaleString("en-US")}`}${unmeasured && unmeasured < held ? ` (${unmeasured} not measured)` : ""}`,
+        unprotected > 0 && `${unprotected} over $${MATERIAL_USD} without a stop`,
+        unchecked > 0 && `${unchecked} not checked`,
+      ].filter(Boolean).join(" · ")}
+    </span>
+  );
 }
 
 function estimated24hPnl(holdings, summary) {
@@ -694,6 +710,9 @@ export default function PortfolioModePage({ owner }) {
     setFocusedSymbol(next);
   });
   const openHolding = (symbol) => openCoin?.(symbol, { source: "portfolio", symbol, tab: "playbook" });
+  // Alerts also name coins that are not held; those have no playbook.
+  const openAlertCoin = (symbol) => (positions.has(symbol) ? openHolding(symbol)
+    : openCoin?.(symbol, { source: "portfolio", symbol, tab: "coin" }));
   // Deep links and Back/Forward: the address decides what is open. Market-mover
   // alerts link coins that are not held; those wait for the portfolio, so a held
   // coin is never opened without its position.
@@ -741,6 +760,7 @@ export default function PortfolioModePage({ owner }) {
         <div><h1>Portfolio Cockpit</h1>
           <span>{money(portfolioTotal)} total · {cryptoHoldings.length} coins · View only</span>
           {totals.known && <TotalBreakdown totals={totals} />}
+          <StopRollup holdings={displayedHoldings} />
         </div>
         <div className="mw-portfolio-command__refresh">
           <span>
@@ -760,7 +780,7 @@ export default function PortfolioModePage({ owner }) {
 
       {state.error ? <p className="mw-auth-feedback mw-auth-feedback--error">{state.error.error}</p> : null}
 
-      <HoldingsBriefPanel onBrief={onBrief} controls={controls} holdings={displayedHoldings} />
+      <HoldingsBriefPanel onBrief={onBrief} controls={controls} holdings={displayedHoldings} onOpenCoin={openAlertCoin} />
       <PortfolioTriage key={owner} owner={owner} observationsReady={brief !== undefined && marketContext !== undefined}
         holdings={displayedHoldings} market={marketTrend(marketContext, cryptoHoldings)}
         onOpen={openHolding} focusedSymbol={focusedSymbol} />

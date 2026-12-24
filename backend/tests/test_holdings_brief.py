@@ -419,3 +419,13 @@ def test_cap_since_ignores_a_bad_or_old_reset(monkeypatch):
     assert hb.cap_since(500) == 500
     monkeypatch.setenv("MW_ALERT_CAP_RESET_TS", "100")
     assert hb.cap_since(500) == 500 and hb.cap_since(50) == 100
+
+
+def test_stablecoins_have_no_levels_and_never_carry_old_ones():
+    (entry,) = hb.entries_from_rows([_row("USDT", 1.0, 0.99, 1.01)])
+    assert entry["available"] is False and entry["value_usd"] == 2.0
+    assert entry["stop_trigger"] is None and entry["first_trim"] is None
+    assert entry["reason"] == hb.STABLECOIN_REASON
+    before = dict(_entry("USDT", 1.0, 0.99, 1.01), as_of=100)
+    assert hb.carry_forward([before], [entry], now=101) == [entry]
+    assert hb.detect_changes([before], [entry]) == []

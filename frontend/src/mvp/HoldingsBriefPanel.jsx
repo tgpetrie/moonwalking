@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ALERT_STATUS, classifyAlerts } from "./alertStatus.js";
 import { fetchHoldingsBrief, PortfolioApiError, sendHoldingsBriefTest } from "./portfolioApi.js";
+import { coinbaseBookUrl } from "../utils/coinbaseUrl.js";
 import "./HoldingsBriefPanel.css";
 
 const REFRESH_MS = 8 * 1000;
 const OFFLINE_AFTER_MS = 60 * 1000;
+const HISTORY_ROWS = 20;
 
 const TEST_RESULT = {
   sent: "Test message sent. Check Telegram.",
@@ -21,6 +23,24 @@ function price(value) {
   if (n >= 1) return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   if (n >= 0.01) return n.toFixed(4);
   return n.toPrecision(4);
+}
+
+/** Limit text with enough digits that it never reads the same as its stop. */
+function limitPrice(limit, stop) {
+  const text = price(limit);
+  return text === price(stop) && Number(limit) !== Number(stop) ? String(Number(Number(limit).toPrecision(8))) : text;
+}
+
+const symbolOf = (alert) => String(alert.symbol || "").trim().toUpperCase();
+
+/** Alert text with its ticker picked out. */
+function AlertText({ alert }) {
+  const symbol = symbolOf(alert);
+  const text = String(alert.text || "");
+  if (!symbol) return text;
+  const at = text.toUpperCase().search(new RegExp(`\\b${symbol.replace(/[^A-Z0-9]/g, "")}\\b`));
+  if (at < 0) return <><b className="mw-holdings-brief__ticker">{symbol}</b> {text}</>;
+  return <>{text.slice(0, at)}<b className="mw-holdings-brief__ticker">{text.slice(at, at + symbol.length)}</b>{text.slice(at + symbol.length)}</>;
 }
 
 function distance(value) {
@@ -85,12 +105,13 @@ function DeliveryChip({ delivery }) {
   return <span className="mw-status-chip" title={`Missing: ${(delivery.missing || []).join(", ")}`}>Telegram not set up</span>;
 }
 
-export default function HoldingsBriefPanel({ onBrief, controls, holdings }) {
+export default function HoldingsBriefPanel({ onBrief, controls, holdings, onOpenCoin }) {
   const [brief, setBrief] = useState(null);
   const [hidden, setHidden] = useState(false);
   const [error, setError] = useState(null);
   const [testState, setTestState] = useState(null);
   const [scope, setScope] = useState("all");
+  const [hideDust, setHideDust] = useState(true);
 
   const lastLoaded = useRef(0);
   const load = useCallback(async () => {
@@ -137,6 +158,9 @@ export default function HoldingsBriefPanel({ onBrief, controls, holdings }) {
   // one that has passed never reads as a live call.
   const alerts = holdings ? classifyAlerts(brief?.recent_alerts, holdings, freshness?.server_now)
     : (brief?.recent_alerts || []).slice(0, 8);
+  const dustCount = alerts.filter((alert) => alert.status === "dust").length;
+  const history = alerts.filter((alert) => !hideDust || alert.status !== "dust").slice(0, HISTORY_ROWS);
+  const ordersFor = (symbol) => holdings?.find((row) => String(row.symbol || "").toUpperCase() === symbol)?.open_orders;
   const stale = Boolean(freshness?.stale);
   const staleNote = staleText(freshness, brief?.snapshot?.created_ts);
 
@@ -199,17 +223,35 @@ export default function HoldingsBriefPanel({ onBrief, controls, holdings }) {
       )}
       {alerts.length ? (
         <div className="mw-holdings-brief__changes mw-holdings-brief__alerts">
-          <h3>{holdings ? "Alert history" : "Live alerts"}</h3>
-          <ul>
-            {alerts.map((alert) => (
-              <li key={`${alert.ts}-${alert.symbol}-${alert.kind}`} className={alert.urgent && (!alert.status || alert.status === "live") ? "is-urgent" : ""}>
+          <header>
+            <h3>{holdings ? "Alert history" : "Live alerts"}</h3>
+            {dustCount > 0 && (
+              <button type="button" className="mw-button mw-button--ghost" aria-pressed={hideDust} onClick={() => setHideDust(!hideDust)}>
+                Hide dust ({dustCount})
+              </button>
+            )}
+          </header>
+          {history.length ? <ul>
+            {history.map((alert) => {
+              const symbol = symbolOf(alert);
+              const url = coinbaseBookUrl(symbol, ordersFor(symbol));
+              const row = <>
                 <time>{clock(alert.ts)}</time>
-                <span>{alert.text}{alert.status ? <small className="mw-holdings-brief__status" data-status={alert.status}>
+                <span><AlertText alert={alert} />{alert.status ? <small className="mw-holdings-brief__status" data-status={alert.status}>
                   {" "}{ALERT_STATUS[alert.status]} · {ago(alert.age)}</small> : null}</span>
                 {alert.delivery === "sent" ? <em>sent</em> : null}
-              </li>
-            ))}
-          </ul>
+              </>;
+              return (
+                <li key={`${alert.ts}-${alert.symbol}-${alert.kind}`} className={alert.urgent && (!alert.status || alert.status === "live") ? "is-urgent" : ""}>
+                  {onOpenCoin && symbol
+                    ? <button type="button" className="mw-holdings-brief__open" aria-haspopup="dialog" onClick={() => onOpenCoin(symbol)}>{row}</button>
+                    : <div className="mw-holdings-brief__open">{row}</div>}
+                  {url && <a className="mw-holdings-brief__cb" href={url} target="_blank" rel="noopener noreferrer"
+                    aria-label={`Open ${symbol} on Coinbase`}>CB ↗</a>}
+                </li>
+              );
+            })}
+          </ul> : <p className="mw-holdings-brief__empty">Only dust alerts right now.</p>}
         </div>
       ) : null}
 
@@ -265,7 +307,7 @@ export default function HoldingsBriefPanel({ onBrief, controls, holdings }) {
                           Active {entry.active_mode === "v2" ? "v2" : "v1"} · v1 {price(entry.v1_calc_stop)} · v2 {price(entry.v2_ratchet_stop)}
                         </small>}
                       </td>
-                      <td>{price(entry.stop_limit)}</td>
+                      <td>{limitPrice(entry.stop_limit, entry.stop_trigger)}</td>
                       <td className="mw-holdings-brief__dist mw-holdings-brief__dist--stop">{distance(entry.stop_distance_pct)}</td>
                       <td>{price(entry.first_trim)}{entry.active_mode === "shadow" && entry.v2_breakout_trim != null && <small> · Shadow {price(entry.v2_breakout_trim)}</small>}</td>
                       <td className="mw-holdings-brief__dist">{distance(entry.trim_distance_pct)}</td>
@@ -304,13 +346,18 @@ export default function HoldingsBriefPanel({ onBrief, controls, holdings }) {
   if (!controls) return panel;
   const live = holdings ? alerts.filter((alert) => alert.status === "live") : alerts;
   const visible = controls.quiet ? live.filter(alert => alert.urgent) : live;
-  const earlier = alerts.length - live.length;
+  const earlier = history.filter((alert) => !live.includes(alert)).length;
   const idle = earlier ? `None active for your holdings · ${earlier} earlier in History` : "No recent alerts";
-  const headline = visible[0] && `${visible[0].text}${visible[0].status ? ` · ${ago(visible[0].age)}` : ""}`;
   const paused = controls.until > Date.now();
+  const top = !error && !paused ? visible[0] : null;
+  const headline = top && <><AlertText alert={top} />{top.status ? ` · ${ago(top.age)}` : ""}</>;
+  // The banner is a <summary>: opening the coin must not also unfold the history.
+  const openTop = (event) => { event.preventDefault(); event.stopPropagation(); onOpenCoin(symbolOf(top)); };
   return <details className="desk-log">
     <summary><strong>Live alerts · {visible.length}</strong>
-      <span>{error || (paused ? "Summary snoozed" : headline || (brief ? idle : "Loading…"))}</span>
+      <span>{headline && onOpenCoin && symbolOf(top)
+        ? <button type="button" className="mw-holdings-brief__headline" aria-haspopup="dialog" onClick={openTop}>{headline}</button>
+        : error || (paused ? "Summary snoozed" : headline || (brief ? idle : "Loading…"))}</span>
       <b>History</b></summary>
     {panel}
   </details>;

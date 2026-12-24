@@ -9,7 +9,13 @@ export const FULL_COVER_PCT = 95;
 export const MAX_STOP_GAP_PCT = 10;
 
 const sum = (orders) => Math.min(100, orders.reduce((total, order) => total + (Number(order.covered_pct_of_holding) || 0), 0));
-const covers = (pct) => `covers ${pct > 0 && pct < 1 ? "under 1" : Math.floor(pct + 0.05)}%`;
+/** Covered share to the nearest percent, never rounded up into "full" or 100%. */
+export const coverShare = (pct) => {
+  if (pct > 0 && pct < 1) return "under 1%";
+  const cap = pct < FULL_COVER_PCT ? FULL_COVER_PCT - 1 : pct < 99.95 ? 99 : 100;
+  return `${Math.min(Math.round(pct), cap)}%`;
+};
+const covers = (pct) => `covers ${coverShare(pct)}`;
 
 /**
  * `known` is null when the server sent no order data, false when Coinbase's
@@ -34,6 +40,32 @@ export function orderProtection(holding, { price = null, level = null } = {}) {
   };
 }
 
+/**
+ * How much of a position Coinbase's resting stops cover, wherever they sit:
+ * "full", "partial", "none", "passed" (a stop was reached and may not have
+ * filled) or "unknown". Risk and distance use the Coinbase stop for the part it
+ * covers and the page's own stop level for the rest. Null means unmeasured.
+ */
+export function stopCoverage(holding, { price, units, stop }) {
+  const { known, stops, passed, coveredPct } = orderProtection(holding, { price });
+  const full = coveredPct >= FULL_COVER_PCT;
+  const kind = passed.length ? "passed" : full ? "full" : coveredPct > 0 ? "partial" : known === true ? "none" : "unknown";
+  const prices = stops.map((order) => order.stop_price).sort((a, b) => b - a);
+  const openPct = full ? 0 : 100 - coveredPct;
+  const drop = (level) => (price > level ? price - level : price);
+  const measured = units !== null && price > 0 && (openPct === 0 || stop !== null);
+  const riskUsd = !measured ? null
+    : stops.reduce((total, order) => total + (drop(order.stop_price) * units * (Number(order.covered_pct_of_holding) || 0)) / 100, 0)
+      + (openPct ? (drop(stop) * units * openPct) / 100 : 0);
+  // The first level price would reach on the way down.
+  const next = Math.max(...prices, ...(openPct && stop !== null ? [stop] : []));
+  return {
+    kind, known, prices, riskUsd,
+    pct: coveredPct, coveredUnits: units === null ? null : (units * coveredPct) / 100,
+    distancePct: price > 0 && Number.isFinite(next) ? ((price - next) / price) * 100 : null,
+  };
+}
+
 /** Plain lines for the row details and the playbook cards. */
 export function orderLines(holding) {
   const stops = [];
@@ -43,10 +75,11 @@ export function orderLines(holding) {
     const bracket = order.order_type === "bracket";
     if (order.stop_price > 0) {
       const limit = !bracket && order.limit_price !== null ? `, limit ${unitPrice(order.limit_price)}` : "";
+      const cushion = limit && order.protects_downside && order.limit_price >= order.stop_price ? " · no fill cushion" : "";
       const note = order.pending_cancel ? " · being cancelled" : order.stop_triggered ? " · triggered, not filled"
         : order.protects_downside ? "" : " · triggers when price rises";
       (order.protects_downside || order.stop_triggered || order.pending_cancel ? stops : trims)
-        .push(`Stop ${unitPrice(order.stop_price)}${limit} · ${share}${note}`);
+        .push(`Stop ${unitPrice(order.stop_price)}${limit} · ${share}${cushion}${note}`);
     }
     if (bracket || !(order.stop_price > 0)) {
       trims.push(`Sell at ${unitPrice(order.limit_price)} · ${share}${order.pending_cancel ? " · being cancelled" : ""}`);

@@ -1,11 +1,31 @@
 """The held position's published trigger, shared by the brief, watch and portfolio."""
 
 from contextlib import closing
-from decimal import Decimal, ROUND_CEILING
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 
 
 MAX_DISTANCE = 0.08
 MAX_LARGE_RISK_USD = 120.0
+
+# How far the sell limit rests under the stop trigger, so a fast candle can
+# still fill it. frontend/src/mvp/stopLimit.js applies the same rule.
+LIMIT_BUFFER = 0.004
+THIN_LIMIT_BUFFER = 0.015
+THIN_VOLUME_USD = 250_000.0
+
+
+def stop_limit(stop, volume_24h_usd=None, step=None):
+    """Sell limit for a stop, always below it. Unknown volume counts as liquid."""
+    thin = volume_24h_usd is not None and volume_24h_usd < THIN_VOLUME_USD
+    limit = stop * (1 - (THIN_LIMIT_BUFFER if thin else LIMIT_BUFFER))
+    tick = Decimal(str(step)) if step else Decimal(0)
+    if tick > 0:
+        snapped = (Decimal(str(limit)) / tick).to_integral_value(
+            rounding=ROUND_FLOOR
+        ) * tick
+        if snapped > 0:
+            return float(snapped)
+    return limit
 
 
 def loss_ceiling(spot, qty, tier):
@@ -29,22 +49,23 @@ def project(entry, state):
     """Project the persisted defense over either version of the structural plan."""
     if not entry.get("available"):
         return entry
+    stop = state["stop"] if state else entry.get("stop_trigger")
+    limit = stop and stop_limit(
+        stop, entry.get("volume_24h_usd"), entry.get("price_increment")
+    )
     if state is None:
-        return dict(entry, active_stop=entry.get("stop_trigger"))
-    stop = state["stop"]
+        return dict(entry, active_stop=stop, stop_limit=limit)
     floor = (
         entry.get("deep_structure_floor")
         or entry.get("v1_calc_stop")
         or entry["stop_trigger"]
     )
-    atr = entry.get("hourly_atr") or stop * 0.01
-    limit_gap = min(max(atr * 0.1, stop * 0.002), stop * 0.0075)
     spot = entry.get("price")
     row = dict(
         entry,
         active_stop=stop,
         stop_trigger=stop,
-        stop_limit=stop - limit_gap,
+        stop_limit=limit,
         deep_structure_floor=floor,
         defense_peak=state["peak"],
         stop_distance_pct=round((stop - spot) / spot * 100, 2) if spot else None,

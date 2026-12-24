@@ -14287,7 +14287,8 @@ def get_holdings_brief():
                 else None
             ),
             "recent_changes": recent,
-            "recent_alerts": store.recent_alerts(20),
+            # The page hides dust rows, so send enough to fill it without them.
+            "recent_alerts": store.recent_alerts(60),
             "observations": holdings_watch.context.recent(store),
             "freshness": {
                 "server_now": int(now),
@@ -18465,6 +18466,7 @@ def _holdings_brief_rows():
         holding = by_symbol[row["symbol"]]
         row.update(holding_order_context(holding, snapshot))
         row["price_increment"] = holding.get("price_increment")
+        row["volume_24h_usd"] = holding.get("volume_24h_usd")
     summary = snapshot.get("summary") or {}
     return {
         "rows": payload["rows"],

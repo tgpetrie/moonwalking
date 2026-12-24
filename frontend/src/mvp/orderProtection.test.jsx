@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import LevelPlaybook from "./LevelPlaybook.jsx";
 import { orderLines } from "./orderProtection.js";
-import { orderNote, resolvePosture, sortByPosture } from "./postureResolver.js";
+import { resolvePosture, sortByPosture, sortRows, stopRollup } from "./postureResolver.js";
 
 vi.mock("./levelPlaybook.js", async (original) => ({ ...(await original()), loadProductRules: async () => ({}) }));
 
@@ -69,15 +69,69 @@ describe("posture with Coinbase orders", () => {
     expect(sortByPosture(rows).map((row) => row.holding.symbol)).toEqual(["BARE", "ARMED", "CALM"]);
   });
 
-  it("notes a stop, or a large position without one, on calm rows", () => {
-    const note = (orders, extra) => {
-      const holding = coin(orders, { price_usd: 108, ...extra });
-      return orderNote(holding, resolvePosture(holding));
-    };
-    expect(note([stop({ covered_pct_of_holding: 50.1 })])).toBe("Coinbase stop $89.50 covers 50%");
-    expect(note([])).toBe("No Coinbase stop open");
-    expect(note([], { allocation_pct: 1 })).toBeNull();
-    expect(note([], { orders_known: false })).toBeNull();
+  describe("between levels", () => {
+    const calm = (orders, extra) => read(orders, { price_usd: 108, market_value_usd: 1080, ...extra });
+
+    it.each(["USD", "USDC"])("says a full %s stop is armed, with distance and risk", (quote) => {
+      expect(calm([stop({ product_id: `SOL-${quote}`, covered_pct_of_holding: 97 })])).toMatchObject({
+        posture: "STOP_ARMED", tempTone: "armed", label: "Stop armed", context: "Between levels.",
+        brief: "Coinbase stop armed at $89.50 (-17.1% · ~$179 risk)",
+      });
+    });
+
+    it.each(["USD", "USDC"])("counts what a partial %s stop leaves open", (quote) => {
+      const result = read([stop({ product_id: `QNT-${quote}`, stop_price: 116.83, covered_pct_of_holding: 65.828 })], {
+        symbol: "QNT", quantity: 15.191, price_usd: 125, market_value_usd: 1898.88,
+        risk_levels: { stop: 111, support_low: 113, support_high: 115, trim: 140, hourly_atr: 1 },
+      });
+      expect(result).toMatchObject({
+        posture: "HOLD", tempTone: "warm", label: "Partial stop (66%)", brief: "10 / 15.19 covered @ $116.83 · 5.19 unarmed",
+      });
+      expect(result.coverage.riskUsd).toBeCloseTo(10 * 8.17 + 5.191 * 14, 1);
+    });
+
+    it("never rounds a partial stop up to full", () => {
+      expect(calm([stop({ covered_pct_of_holding: 94.9 })]).label).toBe("Partial stop (94%)");
+    });
+
+    it("warns on a material bag with no stop without raising an emergency", () => {
+      expect(calm([])).toMatchObject({
+        posture: "HOLD", tempTone: "neutral", label: "Hold", guard: { label: "No CB stop", tone: "warm" },
+        brief: "Unprotected · Rec stop $90.00 (-16.7% · ~$180 risk)",
+      });
+    });
+
+    it("stays quiet on small bags and never guesses at unread orders", () => {
+      for (const extra of [{ market_value_usd: 249, quantity: 2.3 }, { orders_known: false }, { orders_known: undefined }]) {
+        expect(calm([], extra)).toMatchObject({ posture: "HOLD", brief: "Between levels.", guard: null });
+      }
+    });
+
+    it("says to check a stop that was reached", () => {
+      expect(calm([stop({ stop_triggered: true, protects_downside: false })]).brief).toMatch(/reached. Check whether it filled/);
+    });
+
+    it("gives a stablecoin no levels at all", () => {
+      const usdt = read([], { symbol: "USDT", price_usd: 1, market_value_usd: 5000, quantity: 5000, risk_levels: { stop: 0.996, trim: 0.9999 } });
+      expect(usdt).toMatchObject({ posture: "HOLD", brief: "Stablecoin. No stop or trim levels.", tripwire: null });
+      expect(usdt.coverage).toBeUndefined();
+    });
+  });
+
+  it("rolls up and sorts by stop distance and dollars at risk", () => {
+    const at = (symbol, orders, extra) => coin(orders, { symbol, price_usd: 108, market_value_usd: 1080, ...extra });
+    const holdings = [
+      at("FULL", [stop()]), at("HALF", [stop({ stop_price: 100, covered_pct_of_holding: 50 })]),
+      at("BARE", [], { quantity: 20, market_value_usd: 2160 }), at("BLIND", [], { orders_known: false, risk_levels: {} }),
+      at("USDT", []), at("CRUMB", [], { market_value_usd: 0.4 }),
+    ];
+    expect(stopRollup(holdings)).toMatchObject({ held: 4, armed: 1, unprotected: 1, unchecked: 1, unmeasured: 1 });
+    expect(stopRollup(holdings).riskUsd).toBeCloseTo(185 + (40 + 90) + 360, 6);
+    const rows = sortByPosture(holdings.slice(0, 4).map((holding) => ({ holding, read: resolvePosture(holding) })));
+    const order = (by) => sortRows(rows, by).map((row) => row.holding.symbol);
+    expect(order("closest")).toEqual(["HALF", "BARE", "FULL", "BLIND"]);
+    expect(order("risk")).toEqual(["BARE", "FULL", "HALF", "BLIND"]);
+    expect(order("value")[0]).toBe("BARE");
   });
 });
 
@@ -85,6 +139,10 @@ describe("order lines", () => {
   it("shows a bracket as both a stop and a target", () => {
     expect(orderLines(coin([stop({ order_type: "bracket", limit_price: 130 })])))
       .toMatchObject({ stops: ["Stop $89.50 · covers 100%"], trims: ["Sell at $130.00 · covers 100%"] });
+  });
+
+  it("flags a resting stop whose limit leaves no room to fill", () => {
+    expect(orderLines(coin([stop({ limit_price: 89.5 })])).stops).toEqual(["Stop $89.50, limit $89.50 · covers 100% · no fill cushion"]);
   });
 
   it("puts resting orders on the matching playbook card", async () => {

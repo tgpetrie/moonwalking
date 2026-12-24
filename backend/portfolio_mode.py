@@ -601,6 +601,15 @@ def _order_type(order: dict[str, Any]) -> str:
     return "other"
 
 
+def _quote_volume_24h(product: dict[str, Any], price: Decimal) -> float | None:
+    """24h dollar volume of the coin's own book, or None when not reported."""
+    for key, factor in (("approximate_quote_24h_volume", 1), ("volume_24h", price)):
+        volume = _float(product.get(key))
+        if volume is not None:
+            return float(Decimal(str(volume)) * factor)
+    return None
+
+
 def _is_usd_spot(product_id: str) -> bool:
     """BASE-USD or BASE-USDC. Futures ids also start with the coin's symbol."""
     parts = product_id.split("-")
@@ -1022,6 +1031,7 @@ class PortfolioService:
                     "price_usd": _float(price) if price > 0 else None,
                     "price_increment": product.get("price_increment")
                     or product.get("quote_increment"),
+                    "volume_24h_usd": _quote_volume_24h(product, price),
                     "market_value_usd": (
                         _float(market_value) if market_value is not None else None
                     ),

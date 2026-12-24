@@ -1,12 +1,16 @@
 import Decimal from "decimal.js";
 import { quantize } from "./portfolioPlan.js";
 import { postureFacts } from "./postureResolver.js";
+import { limitBufferPct, limitUnder } from "./stopLimit.js";
 
 // What selling, protecting or adding a slice would look like at the levels the
 // Portfolio table already shows. Estimates only: nothing here places an order.
 
 export const DEFAULT_ASSUMPTIONS = { feePct: 0.6, slippagePct: 0.1 };
-export const STOP_LIMIT_GAP_PCT = 0.35;
+// The tight stop for locking in a spike: 3.5% under price, or 1.2 hourly ATR
+// when that is wider, so an ordinary hour does not trip it.
+export const LOCK_PCT = 3.5;
+export const LOCK_ATR = 1.2;
 
 const positive = (value) => {
   const parsed = Number(value);
@@ -32,7 +36,7 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
   const base = { price, rounded: Boolean(positive(tick) && positive(lot)) };
   if (fee === null || slip === null) {
     const unavailable = "Enter percentages from 0 to below 100.";
-    return { ...base, trim: { unavailable }, protect: { unavailable }, add: { unavailable } };
+    return { ...base, trim: { unavailable }, protect: { unavailable }, lock: { unavailable }, add: { unavailable } };
   }
   const slice = units > 0 ? round(new Decimal(units).times(slicePct).div(100).toNumber(), lot, Decimal.ROUND_DOWN) : 0;
   const tooSmall = units > 0 ? "This slice is smaller than Coinbase can sell." : "No quantity on record for this coin.";
@@ -55,6 +59,8 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
     };
   })();
 
+  const execution = { volumeUsd: holding?.volume_24h_usd, step: tick };
+  const bufferPct = limitBufferPct(execution.volumeUsd);
   const protect = (() => {
     const level = facts.stop ?? facts.derivedStop;
     if (level === null) return { unavailable: "No stop level yet: support or ATR is missing." };
@@ -62,10 +68,7 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
     const floor = positive(entry?.deep_structure_floor);
     // The published defense is already tick-aligned by the backend.
     const trigger = floor ? level : round(level, tick, Decimal.ROUND_HALF_UP);
-    const onFile = facts.stop === null ? null : positive(entry?.stop_limit);
-    const limitFromFeed = onFile !== null && onFile < level;
-    const limit = round(limitFromFeed ? onFile : level * (1 - STOP_LIMIT_GAP_PCT / 100), tick, Decimal.ROUND_DOWN);
-    const result = { trigger, limit, limitFromFeed, estimated: facts.stop === null, distancePct: distance(price, level),
+    const result = { trigger, limit: limitUnder(trigger, execution), bufferPct, estimated: facts.stop === null, distancePct: distance(price, level),
       defended: floor !== null, capped: Boolean(entry?.risk_capped), structural: floor !== null && floor < level ? floor : null };
     if (!(slice > 0)) return { ...result, unavailable: tooSmall };
     const breached = price !== null && price <= level;
@@ -76,6 +79,23 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
       atRisk: price === null ? null : share * (breached ? price : price - level),
       net: breached ? null : slice * trigger * (1 - slip) * (1 - fee),
     };
+  })();
+
+  const lock = (() => {
+    if (price === null) return { unavailable: "Waiting for a live price." };
+    if (protect.breached) return { unavailable: "Price is already under the swing stop. Review your exit." };
+    const hourly = positive(facts.hourlyAtr) ?? positive(holding?.briefEntry?.atr);
+    const wide = hourly !== null && hourly * LOCK_ATR > (price * LOCK_PCT) / 100;
+    const level = price - (wide ? hourly * LOCK_ATR : (price * LOCK_PCT) / 100);
+    const trigger = level > 0 ? round(level, tick, Decimal.ROUND_DOWN) : 0;
+    if (!(trigger > 0)) return { unavailable: "This coin moves too much for a tight stop." };
+    if (protect.trigger >= trigger) return { unavailable: "Your swing stop is already this tight." };
+    const result = {
+      trigger, limit: limitUnder(trigger, execution), bufferPct, distancePct: distance(price, trigger),
+      basis: wide ? `${LOCK_ATR}x 1H ATR` : `${LOCK_PCT}% under price`,
+    };
+    if (!(slice > 0)) return { ...result, unavailable: tooSmall };
+    return { ...result, quantity: slice, atRisk: (price - trigger) * slice, net: slice * trigger * (1 - slip) * (1 - fee) };
   })();
 
   const add = (() => {
@@ -98,7 +118,7 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
     };
   })();
 
-  return { ...base, trim, protect, add };
+  return { ...base, trim, protect, lock, add };
 }
 
 /** The saved form of a trim and stop plan, or null while either is missing or no trusted price can confirm the stop. */
