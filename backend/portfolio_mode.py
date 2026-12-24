@@ -923,10 +923,12 @@ class PortfolioService:
         fills_page = self.client.list_fills()
         try:
             orders_page = self.client.list_open_orders()
-        except CoinbaseRequestError:
-            # No order scope or a timeout must not take the balances down too.
+        except Exception as exc:
+            # No order scope, a timeout or any other failure here must not take
+            # the balances, and the brief built on them, down too.
             logging.getLogger(__name__).warning(
-                "Coinbase open orders unavailable; protection shown as unknown"
+                "Coinbase open orders unavailable (%s); protection shown as unknown",
+                type(exc).__name__,
             )
             orders_page = PageResult([], complete=False)
         active_orders = [

@@ -529,6 +529,11 @@ def format_message(
     return "\n".join(lines)
 
 
+def plain_message(event: dict[str, Any]) -> str:
+    """The alert alone, for when bad data breaks :func:`format_message`."""
+    return html.escape(f"{_headline(event)} · ${hb.fmt_price(event['price'])}")
+
+
 def optional(scope, action, default=None):
     try:
         return action()
@@ -677,18 +682,20 @@ def deliver(events, *, store, sender, now, market=None):
         for index, (event, escalation) in enumerate(queue):
             symbol, kind = event["symbol"], event["kind"]
             held_back = index in held
-            text = format_message(
-                event,
-                escalation=escalation,
-                context_lines=(
-                    None
-                    if held_back
-                    else optional(
-                        "alert context",
-                        lambda: alert_context.lines(store, event, market, now),
-                    )
-                ),
+            context_lines = (
+                None
+                if held_back
+                else optional(
+                    "alert context",
+                    lambda: alert_context.lines(store, event, market, now),
+                )
             )
+            text = optional(
+                "message layout",
+                lambda: format_message(
+                    event, escalation=escalation, context_lines=context_lines
+                ),
+            ) or plain_message(event)
             receipt = None
             bundle = (
                 digest_id
@@ -765,9 +772,11 @@ def deliver(events, *, store, sender, now, market=None):
 
 
 class HoldingsWatcher:
-    """Keeps the price tape between ticks."""
+    """Keeps the price tape between ticks, and the last levels read: a locked or
+    full database must not end the watch."""
 
     def __init__(self) -> None:
+        self.latest: dict[str, Any] | None = None
         self.tape = PriceTape()
         # BTC and ETH for the dip digest's market read; an hour plus slack.
         self.market = PriceTape(keep_seconds=3900)
@@ -785,7 +794,7 @@ class HoldingsWatcher:
     ) -> dict[str, Any]:
 
         raw_prices = dict(prices or {})
-        latest = store.latest()
+        latest = self.latest = optional("snapshot read", store.latest, self.latest)
         if not latest or not latest["entries"]:
             return {
                 "skipped": (
@@ -832,10 +841,15 @@ class HoldingsWatcher:
             ),
             (entries, volume_ratios),
         )
+        rows = optional(
+            "protective stops",
+            lambda: holding_defense.watch_rows(store, latest["id"], entries, prices),
+        )
+        if rows is None:
+            rows = holding_defense.remembered_rows(store, entries)
         observations: list[dict[str, Any]] = []
-        entries = holding_defense.watch_rows(store, latest["id"], entries, prices)
         events = evaluate(
-            entries,
+            rows,
             prices,
             tape=self.tape,
             now=now,

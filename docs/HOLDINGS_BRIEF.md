@@ -61,13 +61,22 @@ is more than 12% below spot, or moved less than 2%, the change stays on the
 page. Tier rules and the daily cap still apply. Stop alerts also show the
 dollars at risk and whether a Coinbase stop order is armed, missing or unknown.
 
-The watch pauses price checks for quotes older than 60 seconds,
-and does nothing until the first brief has run (about 2 minutes after a
-restart). Every coin in the latest brief is always in the backend's live
+The watch pauses price checks for quotes older than 60 seconds. After a
+restart it starts within about 2 minutes, on the saved levels and beside the
+first brief. If the last brief is more than 65 minutes old it waits for that
+first brief, 5 minutes at most. With no brief at all there is nothing to watch
+yet. Every coin in the latest brief is always in the backend's live
 price set, so no held coin is left without a live price; before this, the
 rotating sample of 220 coins could leave some holdings unwatched. Each brief
 refreshes the candles of every held coin; page requests refresh at most 30
 per request, oldest first.
+
+**What cannot hold up a stop alert.** Briefs (balances, open orders, candles),
+market movers and the clean-zone scan run on their own threads. A slow, hung or
+failing Coinbase reply costs only its own detail: without open orders the alert
+says "stop order status unknown". With a locked or full database the watch goes
+on from the last levels it read and saves again once it can. Each failure is
+counted in `watch.failures` on the owner endpoint.
 
 ## Position tiers
 

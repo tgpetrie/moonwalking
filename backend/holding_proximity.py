@@ -32,7 +32,9 @@ Stop Hit: :mod:`holding_breach` decides when a breach may message again.
   does not flap.
 
 The confirmed state is saved in the holdings SQLite file, so a restart does
-not resend an alert. No ATR yet? A nominal 1% hourly ATR is assumed.
+not resend an alert. A save that fails (locked or full database) is retried on
+the next tick and neither loses nor repeats one. No ATR yet? A nominal 1%
+hourly ATR is assumed.
 
 The levels are BHABIT's sell-level formula and are not proven to predict
 anything. Nothing here places, prepares or suggests an order.
@@ -44,6 +46,8 @@ import math
 import os
 import threading
 from typing import Any
+
+import holding_feed as feed
 
 STATES = (
     "STOP_HIT",
@@ -366,5 +370,12 @@ def update(store, observations, now: float) -> list[dict[str, Any]]:
             or (g.get("trailing_defense") and move["kind"] == "near_stop")
         ):
             moves.append({"symbol": symbol, **move})
-    save(store, changed, now)
+    saved.update(changed)
+    unsaved = store.__dict__.setdefault("_proximity_unsaved", {})
+    unsaved.update(changed)
+    try:
+        save(store, unsaved, now)
+        unsaved.clear()
+    except Exception as exc:
+        feed.warn("proximity save", exc)
     return moves
