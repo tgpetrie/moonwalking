@@ -5,7 +5,7 @@ import { useCoinIconMap } from "../utils/coinIcons.js";
 import { dateTime, money, percent, signClass, unitPrice } from "./portfolioFormat.js";
 import { deriveProximityState, normalizeRiskLevels, selectionTotal } from "./portfolioRisk.js";
 import { orderLines } from "./orderProtection.js";
-import { SORTS, levelPrice, postureFacts, resolvePosture, sortByPosture, sortRows } from "./postureResolver.js";
+import { SORTS, levelPrice, orderAction, postureFacts, resolvePosture, sortByPosture, sortRows } from "./postureResolver.js";
 import { limitUnder, stopLimitText } from "./stopLimit.js";
 import { trackPostureTransition } from "./postureTransitions.js";
 import "../styles/portfolio-triage.css";
@@ -143,8 +143,9 @@ function transitionAge(changedAt, now) {
   return `${Math.floor(minutes / 1440)}d ago`;
 }
 
-function TriageRow({ holding, read, transition, now, icon, checked, onSelect, open, onToggle, onOpen, focused }) {
+function TriageRow({ holding, read, transition, now, icon, checked, onSelect, open, onToggle, onOpen, onPreviewOrder, focused }) {
   const detailsId = useId();
+  const action = orderAction(read);
   const { price, armed } = normalizeRiskLevels(holding);
   return (
     <Fragment>
@@ -184,6 +185,12 @@ function TriageRow({ holding, read, transition, now, icon, checked, onSelect, op
               {read.tripwire ? " · " : ""}levels from {holding.levels_stale_as_of ? dateTime(holding.levels_stale_as_of * 1000) : "an earlier brief"}</span>}
             {armed && `${read.tripwire ? " · " : ""}Paper armed`}
           </small>
+          {action && onPreviewOrder && (
+            <button type="button" className="desk-focus triage-preview" aria-haspopup="dialog" aria-label={`Preview on Coinbase: ${holding.symbol}, ${action.label}`}
+              onClick={(event) => { event.stopPropagation(); onPreviewOrder(holding, action.intent); }}>
+              Preview on Coinbase
+            </button>
+          )}
         </td>
         <td role="cell" className="triage-range"><RangeTrack holding={holding} /></td>
         <td role="cell" className="triage-more" onClick={(event) => event.stopPropagation()}>
@@ -207,7 +214,7 @@ const withKey = (keys, key, on) => {
 };
 
 /** Every holding on one page: temperature, posture, one-line brief, details on demand. */
-export default function PortfolioTriage({ owner, observationsReady, holdings, market, onOpen, focusedSymbol }) {
+export default function PortfolioTriage({ owner, observationsReady, holdings, market, onOpen, onPreviewOrder, focusedSymbol }) {
   const [bucket, setBucket] = useState("all");
   const [showDust, setShowDust] = useState(false);
   const [sort, setSort] = useState("urgency");
@@ -294,7 +301,7 @@ export default function PortfolioTriage({ owner, observationsReady, holdings, ma
             transition={transitions[holding.symbol?.trim().toUpperCase()]} now={now}
             checked={selected.has(key)} onSelect={(on) => setSelected((keys) => withKey(keys, key, on))}
             open={expanded.has(key)} onToggle={() => setExpanded((keys) => withKey(keys, key, !keys.has(key)))}
-            onOpen={onOpen} focused={focusedSymbol === String(holding.symbol || "").toUpperCase()} />;
+            onOpen={onOpen} onPreviewOrder={onPreviewOrder} focused={focusedSymbol === String(holding.symbol || "").toUpperCase()} />;
         })}</tbody>
       </table>
       {!rows.length && <p className="triage-empty">{material.length ? "No holdings in this group right now." : "No material holdings"}</p>}

@@ -22,7 +22,9 @@ import {
 import { consistentProximityState, portfolioRiskSummary } from "./portfolioRisk.js";
 import { dateTime, money, percent, signClass, unitPrice } from "./portfolioFormat.js";
 import { MATERIAL_USD, marketTrend, stopRollup } from "./postureResolver.js";
+import OrderPreviewModal from "./OrderPreviewModal.jsx";
 import PortfolioTriage from "./PortfolioTriage.jsx";
+import { positionWithPlan } from "./positionLevels.js";
 import { portfolioTotals, revalue, withAllocation } from "./portfolioTotals.js";
 import { CleanZoneRadar } from "./PortfolioCockpitExtensions.jsx";
 
@@ -554,6 +556,7 @@ export default function PortfolioModePage({ owner }) {
   const [state, setState] = useState({ loading: true, error: null });
   const [focusedSymbol, setFocusedSymbol] = useState(() => new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
   const [controls, setControls] = useDeskControls();
+  const [order, setOrder] = useState(null); // { holding, intent, plan } behind the open order preview
   const [brief, setBrief] = useState();
   // Undefined means the initial request is pending. Null means use portfolio levels.
   const onBrief = useCallback((update) => {
@@ -693,8 +696,14 @@ export default function PortfolioModePage({ owner }) {
   const positions = new Map();
   for (const holding of displayedHoldings) {
     const symbol = String(holding.symbol || "").toUpperCase();
-    if (!positions.has(symbol)) positions.set(symbol, { ...holding, owner, portfolio_total_usd: portfolioTotal, cash_usd: totals.cash });
+    if (!positions.has(symbol)) positions.set(symbol, {
+      ...holding, owner, portfolio_total_usd: portfolioTotal, cash_usd: totals.cash,
+      // The sheet is drawn outside this page. The order screen stays here, so it outlives the sheet.
+      onPreviewOrder: (intent, plan) => setOrder({ holding, intent, plan }),
+    });
   }
+  // Looked up on every render, so Refresh Preview never reuses the levels from the click.
+  const orderRow = order && displayedHoldings.find((row) => row.symbol === order.holding.symbol && row.account_id === order.holding.account_id);
 
   // One coin sheet for the whole page. Whatever opens it (mark, symbol, row or
   // "Open deep dive"), a held coin is kept in ?focus= so it can be linked to.
@@ -758,7 +767,7 @@ export default function PortfolioModePage({ owner }) {
         failing={Boolean(state.error && portfolio)} />
       <section className="desk-title">
         <div><h1>Portfolio Cockpit</h1>
-          <span>{money(portfolioTotal)} total · {cryptoHoldings.length} coins · View only</span>
+          <span>{money(portfolioTotal)} total · {cryptoHoldings.length} coins{portfolio?.permissions?.can_trade ? "" : " · View only"}</span>
           {totals.known && <TotalBreakdown totals={totals} />}
           <StopRollup holdings={displayedHoldings} />
         </div>
@@ -783,7 +792,9 @@ export default function PortfolioModePage({ owner }) {
       <HoldingsBriefPanel onBrief={onBrief} controls={controls} holdings={displayedHoldings} onOpenCoin={openAlertCoin} />
       <PortfolioTriage key={owner} owner={owner} observationsReady={brief !== undefined && marketContext !== undefined}
         holdings={displayedHoldings} market={marketTrend(marketContext, cryptoHoldings)}
-        onOpen={openHolding} focusedSymbol={focusedSymbol} />
+        onOpen={openHolding} onPreviewOrder={(holding, intent) => setOrder({ holding, intent })} focusedSymbol={focusedSymbol} />
+      {order && <OrderPreviewModal holding={positionWithPlan(orderRow, order.plan)} initialIntent={order.intent}
+        onClose={() => setOrder(null)} onPlaced={() => load({ force: true })} />}
       <CleanZoneRadar />
       <details className="desk-more"><summary>Portfolio metrics, cost basis &amp; open orders</summary>
       <PortfolioPulseBar holdings={displayedHoldings} summary={summary} total={portfolioTotal} marketContext={marketContext} />

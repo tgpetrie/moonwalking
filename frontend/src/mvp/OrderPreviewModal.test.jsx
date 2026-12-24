@@ -114,13 +114,35 @@ describe("the ticket", () => {
   it.each([
     ["a stale price", { price_feed_stale: true }, {}, /no live price for this coin right now/],
     ["a stop price has passed", { price_usd: 108 }, {}, /already under this stop/],
-    ["a target price has reached", { price_usd: 131 }, { intent: "trim" }, /would sell at once/],
     ["a slice under one size step", { base_increment: "100" }, {}, /smaller than Coinbase can sell/],
     ["no levels", { risk_levels: {} }, {}, /No stop level yet/],
   ])("makes no order for %s", (_name, holding, choice, reason) => {
     const result = ticket(qnt(holding), choice);
     expect(result.unavailable).toMatch(reason);
     expect(result.body).toBeUndefined();
+  });
+});
+
+describe("a trim's limit", () => {
+  const trim = (holding, choice = {}) => buildOrderTicket({ holding: qnt(holding), rules: RULES, intent: "trim", slicePct: 100, ...choice });
+  const reached = /^Trim target reached, so this rests just above the live price$/;
+
+  it.each([
+    ["at the target while price is under it", {}, {}, "130", /^Your trim target$/],
+    ["above a price that is past the target", { price_usd: 131 }, {}, "131.14", reached],
+    ["above a price that is exactly at the target", { price_usd: 130 }, {}, "130.13", reached],
+    ["above a live bid newer than the page's price", {}, { bid: "131.2" }, "131.34", reached],
+    ["above the page's price when that is the higher one", { price_usd: 131 }, { bid: "130.5" }, "131.14", reached],
+    ["above the price when the price steps are unknown", { price_usd: 131 }, { rules: null }, "131.131", reached],
+  ])("rests %s", (_name, holding, choice, limit_price, basis) => {
+    const result = trim(holding, choice);
+    expect(result.body).toEqual({ symbol: "QNT", intent: "trim", base_size: "15.19", limit_price });
+    expect(result.basis).toMatch(basis);
+  });
+
+  it("moves up a whole step on a coarse sub-penny coin", () => {
+    const amp = { symbol: "AMP", price_usd: 0.00051, risk_levels: { stop: 0.0004, trim: 0.0005 } };
+    expect(trim(amp, { rules: { price_increment: "0.00001", base_increment: "1" } }).body.limit_price).toBe("0.00052");
   });
 });
 
@@ -272,11 +294,31 @@ describe("OrderPreviewModal", () => {
     expect(screen.getByText("Read-only preview")).toBeInTheDocument();
   });
 
-  it("explains a locked balance and offers the free part", async () => {
+  it("starts a partly locked coin at what is free", async () => {
+    onPreview = (body) => previewed(body, { balance: lockedBalance });
+    open(partlyLocked());
+    await ready();
+    expect(sent(PREVIEW)[0]).toMatchObject({ intent: "protect", base_size: "5.19", stop_price: "108.5" });
+    expect(screen.getByRole("region", { name: "Locked balance" })).toHaveTextContent("5.19 of 15.19 QNT is free to sell");
+    expect(confirmButton()).toBeEnabled();
+
+    fireEvent.click(button("Trim / Limit Sell")); // a quarter fits inside the free part
+    await waitFor(() => expect(sent(PREVIEW)).toHaveLength(2));
+    expect(sent(PREVIEW)[1]).toMatchObject({ intent: "trim", base_size: "3.797" });
+    expect(button("25%")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(button("Protect / Stop-Limit"));
+    await waitFor(() => expect(sent(PREVIEW)).toHaveLength(3));
+    expect(sent(PREVIEW)[2]).toMatchObject({ intent: "protect", base_size: "5.19" });
+    fireEvent.click(button("100%")); // asked for in so many words, so it is sent as asked
+    await waitFor(() => expect(sent(PREVIEW)).toHaveLength(4));
+    expect(sent(PREVIEW)[3]).toMatchObject({ base_size: "15.19" });
+  });
+
+  it("explains a lock the page had not heard of, and offers the free part", async () => {
     onPreview = (body) => (new Decimal(body.base_size).gt("5.19")
       ? refuse(422, "balance_locked", "5.19 of your 15.19 QNT is free to sell.", { available_size: "5.19", balance: lockedBalance })
       : previewed(body, { balance: lockedBalance }));
-    open(partlyLocked());
+    open();
     const notice = await screen.findByRole("alert", { name: "Locked balance" });
     expect(notice).toHaveTextContent("5.19 of 15.19 QNT is free to sell");
     expect(within(notice).getByRole("listitem")).toHaveTextContent("10 QNT · QNT-USDC · stop $105.00 · limit $104.00");
@@ -290,6 +332,37 @@ describe("OrderPreviewModal", () => {
     expect(confirmButton()).toBeEnabled();
     expect(screen.getByRole("region", { name: "Locked balance" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Use the free/ })).toBeNull();
+  });
+
+  describe("a trim the market has already passed", () => {
+    const wouldSellNow = "The limit is at or below the live bid, so it would sell at once.";
+    beforeEach(() => {
+      onPreview = (body) => (new Decimal(body.limit_price).lte("131.2")
+        ? refuse(422, "invalid_limit_price", wouldSellNow, { best_bid: "131.2" }) : previewed(body, { best_bid: "131.2" }));
+    });
+
+    it("moves above the live bid on Refresh, and stays there for the next choice", async () => {
+      open(qnt(), { initialIntent: "trim" });
+      expect(await screen.findByRole("alert")).toHaveTextContent(wouldSellNow);
+      expect(sent(PREVIEW)[0]).toMatchObject({ limit_price: "130" });
+      fireEvent.click(button("Refresh Preview"));
+      await ready();
+      expect(row("Limit")).toHaveTextContent("$131.34");
+      expect(screen.getByText(/Trim target reached/)).toBeInTheDocument();
+      fireEvent.click(button("50%"));
+      await waitFor(() => expect(sent(PREVIEW)).toHaveLength(3));
+      expect(sent(PREVIEW)[2]).toMatchObject({ base_size: "7.595", limit_price: "131.34" });
+    });
+
+    it("does not price an order from a bid that is over 30 seconds old", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      open(qnt(), { initialIntent: "trim" });
+      await screen.findByRole("alert");
+      act(() => { vi.advanceTimersByTime(30_000); });
+      fireEvent.click(button("Refresh Preview"));
+      await waitFor(() => expect(sent(PREVIEW)).toHaveLength(2));
+      expect(sent(PREVIEW)[1]).toMatchObject({ limit_price: "130" });
+    });
   });
 
   it("names a stranded stop that holds the whole position", async () => {

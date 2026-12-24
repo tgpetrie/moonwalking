@@ -4,7 +4,7 @@ import { fetchPortfolioChart } from "./portfolioApi.js";
 import { relativeStrengthContext } from "./portfolioDeepDive.js";
 import { money, percent, unitPrice } from "./portfolioFormat.js";
 import { hasOwnLevels, positionWithPlan } from "./positionLevels.js";
-import { levelPrice, postureFacts, resolvePosture } from "./postureResolver.js";
+import { levelPrice, orderAction, postureFacts, resolvePosture } from "./postureResolver.js";
 import "../styles/position-playbook.css";
 
 function BenchmarkCompare({ symbol }) {
@@ -36,6 +36,7 @@ export default function PositionPlaybook({ position, plan }) {
   const holding = positionWithPlan(position, plan);
   const facts = postureFacts(holding);
   const read = resolvePosture(holding);
+  const action = position.onPreviewOrder ? orderAction(read) : null;
   const entry = position.briefEntry;
   const stop = facts.stop ?? facts.derivedStop;
   const estimated = facts.stop === null && stop !== null;
@@ -58,6 +59,14 @@ export default function PositionPlaybook({ position, plan }) {
           {position.allocation_pct != null ? ` · ${percent(position.allocation_pct)} of portfolio` : ""}</span>
         {facts.price !== null && !facts.priceTrusted ? <span>The price needs a check, so distances are hidden until it refreshes.</span> : null}
         {borrowed && holding !== position ? <span>Your portfolio row has no levels for this coin yet. These come from its own recent candles.</span> : null}
+        {action ? (
+          <div className="position-playbook__action">
+            <span><b>{action.label}</b> {action.reason}</span>
+            <button type="button" className="mw-button mw-button--ghost" aria-haspopup="dialog" onClick={() => position.onPreviewOrder(action.intent, plan)}>
+              Preview on Coinbase
+            </button>
+          </div>
+        ) : null}
       </div>
       <dl className="position-playbook__levels">{strip.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
       <LevelPlaybook holding={holding} owner={position.owner} />

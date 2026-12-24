@@ -165,6 +165,18 @@ export function resolvePosture(holding, options) {
   return { ...lead, label: guard.label, tempTone: guard.tone };
 }
 
+/**
+ * The Coinbase order a row's own label asks for, with that label and why: a
+ * stop for "Set stop", "No CB stop" and "Partial stop", a sale for "Trim".
+ * Null for every other label.
+ */
+export function orderAction({ posture, label, brief, coverage, guard }) {
+  if (posture === "TRIM") return { intent: "trim", label, reason: brief };
+  if (posture === "SET_STOP") return { intent: "protect", label, reason: brief };
+  const unarmed = coverage?.kind === "partial" || (coverage?.kind === "none" && guard);
+  return unarmed ? { intent: "protect", label: guard?.label ?? label, reason: guard?.text ?? brief } : null;
+}
+
 function positionPosture(holding, facts, { market = null } = {}) {
   const { price, stop, trim, supportLow, supportHigh, value, units, rewardRisk, rangePct } = facts;
   const result = (posture, tempTone, label, brief, sortRank, extra = {}) => ({
