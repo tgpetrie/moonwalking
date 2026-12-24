@@ -533,12 +533,16 @@ function OpenOrders({ orders, known }) {
 
 export default function PortfolioModePage({ owner }) {
   const [portfolio, setPortfolio] = useState(null);
-  const [marketContext, setMarketContext] = useState(null);
+  const [marketContext, setMarketContext] = useState();
   const [oauthConnected, setOauthConnected] = useState(false);
   const [state, setState] = useState({ loading: true, error: null });
   const [focusedSymbol, setFocusedSymbol] = useState(() => new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
   const [controls, setControls] = useDeskControls();
-  const [brief, setBrief] = useState(null);
+  const [brief, setBrief] = useState();
+  // Undefined means the initial request is pending. Null means use portfolio levels.
+  const onBrief = useCallback((update) => {
+    setBrief((last) => (typeof update === "function" ? update(last) : update) ?? null);
+  }, []);
   const [armedPlans, setArmedPlans] = useState(() => {
     const plans = {};
     let keys;
@@ -565,7 +569,7 @@ export default function PortfolioModePage({ owner }) {
   const load = useCallback(async ({ force = false } = {}) => {
     setState((current) => ({ ...current, loading: true, error: null }));
     // The market board only decorates rows: never hold the holdings for it.
-    fetchPortfolioMarketContext().then(setMarketContext, () => {});
+    fetchPortfolioMarketContext().then(setMarketContext, () => setMarketContext((last) => last ?? null));
     const [portfolioResult] = await Promise.allSettled([fetchPortfolioIntel({ force })]);
     refreshOAuthStatus();
     if (portfolioResult.status === "fulfilled") {
@@ -753,8 +757,9 @@ export default function PortfolioModePage({ owner }) {
 
       {state.error ? <p className="mw-auth-feedback mw-auth-feedback--error">{state.error.error}</p> : null}
 
-      <HoldingsBriefPanel onBrief={setBrief} controls={controls} holdings={displayedHoldings} />
-      <PortfolioTriage holdings={displayedHoldings} market={marketTrend(marketContext, cryptoHoldings)}
+      <HoldingsBriefPanel onBrief={onBrief} controls={controls} holdings={displayedHoldings} />
+      <PortfolioTriage key={owner} owner={owner} observationsReady={brief !== undefined && marketContext !== undefined}
+        holdings={displayedHoldings} market={marketTrend(marketContext, cryptoHoldings)}
         onOpen={openHolding} focusedSymbol={focusedSymbol} />
       <CleanZoneRadar />
       <details className="desk-more"><summary>Portfolio metrics, cost basis &amp; open orders</summary>

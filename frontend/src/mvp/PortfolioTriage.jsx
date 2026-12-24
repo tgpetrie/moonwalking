@@ -1,4 +1,4 @@
-import { Fragment, useId, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useState } from "react";
 import { CoinOpen } from "./CoinDetail.jsx";
 import { CoinMark } from "./Desk.jsx";
 import { useCoinIconMap } from "../utils/coinIcons.js";
@@ -6,6 +6,7 @@ import { dateTime, money, percent, signClass, unitPrice } from "./portfolioForma
 import { deriveProximityState, normalizeRiskLevels, selectionTotal } from "./portfolioRisk.js";
 import { orderLines } from "./orderProtection.js";
 import { levelPrice, orderNote, postureFacts, resolvePosture, sortByPosture } from "./postureResolver.js";
+import { trackPostureTransition } from "./postureTransitions.js";
 import "../styles/portfolio-triage.css";
 
 const BUCKETS = [
@@ -109,7 +110,33 @@ function RowDetails({ holding, read, onOpen }) {
   );
 }
 
-function TriageRow({ holding, read, icon, checked, onSelect, open, onToggle, onOpen, focused }) {
+const transitionLabels = {
+  SET_STOP: "Entered Set Stop", STOP_ARMED: "Stop armed", TRIM: "Entered Trim Zone",
+  REVIEW_RESISTANCE: "Entered Resistance Review", ACCUMULATE: "Entered Accumulate", HOLD: "Entered Hold",
+};
+
+function loadTransitions(key) {
+  if (!key) return {};
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    return Object.fromEntries(Object.entries(saved).filter(([, entry]) =>
+      entry && Object.hasOwn(transitionLabels, entry.posture)
+      && (entry.previousPosture === null || Object.hasOwn(transitionLabels, entry.previousPosture))
+      && Number.isSafeInteger(entry.changedAt) && entry.changedAt >= 0 && entry.changedAt <= Date.now()));
+  } catch {
+    return {};
+  }
+}
+
+function transitionAge(changedAt, now) {
+  const minutes = Math.max(0, Math.floor((now - changedAt) / 60000));
+  if (!minutes) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`;
+  return `${Math.floor(minutes / 1440)}d ago`;
+}
+
+function TriageRow({ holding, read, transition, now, icon, checked, onSelect, open, onToggle, onOpen, focused }) {
   const detailsId = useId();
   const { price, armed } = normalizeRiskLevels(holding);
   const orders = orderNote(holding, read);
@@ -136,6 +163,11 @@ function TriageRow({ holding, read, icon, checked, onSelect, open, onToggle, onO
         </td>
         <td role="cell" className="triage-read">
           <div><span className="triage-posture">{read.label}</span> <span className="triage-brief">{read.brief}</span></div>
+          {transition?.previousPosture && transition.posture === read.posture && (
+            <time className="triage-transition" dateTime={new Date(transition.changedAt).toISOString()} title={dateTime(transition.changedAt)}>
+              {transitionLabels[read.posture]} {transitionAge(transition.changedAt, now)}
+            </time>
+          )}
           <small>
             {read.tripwire}
             {holding.levels_stale_as_of !== undefined && <span className="desk-stale-levels"
@@ -167,13 +199,40 @@ const withKey = (keys, key, on) => {
 };
 
 /** Every holding on one page: temperature, posture, one-line brief, details on demand. */
-export default function PortfolioTriage({ holdings, market, onOpen, focusedSymbol }) {
+export default function PortfolioTriage({ owner, observationsReady, holdings, market, onOpen, focusedSymbol }) {
   const [bucket, setBucket] = useState("all");
   const [showDust, setShowDust] = useState(false);
   const [selected, setSelected] = useState(() => new Set());
   const [expanded, setExpanded] = useState(() => new Set());
 
-  const sorted = sortByPosture(holdings.map((holding) => ({ holding, read: resolvePosture(holding, { market }) })));
+  const sorted = useMemo(() => sortByPosture(holdings.map((holding) => ({
+    holding, read: resolvePosture(holding, { market }),
+  }))), [holdings, market]);
+  const storageKey = owner ? `bhabit.posture-transitions.v1.${encodeURIComponent(owner)}` : null;
+  const [transitions, setTransitions] = useState(() => loadTransitions(storageKey));
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const tick = window.setInterval(() => setNow(Date.now()), 60000);
+    return () => window.clearInterval(tick);
+  }, []);
+  useEffect(() => {
+    if (!observationsReady) return;
+    const observedAt = Date.now();
+    let next = transitions;
+    // Multiple accounts can hold one asset. Track its most urgent actionable row.
+    const seen = new Set();
+    for (const { holding, read } of sorted) {
+      const symbol = holding.symbol?.trim().toUpperCase();
+      if (!symbol || seen.has(symbol) || !Object.hasOwn(transitionLabels, read.posture)) continue;
+      seen.add(symbol);
+      next = trackPostureTransition(next, { symbol, posture: read.posture }, observedAt);
+    }
+    if (next === transitions) return;
+    setTransitions(next);
+    if (storageKey) {
+      try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* Keep tracking in memory. */ }
+    }
+  }, [sorted, observationsReady, storageKey, transitions]);
   const material = sorted.filter((row) => row.read.posture !== "DUST");
   const dust = sorted.filter((row) => row.read.posture === "DUST");
   const totals = (rows) => selectionTotal(rows.map((row) => row.holding), () => true);
@@ -218,6 +277,7 @@ export default function PortfolioTriage({ holdings, market, onOpen, focusedSymbo
         <tbody role="rowgroup">{rows.map(({ holding, read }) => {
           const key = rowKey(holding);
           return <TriageRow key={key} holding={holding} read={read} icon={icons.get(holding.symbol)}
+            transition={transitions[holding.symbol?.trim().toUpperCase()]} now={now}
             checked={selected.has(key)} onSelect={(on) => setSelected((keys) => withKey(keys, key, on))}
             open={expanded.has(key)} onToggle={() => setExpanded((keys) => withKey(keys, key, !keys.has(key)))}
             onOpen={onOpen} focused={focusedSymbol === String(holding.symbol || "").toUpperCase()} />;
