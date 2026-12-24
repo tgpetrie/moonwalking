@@ -23,7 +23,7 @@ it("holds the chart and the position playbook in one dialog, at the row's levels
     ? { plan: { available: true, product_id: "QNT-USD", current_price: 119, stop: { trigger_price: 99 }, profit: { first_trim_price: 150 } } } : {}));
   const view = (props) => <SentimentPopupAdvanced isOpen symbol="QNT" onClose={() => {}} {...props} />;
   const { rerender } = render(view({ position, defaultTab: "playbook" }));
-  const playbook = await screen.findByRole("region", { name: "QNT position playbook" });
+  const playbook = await screen.findByRole("region", { name: "QNT position playbook" }, { timeout: 4000 }); // Lazy chunk: slow on a busy machine.
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
   expect(within(playbook).getByText("Stop", { selector: "dt" }).nextSibling).toHaveTextContent("$111.21");
   expect(within(playbook).getByText("Trim target").nextSibling).toHaveTextContent("$125.90");

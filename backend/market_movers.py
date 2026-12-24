@@ -280,6 +280,34 @@ class MoverStore:
                 ),
             )
 
+    def recent(self, limit: int = 20) -> list[dict[str, Any]]:
+        """Alerts that were sent, newest first, shaped like holdings alerts.
+
+        Failed sends are left out: each retry records its own row.
+        """
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT ts, symbol, kind, pct_24h, pct_1h, delivery FROM mover_alerts"
+                " WHERE delivery NOT LIKE 'failed:%' ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "ts": ts,
+                "symbol": symbol,
+                "kind": "market_mover",
+                "tier": None,
+                "urgent": False,
+                "text": (
+                    f"{symbol} is up {pct_24h or 0:.1f}% in 24 hours"
+                    if kind == "breakout"
+                    else f"{symbol} rose {pct_1h or 0:.1f}% within an hour"
+                ),
+                "delivery": delivery,
+            }
+            for ts, symbol, kind, pct_24h, pct_1h, delivery in rows
+        ]
+
 
 # -------------------------------------------------------------------- scanner
 
