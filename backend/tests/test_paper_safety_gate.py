@@ -1,9 +1,10 @@
-"""Stage 2 safety gate: nothing in the codebase can send an order to Coinbase.
+"""Safety gate: only the owner-gated order module can send a Coinbase order.
 
 These tests read the source rather than run it, so they fail the moment an
-order route, an order preview, or a non-GET Coinbase request is added, whether
-or not anything calls it yet. Building a Coinbase-shaped order payload locally
-(the paper ticket previews do this) is allowed; sending one is not.
+order route, an order preview, or a non-GET Coinbase request is added anywhere
+else, whether or not anything calls it yet. Building a Coinbase-shaped order
+payload locally (the paper ticket previews do this) is allowed; sending one is
+not. How ``coinbase_orders.py`` itself behaves is in test_coinbase_orders.py.
 """
 
 import ast
@@ -25,6 +26,12 @@ WRITE_ENDPOINT = re.compile(
     r"|/withdrawals"
     r"|/transactions/send",
 )
+# The one module allowed to name order endpoints, and the only two it may name.
+ORDER_MODULE = REPO / "backend" / "coinbase_orders.py"
+ORDER_ENDPOINTS = {
+    "/api/v3/brokerage/orders/preview",
+    "/api/v3/brokerage/orders",
+}
 WRITE_METHODS = {"post", "put", "patch", "delete", "request"}
 # The only non-GET request any module may send to a Coinbase host: the OAuth
 # token exchange behind "Sign in with Coinbase". It cannot trade.
@@ -109,7 +116,7 @@ def test_no_source_names_a_coinbase_order_or_money_movement_endpoint():
     found = [
         f"{path.relative_to(REPO)}:{line}: {text}"
         for path in _python_sources()
-        if (tree := _parse(path)) is not None
+        if path != ORDER_MODULE and (tree := _parse(path)) is not None
         for line, text in _strings(tree)
         if WRITE_ENDPOINT.search(text)
     ]
@@ -120,7 +127,7 @@ def test_no_non_get_request_reaches_a_coinbase_host_except_oauth_sign_in():
     found = []
     for path in _python_sources():
         tree = _parse(path)
-        if tree is None:
+        if tree is None or path == ORDER_MODULE:
             continue
         constants = _module_constants(tree)
         for line, target in _non_get_calls(tree):
@@ -128,6 +135,40 @@ def test_no_non_get_request_reaches_a_coinbase_host_except_oauth_sign_in():
             if "coinbase" in text.lower() and text not in ALLOWED_COINBASE_WRITES:
                 found.append(f"{path.relative_to(REPO)}:{line}: {text}")
     assert found == []
+
+
+def test_the_order_module_can_only_post_to_preview_and_create():
+    tree = _parse(ORDER_MODULE)
+    named = {
+        text
+        for _, text in _strings(tree)
+        if WRITE_ENDPOINT.search(text) and "/api/portfolio/" not in text
+    }
+    assert named == ORDER_ENDPOINTS
+    client = _class(tree, "CoinbaseOrderClient")
+    inside = range(client.lineno, client.end_lineno + 1)
+    writes = [line for line, _ in _non_get_calls(tree)]
+    assert len(writes) == 1 and writes[0] in inside
+
+
+def test_paper_and_automation_code_never_imports_the_order_module():
+    importers = {
+        path.relative_to(REPO).as_posix()
+        for path in _python_sources()
+        if path != ORDER_MODULE
+        and re.search(r"\bcoinbase_orders\b", path.read_text(encoding="utf-8-sig"))
+    }
+    # app.py registers the routes; portfolio_mode.py only mentions it in its docs.
+    assert importers == {"backend/app.py", "backend/portfolio_mode.py"}
+    tree = _parse(REPO / "backend" / "app.py")
+    used = {
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "coinbase_orders"
+    }
+    assert used == {"orders_bp", "configure"}
 
 
 def _class(tree, name):
