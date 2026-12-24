@@ -6,7 +6,7 @@ import "./HoldingsBriefPanel.css";
 
 const REFRESH_MS = 8 * 1000;
 const OFFLINE_AFTER_MS = 60 * 1000;
-const HISTORY_ROWS = 20;
+const HISTORY_ROWS = 30;
 
 const TEST_RESULT = {
   sent: "Test message sent. Check Telegram.",

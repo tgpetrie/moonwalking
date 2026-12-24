@@ -14274,6 +14274,13 @@ def get_holdings_brief():
         }
         for row in store.recent_changes(20)
     ]
+    try:
+        import market_movers
+
+        movers = market_movers.scanner.store.recent()
+    except Exception as exc:
+        holdings_watch.feed.warn("market movers read", exc)
+        movers = []
     response = jsonify(
         {
             "status": "live" if latest else "pending",
@@ -14288,7 +14295,9 @@ def get_holdings_brief():
             ),
             "recent_changes": recent,
             # The page hides dust rows, so send enough to fill it without them.
-            "recent_alerts": store.recent_alerts(60),
+            "recent_alerts": sorted(
+                store.recent_alerts(60) + movers, key=lambda alert: -alert["ts"]
+            ),
             "observations": holdings_watch.context.recent(store),
             "freshness": {
                 "server_now": int(now),

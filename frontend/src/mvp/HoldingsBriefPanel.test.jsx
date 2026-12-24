@@ -206,6 +206,19 @@ describe("alert history", () => {
     expect(onOpenCoin).toHaveBeenCalledWith("RSC");
   });
 
+  it("lists market movers, held or not, without headlining them", async () => {
+    const mover = (symbol) => ({ ...alert(symbol, now - 30, `${symbol} is up 58.0% in 24 hours`), kind: "market_mover" });
+    const onOpenCoin = await setup([mover("META"), mover("RSC")]);
+    const summary = document.querySelector(".desk-log > summary");
+    expect(summary).toHaveTextContent("Live alerts · 0None active for your holdings · 2 earlier in History");
+    const row = screen.getByRole("button", { name: /META is up 58.0% in 24 hours/, hidden: true });
+    expect(row).toHaveTextContent("Market mover · just now");
+    fireEvent.click(row);
+    expect(onOpenCoin).toHaveBeenCalledWith("META");
+    // News about a coin held as dust is still news.
+    expect(screen.getByRole("button", { name: /RSC is up/, hidden: true })).toBeInTheDocument();
+  });
+
   it("keeps a snoozed banner as plain text", async () => {
     await setup(alerts, { quiet: false, until: Date.now() + 60_000 });
     const summary = document.querySelector(".desk-log > summary");

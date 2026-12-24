@@ -12,6 +12,7 @@ const HALT_SECONDS = 24 * 60 * 60;
 export const ALERT_STATUS = {
   live: "Active now", moved: "Price has moved on", expired: "Expired", unheld: "Not held",
   dust: "Dust position", unpriced: "No fresh price", repeat: "Earlier alert", resumed: "Trading again",
+  mover: "Market mover",
 };
 
 function stillTrue(kind, holding, facts, age) {
@@ -48,6 +49,8 @@ export function classifyAlerts(alerts, holdings, now = Date.now() / 1000) {
     const repeat = seen.has(key);
     seen.add(key);
     const status = () => {
+      // Market-wide news about any coin, not a call on a holding: never "live".
+      if (alert.kind === "market_mover") return "mover";
       if (!holding || Number(holding.quantity) === 0) return "unheld";
       const { posture } = resolvePosture(holding);
       if (posture === "DUST") return "dust";

@@ -8,6 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app as backend_app
 import holdings_brief
+import market_movers
 import portfolio_mode
 import watchlist
 import telegram_delivery
@@ -31,6 +32,8 @@ def api(monkeypatch, tmp_path):
     monkeypatch.setattr(backend_app, "_mw_ensure_background_started", lambda: None)
     store = holdings_brief.HoldingsBriefStore(tmp_path / "brief.sqlite")
     monkeypatch.setattr(holdings_brief, "get_store", lambda: store)
+    movers = market_movers.MoverStore(tmp_path / "movers.sqlite")
+    monkeypatch.setattr(market_movers.scanner, "store", movers)
     monkeypatch.setattr(watchlist, "get_authenticated_user", lambda: None)
     for name in (
         "MW_TELEGRAM_BOT_TOKEN",
@@ -83,6 +86,45 @@ def test_owner_sees_pending_then_latest_snapshot(api, monkeypatch):
     assert payload["watch"]["tiers"]["large_usd"] == 5000
     assert payload["methodology"]["outcome_validated"] is False
     assert payload["freshness"]["brief_stale"] is False
+
+
+def _mover(symbol, kind="breakout"):
+    return {
+        "symbol": symbol,
+        "kind": kind,
+        "tier": 50,
+        "pct_24h": 58.04,
+        "pct_1h": 17.0,
+        "price": 1.0,
+        "volume_usd": 5e6,
+    }
+
+
+def test_history_includes_sent_market_movers_in_time_order(api, monkeypatch):
+    _sign_in(monkeypatch, owner=True)
+    store = market_movers.scanner.store
+    store.record_alert(100, _mover("META"), "Unheld Opportunity", "sent")
+    store.record_alert(300, _mover("ZEN", "burst"), "In Portfolio", "sent")
+    store.record_alert(400, _mover("LOST"), "Unheld Opportunity", "failed:network:x")
+    base = dict(tier="large", urgent=False, severity=1, delivery="sent")
+    api.store.record_alert(now=200, symbol="SOL", kind="near_trim", text="SOL", **base)
+    alerts = api.get("/api/holdings-brief").get_json()["recent_alerts"]
+    assert [(a["symbol"], a["kind"]) for a in alerts] == [
+        ("ZEN", "market_mover"),
+        ("SOL", "near_trim"),
+        ("META", "market_mover"),
+    ]
+    assert alerts[0]["text"] == "ZEN rose 17.0% within an hour"
+    assert alerts[2]["text"] == "META is up 58.0% in 24 hours"
+
+
+def test_a_broken_mover_store_does_not_break_the_brief(api, monkeypatch):
+    _sign_in(monkeypatch, owner=True)
+    broken = Mock(recent=Mock(side_effect=OSError))
+    monkeypatch.setattr(market_movers.scanner, "store", broken)
+    response = api.get("/api/holdings-brief")
+    assert response.status_code == 200
+    assert response.get_json()["recent_alerts"] == []
 
 
 def test_freshness_flags_a_stale_brief_and_feed(api, monkeypatch):
