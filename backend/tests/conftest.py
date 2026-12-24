@@ -22,6 +22,13 @@ def _live_orders_off(monkeypatch):
     monkeypatch.delenv("ACCOUNT_OWNER_EMAIL", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _market_movers_off(monkeypatch):
+    """A route test that boots the background threads never scans Coinbase or
+    messages the real chat."""
+    monkeypatch.setenv("MW_MARKET_MOVERS_ENABLED", "0")
+
+
 @pytest.fixture
 def macro_scan_state(monkeypatch):
     import app as backend_app

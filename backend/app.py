@@ -18631,19 +18631,43 @@ def _holdings_brief_loop(stop_event):
         stop_event.wait(watch_every)
 
 
+def _fetch_spot_products():
+    """Every Coinbase SPOT product row, in one public request. Raises on failure."""
+    response = _coinbase_http().get(
+        COINBASE_MARKET_PRODUCTS_URL,
+        params={"product_type": "SPOT", "limit": 1000},
+        timeout=10,
+    )
+    response.raise_for_status()
+    return (response.json() or {}).get("products") or []
+
+
+def _owner_watchlist_symbols():
+    """Base symbols on the owner's saved watchlists; empty when unreadable."""
+    try:
+        from watchlist import _db_connect, _serialize_watchlists
+
+        user_id = _holdings_brief_owner_user_id()
+        if not user_id:
+            return set()
+        conn = _db_connect()
+        try:
+            return {
+                str(item.get("itemKey") or "").upper().split("-")[0]
+                for watchlist in _serialize_watchlists(conn, user_id)
+                for item in watchlist.get("items", [])
+            }
+        finally:
+            conn.close()
+    except Exception:
+        logging.warning("Owner watchlist unavailable")
+        return set()
+
+
 def _clean_zone_inputs():
     import clean_zone_scanner
     import holdings_brief
     from telegram_delivery import sender as telegram_sender
-
-    def products():
-        response = _coinbase_http().get(
-            COINBASE_MARKET_PRODUCTS_URL,
-            params={"product_type": "SPOT", "limit": 1000},
-            timeout=10,
-        )
-        response.raise_for_status()
-        return (response.json() or {}).get("products") or []
 
     def ticker(product_id):
         response = _coinbase_http().get(
@@ -18659,28 +18683,10 @@ def _clean_zone_inputs():
     store = holdings_brief.get_store()
     latest = store.latest() or {}
     held = {str(e.get("symbol") or "").upper() for e in latest.get("entries") or []}
-    watchlist = set()
-    try:
-        from watchlist import _db_connect, _serialize_watchlists
-
-        user_id = _holdings_brief_owner_user_id()
-        if user_id:
-            conn = _db_connect()
-            try:
-                for item in (
-                    i
-                    for w in _serialize_watchlists(conn, user_id)
-                    for i in w.get("items", [])
-                ):
-                    watchlist.add(str(item.get("itemKey") or "").upper().split("-")[0])
-            finally:
-                conn.close()
-    except Exception:
-        logging.warning("Clean-zone scan: watchlist unavailable")
     return dict(
-        fetcher=clean_zone_scanner.Fetcher(products, ticker, candles),
+        fetcher=clean_zone_scanner.Fetcher(_fetch_spot_products, ticker, candles),
         held={h for h in held if h},
-        watchlist=watchlist,
+        watchlist=_owner_watchlist_symbols(),
         store=store,
         sender=telegram_sender,
     )
@@ -18700,6 +18706,61 @@ def _start_clean_zone_scanner():
     ).start()
 
 
+def _market_mover_holdings():
+    """(held symbols or None when no brief exists yet, watchlist symbols)."""
+    import holdings_brief
+
+    latest = holdings_brief.get_store().latest()
+    held = (
+        {str(e.get("symbol") or "").upper() for e in latest.get("entries") or []}
+        if latest
+        else None
+    )
+    return held, _owner_watchlist_symbols()
+
+
+def _market_movers_tick(now=None):
+    """One market-wide mover scan. Never raises."""
+    import market_movers
+
+    try:
+        result = market_movers.scanner.tick(
+            fetch=_fetch_spot_products,
+            sender=market_movers.mover_sender,
+            holdings=_market_mover_holdings,
+            now=float(now if now is not None else time.time()),
+        )
+    except Exception as exc:
+        logging.exception("Market movers tick failed")
+        return {"error": type(exc).__name__}
+    if result.get("alerts"):
+        logging.info("Market movers: %s", result["alerts"])
+    return result
+
+
+def _market_movers_loop(stop_event):
+    import market_movers
+
+    if stop_event.wait(120):  # let the holdings brief load first
+        return
+    while not stop_event.is_set():
+        _market_movers_tick()
+        stop_event.wait(market_movers.interval_seconds())
+
+
+def _start_market_movers():
+    """Market-wide mover alerts, on their own thread so a slow Coinbase reply
+    never delays the 8-second stop checks (MW_MARKET_MOVERS_ENABLED=0 stops it)."""
+    if os.environ.get("MW_MARKET_MOVERS_ENABLED", "1") != "1":
+        return
+    threading.Thread(
+        target=_market_movers_loop,
+        args=(_HOLDINGS_BRIEF_STOP,),
+        name="mw-market-movers",
+        daemon=True,
+    ).start()
+
+
 def _maybe_start_holdings_brief():
     global _HOLDINGS_BRIEF_THREAD
     if os.environ.get("MW_HOLDINGS_BRIEF_ENABLED", "1") != "1":
@@ -18712,6 +18773,7 @@ def _maybe_start_holdings_brief():
         try:
             _HOLDINGS_BRIEF_STOP.clear()
             _start_clean_zone_scanner()
+            _start_market_movers()
             t = threading.Thread(
                 target=_holdings_brief_loop,
                 args=(_HOLDINGS_BRIEF_STOP,),

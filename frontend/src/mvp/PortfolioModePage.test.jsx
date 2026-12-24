@@ -623,6 +623,21 @@ it("opens a mixed-case deep link and preserves unrelated URL state through close
   }
 });
 
+it("opens a linked coin that is not held once the portfolio is known", async () => {
+  window.history.replaceState({}, "", "/app/portfolio?focus=META");
+  fetchPortfolioIntel.mockResolvedValue({ holdings: [{ symbol: "AMP", quantity: 1, price_usd: 0.0004 }] });
+  try {
+    renderWithSheet();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("dialog", { name: "META coin sheet" })).toHaveAttribute("data-tab", "coin");
+    fireEvent.click(screen.getByRole("button", { name: "Close sheet" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(window.location.search).toBe("");
+  } finally {
+    window.history.replaceState({}, "", "/");
+  }
+});
+
 it("shows cached age, folds only priced dust and keeps selection separate from focus", async () => {
   fetchPortfolioIntel.mockResolvedValue({
     status: "live", cache: "background", age_seconds: 120,
