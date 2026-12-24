@@ -100,6 +100,31 @@ def test_coin_history_route_no_history(
     assert data["signal_types"] == []
 
 
+def test_coin_history_route_returns_what_has_been_graded(tmp_path, monkeypatch):
+    """Production's setup: graded outcomes, and no matched controls."""
+    store = so_module.SignalOutcomeStore(tmp_path / "outcomes.sqlite")
+    _insert_row(store, "BTC-USD", "Breakout", "up", "CONTINUATION FAVORED", 3, 0)
+    _insert_row(store, "ETH-USD", "Breakout", "up", "CONTINUATION FAVORED", 200, 0)
+    store.observe(
+        [{"id": "live-1", "product_id": "BTC-USD", "primary_state": "Building"}],
+        {"BTC": 100},
+    )
+    monkeypatch.setattr(backend_app, "signal_outcome_store", store)
+
+    data = backend_app.app.test_client().get("/api/coin-history/BTC").get_json()
+
+    # Rows are a minute apart: three share one period, 200 cover two.
+    assert data["coin_graded_periods"] == 1
+    assert data["pending_open_windows"] == 1
+    assert data["market_wide_graded_periods"] == 2
+    assert data["matched_controls_active"] is False
+    assert [
+        (c["state"], c["coin_graded_periods"], c["pending_open_windows"])
+        for c in data["signal_types"]
+    ] == [("Breakout", 1, 0), ("Building", 0, 1)]
+    assert all(c["win_rate"] is None for c in data["signal_types"])
+
+
 def test_coin_history_route_degraded_on_exception(monkeypatch):
     def boom(product_id, **kwargs):
         raise RuntimeError("db exploded")
