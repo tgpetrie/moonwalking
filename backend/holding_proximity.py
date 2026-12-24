@@ -20,7 +20,8 @@ The broke line is always at least 0.75 gap above the stop and the near-stop
 line at most 0.45 gap above it, so the order above always holds.
 
 A message is sent only when the confirmed state changes, never because a
-timer ran out or a distance shrank inside the same state:
+timer ran out or a distance shrank inside the same state. The one exception is
+Stop Hit: :mod:`holding_breach` decides when a breach may message again.
 
 - Stop Hit and Trim Hit confirm on the first tick.
 - Every other state change must be seen on at least two consecutive ticks

@@ -125,13 +125,33 @@ its stop".
 | into Near trim | yes | yes | — |
 | into Trim hit | urgent | yes | yes |
 
-Testing support shows on the page only. Staying in a state never sends
-again: no repeat when 30 minutes pass and no "worse than the last alert"
-re-pings for distance. Re-entering the same state within the cooldown (30 min)
-stays quiet, so chop on a line cannot ping twice.
+Testing support shows on the page only. Staying in a state never sends again,
+and re-entering the same state within the cooldown (30 min) stays quiet, so
+chop on a line cannot ping twice. A stop hit has its own rule.
+
+**When a stop hit sends again** ([holding_breach.py](../backend/holding_breach.py))
+
+The first breach is always sent. After that the coin stays quiet until one of
+these:
+
+| Reason | Rule |
+| --- | --- |
+| Deeper | Price is another 2.5% or one hourly ATR below the last alert's price, whichever is less. Marked "worse than the last alert", and the next one is measured from there. One price step alone never counts unless it is worth 2.5% |
+| Recovered | Price got back to 1.5% above the stop, then breached again |
+| Quiet time over | 45 minutes after the last alert (`MW_WATCH_STOP_COOLDOWN_SECONDS`, 30 to 60 minutes), if the coin breaches again or a breach muted as chop is still on |
+
+A coin that only sits below its stop gets no reminders. An alert that did not
+reach you starts no quiet time. The record is saved (`holding_breach_state`
+table), so a restart does not resend.
+
+Example (LMTS, 2026-12-24): stop $0.0126, and one price step of $0.0001 is
+0.8%. $0.0124, back to $0.0127, then $0.0125 two minutes later is now one
+message, not two. $0.0122 would send a second.
 
 - Stop hit and trim hit confirm on the first tick. So does Near stop on the
-  protective stop, and neither waits for a cooldown, dip digest or alert cap.
+  protective stop, which also skips the cooldown. Neither of that stop's alerts
+  waits for the dip digest or an alert cap, except that "deeper" follow-ups
+  respect the hourly ceiling.
 - Every other change must be seen on at least two consecutive watch ticks
   spanning 12 s (`MW_WATCH_STATE_HOLD_SECONDS`); with the 8 s watch that is
   the third sample, about 16 s.
@@ -235,7 +255,8 @@ alerts on half the move, 0.5 needs twice the move.
 ## Not spammy
 
 - **Cooldown**: after an alert, the same coin and event stay quiet for 30
-  minutes (`MW_WATCH_COOLDOWN_SECONDS`).
+  minutes (`MW_WATCH_COOLDOWN_SECONDS`). Stop hits follow the rule above
+  instead.
 - **Escalation**: inside the cooldown a second message goes out only if things
   got materially worse, meaning the event's severity rose by 50% (deeper below
   the stop, a bigger move, more volume, or about a third closer to the stop).
@@ -320,7 +341,8 @@ in the same chat.
 | `MW_TELEGRAM_OWNER_USER_ID` | unset | Group chats only: the Telegram user id allowed to press Snooze |
 | `MW_WATCH_DIGEST_MIN_COINS` | `3` | Coins in the window that open a dip digest |
 | `MW_WATCH_DIGEST_WINDOW_SECONDS` | `900` | Rolling window for counting dips; the digest closes after this much quiet |
-| `MW_WATCH_COOLDOWN_SECONDS` | `1800` | Quiet time per coin and event |
+| `MW_WATCH_COOLDOWN_SECONDS` | `1800` | Quiet time per coin and event, except stop hits |
+| `MW_WATCH_STOP_COOLDOWN_SECONDS` | `2700` | Quiet time after a stop hit, between `1800` and `3600` |
 | `MW_WATCH_MAX_MINOR_PER_DAY` | `10` | Daily cap for minor alerts |
 | `MW_WATCH_MAX_URGENT_PER_HOUR` | `12` | Hourly ceiling for urgent alerts |
 | `MW_HOLDINGS_BRIEF_NOTIFY_KINDS` | `stop_moved` | Brief changes that message you |
@@ -369,7 +391,8 @@ recorded. Both views use the brief quantity and portfolio denominator.
   starts over. V2 batches upward changes of at least 1% per tick and uses
   one STOP_HIT per breach episode. Both v2 modes freeze the breached floor.
   One continuation is allowed on the first subsequent limit crossing or a
-  further half ATR decline from the hit. Reclaiming the stop by a quarter
+  further half ATR decline from the hit. A live one follows the stop hit rule
+  above. Reclaiming the stop by a quarter
   ATR rearms it. After two consecutive hourly closes below the stop since
   breach, a still-underwater holding starts a new episode with the live
   high-water mark and the lower of support and price minus one ATR.
