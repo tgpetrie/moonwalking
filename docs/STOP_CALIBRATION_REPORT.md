@@ -33,8 +33,9 @@ Large it is $120 instead, when that is closer.
 3. **Current:** 2.5 x the 48h ATR under the high, with the structural stop and the
    loss cap as the live app applies them.
 4. **Profit ratchet:** policy 3 until price has risen 6% and 4 x the 48h ATR within
-   six hours. Then it trails 1.5 x the 14h ATR, tightening to 1.2 x at twice that
-   rise, if that locks in a profit after fees.
+   six hours, enough for the tighter stop to lock in a profit after fees. From then
+   until the sale it trails 1.5 x the 14h ATR, or 1.2 x while the six-hour rise is
+   twice that size.
 5. **Tiered limit buffer:** policy 3, with the limit 0.4% under the stop, 1.5% under
    $250K of 24h volume and 2.0% under $100K.
 
@@ -78,7 +79,7 @@ What it shows:
 3. **The live rule** sits between them. Half its positions were sold within about 11
    hours. Fees are about $21 of its $35 loss at 0.60% a side, so each stop-out
    followed by a re-entry costs that much before price moves at all.
-4. **The profit ratchet** added $0.30 per position, which is noise.
+4. **The profit ratchet** added $0.35 per position, which is noise.
 5. **Tiered buffers** cut stops left unsold after an hour from 7.1% to 1.5%, and
    cost $5.81 per position on average.
 
@@ -109,9 +110,9 @@ Whipsaw rate / median rebound within 24 hours:
 | 1. Deep floor, 18-22% under | 5% / 6.2% | 4% / 6.3% | 4% / 6.1% | 6% / 6.1% |
 | 2. Tight, 1.0 x 14h ATR | 73% / 2.6% | 70% / 2.9% | 73% / 3.2% | 74% / 2.4% |
 | 3. Current, 2.5 x 48h ATR + cap | 40% / 2.8% | 42% / 2.9% | 44% / 3.2% | 39% / 2.6% |
-| 4. Profit ratchet on 3 | 44% / 2.8% | 44% / 2.9% | 47% / 3.2% | 42% / 2.6% |
+| 4. Profit ratchet on 3 | 44% / 2.8% | 45% / 2.9% | 47% / 3.3% | 43% / 2.6% |
 | 5. Tiered limit buffer on 3 | 40% / 2.8% | 42% / 2.9% | 44% / 3.2% | 39% / 2.6% |
-| 4 and 5 together | 44% / 2.8% | 44% / 2.9% | 47% / 3.2% | 42% / 2.6% |
+| 4 and 5 together | 44% / 2.8% | 45% / 2.9% | 47% / 3.3% | 43% / 2.6% |
 | No stop, sold after 7 days | - / - | - / - | - / - | - / - |
 <!-- /lab:tier_whipsaw -->
 
@@ -136,9 +137,9 @@ Dollars per position against the live rule at 0.60% fees, with 95% intervals:
 | --- | ---: | ---: | ---: | ---: |
 | 1. Deep floor, 18-22% under | -$47.37 (-$75.40 to -$8.75) | -$49.98 (-$77.02 to -$11.10) | -$55.62 (-$87.57 to -$16.37) | -$43.62 (-$72.93 to -$3.43) |
 | 2. Tight, 1.0 x 14h ATR | +$5.25 (+$0.61 to +$9.43) | +$5.80 (-$1.38 to +$12.00) | +$4.52 (-$1.62 to +$9.52) | +$5.33 (+$1.36 to +$9.25) |
-| 4. Profit ratchet on 3 | +$0.30 (-$0.35 to +$0.80) | +$0.58 (+$0.13 to +$1.05) | +$0.97 (-$0.23 to +$2.00) | -$0.03 (-$0.97 to +$0.86) |
+| 4. Profit ratchet on 3 | +$0.35 (-$0.31 to +$0.87) | +$0.71 (+$0.23 to +$1.22) | +$1.03 (-$0.19 to +$2.06) | -$0.00 (-$0.94 to +$0.88) |
 | 5. Tiered limit buffer on 3 | -$5.81 (-$6.44 to -$5.06) | +$0.00 (+$0.00 to +$0.00) | +$0.00 (+$0.00 to +$0.00) | -$9.71 (-$10.85 to -$8.44) |
-| 4 and 5 together | -$5.30 (-$5.97 to -$4.68) | +$0.58 (+$0.13 to +$1.05) | +$0.97 (-$0.23 to +$2.00) | -$9.38 (-$10.57 to -$8.03) |
+| 4 and 5 together | -$5.24 (-$5.91 to -$4.62) | +$0.71 (+$0.23 to +$1.22) | +$1.03 (-$0.19 to +$2.06) | -$9.35 (-$10.52 to -$8.02) |
 | No stop, sold after 7 days | -$50.21 (-$81.86 to -$8.66) | -$56.54 (-$89.28 to -$13.08) | -$52.09 (-$89.16 to -$3.69) | -$47.54 (-$77.70 to -$5.97) |
 <!-- /lab:against_current -->
 
@@ -228,9 +229,9 @@ minute candles. Gains are timing value, explained in
 | Tier | Setting | Picked in each fold | Picked on the whole year | Gain out of sample (95% interval) | Gain in the later check | Verdict |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Liquid, over $1M a day | Trail width | 5.0x, 1.0x, 1.0x, 5.0x | 5.0x | +0.06% (-0.24% to +0.43%) | -0.14% (-0.40% to +0.13%) | Keep live setting |
-| Liquid, over $1M a day | Ratchet | 1.5x to 1.2x in all 4 | 1.5x to 1.2x | +0.00% (-0.02% to +0.02%) | +0.02% (-0.00% to +0.05%) | Keep live setting |
+| Liquid, over $1M a day | Ratchet | 1.5x to 1.2x in all 4 | 1.5x to 1.2x | +0.00% (-0.02% to +0.02%) | +0.03% (+0.00% to +0.06%) | Keep live setting |
 | Mid, $250K to $1M | Trail width | 1.0x in all 4 | 1.0x | +0.05% (-0.02% to +0.12%) | -0.01% (-0.23% to +0.15%) | Keep live setting |
-| Mid, $250K to $1M | Ratchet | 1.5x to 1.2x in all 4 | 1.5x to 1.2x | +0.01% (-0.01% to +0.03%) | +0.04% (-0.02% to +0.10%) | Keep live setting |
+| Mid, $250K to $1M | Ratchet | 1.5x to 1.2x in all 4 | 1.5x to 1.2x | +0.01% (-0.01% to +0.03%) | +0.05% (-0.02% to +0.10%) | Keep live setting |
 | Thin, under $250K | Trail width | 2.5x, 1.5x, 5.0x, 5.0x | 5.0x | -0.05% (-0.20% to +0.10%) | -0.10% (-0.18% to -0.02%) | Keep live setting |
 | Thin, under $250K | Ratchet | 1.5x to 1.2x in all 4 | 1.5x to 1.2x | +0.06% (+0.01% to +0.10%) | -0.01% (-0.05% to +0.03%) | Keep live setting |
 <!-- /lab:decisions -->
@@ -253,21 +254,22 @@ Timing value of each width:
   0.05 points of each other in every tier, under $1 on $1,800. 5x won the tuning year
   on liquid and thin coins and was then the worst of all in the check.
 - **The ratchet came closest on thin coins,** passing the first test and failing the
-  second. With six settings tested, one lucky pass is no surprise. Looser and later
-  versions were tried too; the one above won every fold.
+  second. On liquid and mid coins it was the other way round. With six settings
+  tested, one lucky pass is no surprise. Looser and later versions were tried too; the
+  one above won every fold.
 
 Where the ratchet armed (each cell is net at 0.60% / whipsaw / worst giveback):
 
 <!-- lab:armed -->
 | Coins | Positions where it armed | 3. Current, 2.5 x 48h ATR + cap | 4. Profit ratchet on 3 | Difference per position (95% interval) |
 | --- | ---: | ---: | ---: | ---: |
-| All coins | 2,544 (13.7%) | $87 / 42% / $1,836 | $89 / 66% / $1,809 | +$2.19 (-$2.42 to +$6.22) |
-| Liquid, over $1M a day | 408 (11.6%) | $92 / 42% / $1,099 | $97 / 61% / $1,099 | +$5.06 (+$1.06 to +$9.74) |
-| Mid, $250K to $1M | 564 (14.3%) | $83 / 45% / $690 | $90 / 66% / $1,235 | +$6.81 (-$1.55 to +$14.85) |
-| Thin, under $250K | 1,572 (14.1%) | $87 / 42% / $1,836 | $87 / 67% / $1,809 | -$0.21 (-$6.54 to +$6.47) |
+| All coins | 2,544 (13.7%) | $87 / 42% / $1,836 | $90 / 67% / $1,809 | +$2.58 (-$2.09 to +$6.74) |
+| Liquid, over $1M a day | 408 (11.6%) | $92 / 42% / $1,099 | $98 / 62% / $1,099 | +$6.15 (+$1.75 to +$11.47) |
+| Mid, $250K to $1M | 564 (14.3%) | $83 / 45% / $690 | $90 / 66% / $1,235 | +$7.22 (-$1.30 to +$15.10) |
+| Thin, under $250K | 1,572 (14.1%) | $87 / 42% / $1,836 | $87 / 68% / $1,809 | -$0.02 (-$6.27 to +$6.70) |
 <!-- /lab:armed -->
 
-It kept about $5 more on liquid coins, at the price of many more whipsaws. It does no
+It kept about $6 more on liquid coins, at the price of many more whipsaws. It does no
 harm, but it is not worth building on this evidence.
 
 Two more changes, as the gap to the live rule:
@@ -367,13 +369,16 @@ to do. They were built for that, so they are not evidence that a rule pays.
 
 - **Fixed first.** The rules, costs and decision rule were committed in `896e580e`
   before any result on real prices was computed. Added later: the stricter fill
-  model and some table columns. No rule or setting was changed.
-- **Corrected after review.** Timing value first compared each sale with the market
-  at the end of that hour, half an hour too late on average. In a falling market that
-  flattered every stop a little. It now uses the moment of the sale. Timing values
-  fell by about 0.01 points, 0.022 at most. The gains in the decision table moved by
-  less than 0.005, and no pick or verdict changed. The earlier figures are in commit
-  `84f03188`.
+  model and some table columns. No setting was changed.
+- **Two corrections after review.** Each moved the gains in the decision table by less
+  than 0.005 points, and changed no pick or verdict.
+  - Timing value first compared each sale with the market at the end of that hour,
+    half an hour too late on average. In a falling market that flattered every stop a
+    little. It now uses the moment of the sale. Timing values fell by about 0.01
+    points, 0.022 at most. The earlier figures are in commit `84f03188`.
+  - The ratchet first let go once its spike was more than six hours old, and trailed
+    2.5 x the 48h ATR again. It now stays on until the sale. That added $0.05 per
+    position on average. The earlier figures are in commit `3f076acf`.
 - **Two stages.** A year of hourly candles tunes the settings walk-forward: four
   test folds, each tuned only on earlier data, with a two-week gap. The minute
   candles all come later and are used for the check, the policy table and the
@@ -395,8 +400,8 @@ the policies does not change:
 | Execution assumption | 1. Deep floor, 18-22% under | 2. Tight, 1.0 x 14h ATR | 3. Current, 2.5 x 48h ATR + cap | 4. Profit ratchet on 3 |
 | --- | ---: | ---: | ---: | ---: |
 | As modelled | -$82 / 3.9% | -$29 / 8.5% | -$35 / 7.1% | -$34 / 7.4% |
-| First trade is at the stop | -$82 / 3.3% | -$29 / 7.9% | -$34 / 6.6% | -$34 / 6.8% |
-| First trade is at the minute's low | -$82 / 4.0% | -$29 / 8.5% | -$35 / 7.2% | -$34 / 7.4% |
+| First trade is at the stop | -$82 / 3.3% | -$29 / 7.9% | -$34 / 6.6% | -$33 / 6.8% |
+| First trade is at the minute's low | -$82 / 4.0% | -$29 / 8.5% | -$35 / 7.2% | -$34 / 7.5% |
 | Order size costs nothing extra | -$76 / 3.5% | -$27 / 5.9% | -$33 / 5.6% | -$32 / 5.8% |
 | A resting order waits for $1,800 of trades | -$82 / 16.0% | -$31 / 38.9% | -$36 / 32.0% | -$36 / 31.9% |
 <!-- /lab:edges -->

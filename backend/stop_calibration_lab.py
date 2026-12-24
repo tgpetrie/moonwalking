@@ -13,8 +13,9 @@ in force during a candle uses only earlier candles and hours that had closed.
 Two stages. Hourly candles tune the trail walk-forward. Minute candles, all of them
 later, then check the choice, compare the policies and price the limit buffer.
 Every rule and constant was fixed before any outcome was computed. The ``queue``
-fills and some report columns were added after the first full run, and the drift
-control was corrected to judge a sale at its own moment. No rule changed.
+fills and some report columns were added after the first full run. Review then found
+two mistakes: the drift control judged a sale up to an hour late, and an armed ratchet
+let go once its spike was six hours old. Both are corrected. No constant changed.
 """
 
 from __future__ import annotations
@@ -368,7 +369,9 @@ def stop_path(policy, p):
             & (rise >= rise_pct * p.recent_low)
             & (lock >= breakeven)
         )
-        stop = np.where(armed, np.maximum(stop, lock), stop)
+        # Once armed it trails tightly until the sale, however old the spike gets.
+        held = np.logical_or.accumulate(armed, axis=1)
+        stop = np.where(held, np.maximum(stop, lock), stop)
         armed_at = np.where(armed.any(axis=1), armed.argmax(axis=1), never)
     return np.maximum.accumulate(stop, axis=1), armed_at
 

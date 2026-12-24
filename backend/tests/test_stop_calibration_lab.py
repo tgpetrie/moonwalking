@@ -210,6 +210,21 @@ def test_a_stop_never_moves_down(name):
     assert (np.diff(stop, axis=1) >= 0).all()
 
 
+def _seen(prices, low, atr):
+    """What one position knows at each price; ``low`` is the last six hours'."""
+    spot = np.array([prices], dtype=float)
+    return SimpleNamespace(
+        entry=spot[:, 0],
+        horizon=len(prices),
+        spot=spot,
+        peak=np.maximum.accumulate(spot, axis=1),
+        fast=np.full_like(spot, atr),
+        slow=np.full_like(spot, atr),
+        support=np.full_like(spot, 50),
+        recent_low=np.broadcast_to(np.array(low, dtype=float), spot.shape),
+    )
+
+
 @pytest.mark.parametrize(
     "prices, low, atr, lock",
     [
@@ -223,17 +238,7 @@ def test_a_stop_never_moves_down(name):
     ids=["4 ATR up", "6 ATR up", "over 8 ATR", "under 6%", "under 4 ATR", "at a loss"],
 )
 def test_the_ratchet_by_hand(prices, low, atr, lock):
-    spot = np.array([prices], dtype=float)
-    seen = SimpleNamespace(
-        entry=spot[:, 0],
-        horizon=len(prices),
-        spot=spot,
-        peak=np.maximum.accumulate(spot, axis=1),
-        fast=np.full_like(spot, atr),
-        slow=np.full_like(spot, atr),
-        support=np.full_like(spot, 50),
-        recent_low=np.full_like(spot, low),
-    )
+    seen = _seen(prices, low, atr)
     stop, armed_at = lab.stop_path(lab.POLICIES["ratchet"], seen)
     plain, _ = lab.stop_path(lab.POLICIES["current"], seen)
     if lock is None:
@@ -243,6 +248,14 @@ def test_the_ratchet_by_hand(prices, low, atr, lock):
         assert armed_at[0] == 1
         assert stop[0, 1] == pytest.approx(lock)
         assert stop[0, 1] > plain[0, 1]
+
+
+def test_an_armed_ratchet_stays_tight_after_its_spike_has_passed():
+    # 106 arms it, 1.35 ATR under. By 107 the last six hours hold no spike.
+    seen = _seen([100, 106, 107, 109], [100, 100, 106, 107], 1.0)
+    stop, armed_at = lab.stop_path(lab.POLICIES["ratchet"], seen)
+    assert armed_at[0] == 1
+    assert stop[0, 1:] == pytest.approx([104.65, 105.5, 107.5])
 
 
 # --- test positions --------------------------------------------------------
