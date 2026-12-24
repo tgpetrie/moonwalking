@@ -703,6 +703,27 @@ def attach_open_orders(
         )
 
 
+def holding_order_context(holding, snapshot):
+    """Compact downside orders from the last owner read, already grouped by coin."""
+    live = snapshot.get("status") == "live"
+    return {
+        "orders_known": holding.get("orders_known") if live else None,
+        "stop_orders": (
+            [
+                {
+                    k: order.get(k)
+                    for k in ("stop_price", "covered_pct_of_holding", "stop_triggered")
+                }
+                for order in holding.get("open_orders") or []
+                if order.get("protects_downside") or order.get("stop_triggered")
+            ]
+            if live
+            else []
+        ),
+        "orders_as_of": snapshot.get("updated_at"),
+    }
+
+
 class PortfolioService:
     def __init__(
         self,
@@ -833,6 +854,20 @@ class PortfolioService:
             # yet alive and start a second load. start() does not wait for
             # run(), which takes _lock only from the new thread.
             thread.start()
+
+    def cached_orders_for_watch(self):
+        """Never block a price crossing on a Coinbase orders request."""
+        with self._lock:
+            if (
+                not self._cache
+                or time.monotonic() - self._cache_time >= self.stale_ttl_seconds
+            ):
+                return {}
+            return {
+                h["symbol"]: holding_order_context(h, self._cache)
+                for h in self._cache.get("holdings", [])
+                if not h.get("is_cash")
+            }
 
     def held_symbols(self, *, fetch: bool = False) -> set[str]:
         """Non-cash currencies currently held, as base symbols (e.g. {"BTC"}).
@@ -985,6 +1020,8 @@ class PortfolioService:
                     "available_quantity": _float(available),
                     "held_quantity": _float(held),
                     "price_usd": _float(price) if price > 0 else None,
+                    "price_increment": product.get("price_increment")
+                    or product.get("quote_increment"),
                     "market_value_usd": (
                         _float(market_value) if market_value is not None else None
                     ),

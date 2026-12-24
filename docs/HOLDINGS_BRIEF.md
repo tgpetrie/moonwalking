@@ -20,12 +20,37 @@ predict anything**: the formula is recorded forward so it can be judged later,
 but no backtest or live record supports it yet. Alerts are messages only. The
 server never places, prepares or suggests an order.
 
+### The protective stop
+
+Medium and large holdings share one saved stop (`active_stop`,
+[holding_defense.py](../backend/holding_defense.py)). The Protect card, the
+portfolio triage, the brief and the live Telegram watch all read it.
+
+- It trails the highest price seen while held by 2.5 × the average of the last
+  48 completed hourly true ranges, and never by less than 2 × the usual hourly ATR.
+- It is never more than 8% below spot when set or raised. Large holdings also
+  stay within about $120 of loss. This cap wins over the 2 ATR minimum, and the
+  card and the alert say so when it does.
+- It only moves up. Selling the whole position clears it.
+- The support-based stop stays on the page as **Deep structure floor**.
+- If 48 clean hours are missing, an existing stop is held (the cap can still
+  raise it); a new one starts from 3 × hourly ATR.
+
+The numbers are a risk rule, not a tested edge. Small holdings keep the
+support-based stop.
+
 ## Two loops
 
 | Loop | How often | What it does |
 | --- | --- | --- |
 | Brief | every 30 min, on :00 and :30 | Recomputes the level map for every held coin (needs candle history), records it, and shows it on the page. Sends Telegram only when a stop **moved** on a medium or large position. |
 | Watch | every backend price cycle (about 8 s) | Checks each held coin's live price against the latest level map and its own recent moves. Alerts immediately. |
+
+The brief checks for a fresh coin quote before Telegram delivery and shows
+spot and the stop's dollar and percentage distance per coin. When a stop
+is more than 12% below spot, or moved less than 2%, the change stays on the
+page. Tier rules and the daily cap still apply. Stop alerts also show the
+dollars at risk and whether a Coinbase stop order is armed, missing or unknown.
 
 The watch pauses price checks for quotes older than 60 seconds,
 and does nothing until the first brief has run (about 2 minutes after a
@@ -85,7 +110,7 @@ its stop".
 | Move | Large | Medium | Small |
 | --- | --- | --- | --- |
 | into Broke support | urgent | yes | — |
-| into Near stop | urgent | — | — |
+| into Near stop | urgent | yes, on the protective stop | — |
 | into Stop hit | urgent | urgent | urgent |
 | back above support after a break ("support held") | yes | — | — |
 | into Near trim | yes | yes | — |
@@ -96,7 +121,8 @@ again: no repeat when 30 minutes pass and no "worse than the last alert"
 re-pings for distance. Re-entering the same state within the cooldown (30 min)
 stays quiet, so chop on a line cannot ping twice.
 
-- Stop hit and trim hit confirm on the first tick.
+- Stop hit and trim hit confirm on the first tick. So does Near stop on the
+  protective stop, and neither waits for a cooldown, dip digest or alert cap.
 - Every other change must be seen on at least two consecutive watch ticks
   spanning 12 s (`MW_WATCH_STATE_HOLD_SECONDS`); with the 8 s watch that is
   the third sample, about 16 s.

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolvePosture } from "./postureResolver.js";
 import LevelPlaybook from "./LevelPlaybook.jsx";
 import { buildPlaybook, paperPlanFrom } from "./levelPlaybook.js";
 
@@ -41,6 +42,42 @@ describe("buildPlaybook", () => {
     const { protect } = build(amp({ briefEntry: null, risk_levels: { support: 0.0004346, resistance: 0.0004818, atr: 0.00000491 } }));
     expect(protect).toMatchObject({ estimated: true, trigger: 0.0004297, limitFromFeed: false });
     expect(protect.limit).toBeLessThan(protect.trigger);
+  });
+
+  const zec = {
+    symbol: "ZEC", quantity: 2.19, price_usd: 730.66, tier: "large",
+    risk_levels: { stop: 575.0986, trim: 844.44 },
+    briefEntry: { active_stop: 680.70, deep_structure_floor: 575.0986, stop_limit: 679.33 },
+  };
+  const zecRules = { price_increment: "0.01", base_increment: "0.000001" };
+
+  it("renders the watched trigger and full-position risk and saves the same paper trigger", () => {
+    render(<LevelPlaybook holding={{ ...zec, ...zecRules }} owner="alpha" />);
+    const card = screen.getByRole("region", { name: "Protect / stop at" });
+    fireEvent.click(screen.getByRole("button", { name: "100%" }));
+    expect(card).toHaveTextContent("$680.70");
+    expect(card).toHaveTextContent("Deep structure floor$575.10");
+    expect(card).toHaveTextContent("Value at risk$109.41");
+    const book = buildPlaybook({ holding: zec, rules: zecRules });
+    expect(paperPlanFrom(book, { slicePct: 25, assumptions: {} }).stop_trigger_price).toBe(680.70);
+  });
+
+  it("flags a capped stop and hides a floor that is the stop itself", () => {
+    const briefEntry = { ...zec.briefEntry, deep_structure_floor: 680.70, risk_capped: true };
+    render(<LevelPlaybook holding={{ ...zec, ...zecRules, briefEntry }} owner="alpha" />);
+    const card = screen.getByRole("region", { name: "Protect / stop at" });
+    expect(card).toHaveTextContent("Loss cap is tighter than 2 hourly ATR");
+    expect(card).not.toHaveTextContent("Deep structure floor");
+  });
+
+  it("uses the watched trigger in triage for unprotected and armed positions", () => {
+    const near = { ...zec, price_usd: 685, orders_known: true, open_orders: [] };
+    expect(resolvePosture(near)).toMatchObject({ posture: "SET_STOP" });
+    const armed = { ...near, open_orders: [{ side: "SELL", protects_downside: true, stop_price: 680.70, covered_pct_of_holding: 100 }] };
+    expect(resolvePosture(armed)).toMatchObject({ posture: "STOP_ARMED" });
+    const crossed = buildPlaybook({ holding: { ...zec, price_usd: 679 }, rules: zecRules });
+    expect(crossed.protect).toMatchObject({ trigger: 680.70, breached: true });
+    expect(paperPlanFrom(crossed, { slicePct: 25, assumptions: {} })).toBeNull();
   });
 
   it("puts the whole slice at risk below the stop and will not save that plan", () => {

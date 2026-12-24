@@ -27,7 +27,7 @@ export function normalizeRiskLevels(holding) {
   );
   return {
     price,
-    stop: numberOrNull(levels.stop ?? levels.stop_price),
+    stop: numberOrNull(holding?.briefEntry?.active_stop ?? levels.stop ?? levels.stop_price),
     trim: numberOrNull(levels.trim ?? levels.trim_price ?? levels.resistance),
     entry: numberOrNull(holding?.average_entry_price ?? holding?.cost_basis?.average_price),
     supportLow: supportLow === null ? null : Math.min(supportLow, supportHigh ?? supportLow),

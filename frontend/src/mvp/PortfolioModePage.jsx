@@ -657,7 +657,7 @@ export default function PortfolioModePage({ owner }) {
       levels_stale_as_of: row?.available && row?.stale ? row.as_of ?? null : undefined,
       risk_levels: row?.available ? {
         ...levels,
-        stop: row.stop_trigger ?? levels.stop, trim: row.first_trim ?? levels.trim,
+        stop: row.active_stop ?? row.stop_trigger ?? levels.stop, trim: row.first_trim ?? levels.trim,
         support_low: row.support_low ?? levels.support_low, support_high: row.support_high ?? levels.support_high,
         hourly_atr: row.atr ?? levels.hourly_atr, support_touches: row.support_touches ?? levels.support_touches,
       } : levels,

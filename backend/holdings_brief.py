@@ -28,6 +28,8 @@ import sqlite3
 from collections import deque
 import threading
 import time
+from contextlib import closing
+import holding_defense
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -35,6 +37,8 @@ DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "holdings_brief.sql
 DEFAULT_INTERVAL_SECONDS = 1800
 DEFAULT_NEAR_PCT = 2.0
 DEFAULT_MOVE_PCT = 1.0
+DISTANT_STOP_PCT = 12.0
+DISTANT_RATCHET_MIN_MOVE_PCT = 2.0
 DEFAULT_MAX_PER_DAY = 6
 DEFAULT_CARRY_MAX_SECONDS = 7200
 MESSAGE_MAX_CHARS = 3500
@@ -215,6 +219,12 @@ def entries_from_rows(
                 "tier": position_tier(value, share),
                 "on_watchlist": symbol in watched,
                 "stop_trigger": stop_trigger,
+                "hourly_atr": _number(structure.get("atr")),
+                "atr_48h": _number(structure.get("atr_48h")),
+                "price_increment": row.get("price_increment"),
+                "orders_known": row.get("orders_known"),
+                "stop_orders": row.get("stop_orders") or [],
+                "orders_as_of": row.get("orders_as_of"),
                 "stop_limit": _number(stop.get("limit_price")) if available else None,
                 "stop_distance_pct": _pct_from(price, stop_trigger),
                 "first_trim": first_trim,
@@ -367,6 +377,9 @@ def carry_forward(
                     "value_usd": entry.get("value_usd"),
                     "share_pct": entry.get("share_pct"),
                     "tier": entry.get("tier"),
+                    "orders_known": entry.get("orders_known"),
+                    "stop_orders": entry.get("stop_orders") or [],
+                    "orders_as_of": entry.get("orders_as_of"),
                     "on_watchlist": entry.get("on_watchlist"),
                 }
             )
@@ -377,6 +390,8 @@ def carry_forward(
 
 LEVEL_FIELDS = (
     "stop_trigger",
+    "active_stop",
+    "deep_structure_floor",
     "stop_limit",
     "stop_distance_pct",
     "first_trim",
@@ -431,6 +446,50 @@ def fmt_usd(value: float | None) -> str:
     return f"${value:,.0f}"
 
 
+def risk_text(entry, spot, stop):
+    qty = entry.get("quantity")
+    gap = spot - stop if spot > stop else spot
+    risk = (
+        f"~{fmt_usd(gap * qty)} at risk"
+        if qty is not None
+        else "position risk unavailable"
+    )
+    text = f"Spot ${fmt_price(spot)} · Protect Stop ${fmt_price(stop)} ({(stop - spot) / spot:+.2%} · {risk})"
+    if spot <= stop:
+        text += " · trigger reached, remaining position exposed"
+    if holding_defense.risk_capped(entry, spot):
+        text += "\nRisk ceiling inside 2 hourly ATR"
+    orders = [o for o in entry.get("stop_orders") or [] if o.get("stop_price")]
+    armed = [
+        o for o in orders if not o.get("stop_triggered") and o["stop_price"] < spot
+    ]
+    if armed:
+        status = "Coinbase open stop armed: " + ", ".join(
+            f"${fmt_price(o['stop_price'])} ({o.get('covered_pct_of_holding') or 0:.0f}% coverage)"
+            for o in armed
+        )
+    elif orders:
+        status = "Coinbase stop trigger reached · check fill"
+    elif entry.get("orders_known") is True:
+        status = "UNPROTECTED — no Coinbase stop order"
+    else:
+        status = "Coinbase stop order status unknown"
+    from portfolio_risk import timestamp
+
+    stamp = timestamp(entry.get("orders_as_of"))
+    if stamp:
+        status += time.strftime(" (checked %H:%M UTC)", time.gmtime(stamp))
+    return text + "\n" + status
+
+
+def notify_stop_move(prior, stop, spot):
+    move = abs(stop - prior) / prior * 100
+    return stop >= spot * (1 - DISTANT_STOP_PCT / 100) and (
+        move >= DISTANT_RATCHET_MIN_MOVE_PCT
+        or math.isclose(move, DISTANT_RATCHET_MIN_MOVE_PCT)
+    )
+
+
 def describe_change(change: dict[str, Any]) -> str:
     """Plain text, for the page."""
     kind = change["kind"]
@@ -477,7 +536,10 @@ def brief_message(changes: list[dict[str, Any]], limit: int = MESSAGE_MAX_CHARS)
         size = ""
         if entry.get("value_usd") is not None:
             size = f"\n   {str(entry.get('tier') or '').capitalize()} position · {fmt_usd(entry.get('value_usd'))}"
-        line = "• " + html.escape(describe_change(change)) + html.escape(size)
+        spot = change.get("spot")
+        stop = entry.get("stop_trigger")
+        context = "\n   " + risk_text(entry, spot, stop) if spot and stop else ""
+        line = "• " + html.escape(describe_change(change) + context + size)
         remaining = len(changes) - index - 1
         more = f"\n…and {remaining} more on the page" if remaining else ""
         if (
@@ -608,8 +670,9 @@ class HoldingsBriefStore:
         *,
         now: float,
         meta: dict[str, Any] | None = None,
+        transaction=None,
     ) -> int:
-        conn = self._connect()
+        conn = transaction or self._connect()
         try:
             cur = conn.execute(
                 "INSERT INTO holdings_brief_snapshots "
@@ -621,10 +684,12 @@ class HoldingsBriefStore:
                     json.dumps(meta or {}),
                 ),
             )
-            conn.commit()
+            if transaction is None:
+                conn.commit()
             return int(cur.lastrowid)
         finally:
-            conn.close()
+            if transaction is None:
+                conn.close()
 
     def set_delivery(
         self, snapshot_id: int, delivery: str, *, now: float | None
@@ -749,29 +814,66 @@ def run_cycle(
     now: float | None = None,
     total_usd: float | None = None,
     watchlist: Iterable[str] = (),
+    live_prices: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Record one snapshot from risk-board rows and deliver its level moves."""
     now = float(now if now is not None else time.time())
     entries = entries_from_rows(rows, total_usd=total_usd, watchlist=watchlist)
     for entry in entries:
         entry["as_of"] = int(now)
-    latest = store.latest()
-    previous = latest["entries"] if latest else None
-    entries = carry_forward(previous, entries, now=now)
-    changes = detect_changes(previous, entries)
-    snapshot_id = store.record(
-        entries, changes, now=now, meta={"portfolio_total_usd": _number(total_usd)}
-    )
+    with closing(store._connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        latest = db.execute(
+            "SELECT created_ts,entries_json FROM holdings_brief_snapshots ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if latest and latest["created_ts"] > now:
+            return {"skipped": "superseded"}
+        previous = json.loads(latest["entries_json"]) if latest else None
+        entries = carry_forward(previous, entries, now=now)
+        held = {e["symbol"] for e in entries}
+        for (s,) in db.execute("SELECT symbol FROM holding_defense_state").fetchall():
+            if s not in held:
+                db.execute("DELETE FROM holding_defense_state WHERE symbol=?", (s,))
+        entries = [
+            holding_defense.advance(
+                db,
+                e,
+                live_prices.get(e["symbol"]) if live_prices is not None else e["price"],
+            )
+            for e in entries
+        ]
+        changes = detect_changes(previous, entries)
+        snapshot_id = store.record(
+            entries,
+            changes,
+            now=now,
+            meta={"portfolio_total_usd": _number(total_usd)},
+            transaction=db,
+        )
     delivery = "none"
     delivered_ts = None
     kinds = notify_kinds()
-    if os.getenv("SELL_LEVELS_MODE") == "v2":
-        kinds = kinds - {"stop_moved"}
-    to_send = [
-        c
-        for c in changes
-        if c["kind"] in kinds and (c.get("entry") or {}).get("tier") in NOTIFY_TIERS
-    ]
+    to_send = []
+    for change in changes:
+        entry = change.get("entry") or {}
+        if change["kind"] not in kinds or entry.get("tier") not in NOTIFY_TIERS:
+            continue
+        spot = _number(
+            live_prices.get(change["symbol"])
+            if live_prices is not None
+            else entry.get("price")
+        )
+        stop = entry.get("stop_trigger")
+        if not spot or spot <= 0:
+            continue
+        if change["kind"] == "stop_moved":
+            if os.getenv("SELL_LEVELS_MODE") == "v2" and not entry.get(
+                "deep_structure_floor"
+            ):
+                continue
+            if not notify_stop_move(change["from"], stop, spot):
+                continue
+        to_send.append({**change, "spot": spot})
     if changes and not to_send:
         delivery = "page_only"
         store.set_delivery(snapshot_id, delivery, now=None)

@@ -58,11 +58,15 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
   const protect = (() => {
     const level = facts.stop ?? facts.derivedStop;
     if (level === null) return { unavailable: "No stop level yet: support or ATR is missing." };
-    const trigger = round(level, tick, Decimal.ROUND_HALF_UP);
-    const onFile = facts.stop === null ? null : positive(holding?.briefEntry?.stop_limit);
+    const entry = holding?.briefEntry;
+    const floor = positive(entry?.deep_structure_floor);
+    // The published defense is already tick-aligned by the backend.
+    const trigger = floor ? level : round(level, tick, Decimal.ROUND_HALF_UP);
+    const onFile = facts.stop === null ? null : positive(entry?.stop_limit);
     const limitFromFeed = onFile !== null && onFile < level;
     const limit = round(limitFromFeed ? onFile : level * (1 - STOP_LIMIT_GAP_PCT / 100), tick, Decimal.ROUND_DOWN);
-    const result = { trigger, limit, limitFromFeed, estimated: facts.stop === null, distancePct: distance(price, level) };
+    const result = { trigger, limit, limitFromFeed, estimated: facts.stop === null, distancePct: distance(price, level),
+      defended: floor !== null, capped: Boolean(entry?.risk_capped), structural: floor !== null && floor < level ? floor : null };
     if (!(slice > 0)) return { ...result, unavailable: tooSmall };
     const breached = price !== null && price <= level;
     const share = (units * slicePct) / 100;

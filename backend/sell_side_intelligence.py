@@ -293,6 +293,7 @@ def build_sell_plan(
             "why": "This zone brackets recent support with a small ATR buffer; require a hold or reclaim instead of treating it as an automatic buy.",
         },
         "market_structure": {
+            "atr_48h": source_levels.get("atr_48h"),
             "support": rounded_support,
             "resistance": _round_price(resistance) if resistance else None,
             "atr": _round_price(atr),

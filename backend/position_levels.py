@@ -37,9 +37,13 @@ def _to_rows(
             )
         except (TypeError, ValueError):
             continue
-        if (not all(math.isfinite(v) for v in (ts, low, high, open_, close, volume))
-                or low <= 0 or volume < 0 or ts < 0
-                or not low <= min(open_, close) <= max(open_, close) <= high):
+        if (
+            not all(math.isfinite(v) for v in (ts, low, high, open_, close, volume))
+            or low <= 0
+            or volume < 0
+            or ts < 0
+            or not low <= min(open_, close) <= max(open_, close) <= high
+        ):
             continue
         rows.append((ts, low, high, open_, close, volume))
     # Ascending by timestamp so true-range sequencing is correct.
@@ -82,6 +86,7 @@ def compute_levels(
     *,
     granularity_seconds: int = 3600,
     include_candles: bool = False,
+    as_of: float | None = None,
 ) -> dict[str, Any] | None:
     """Derive descriptive levels + behavior from OHLC candles.
 
@@ -115,6 +120,17 @@ def compute_levels(
         range_position = 50.0
 
     atr = _atr(rows)
+    # Use complete consecutive hourly ranges for the slower holdings trail.
+    cutoff = rows[-1][0] if as_of is None else as_of
+    closed = [r for r in rows if r[0] + 3600 <= cutoff][-49:]
+    atr_48h = None
+    if (
+        granularity_seconds == 3600
+        and len(closed) == 49
+        and all(b[0] - a[0] == 3600 for a, b in zip(closed, closed[1:]))
+        and cutoff - closed[-1][0] < 7200
+    ):
+        atr_48h = _atr(closed, 48)
     band_low = band_high = volatility_pct = None
     if atr is not None and atr > 0:
         band_low = max(0.0, price - atr)
@@ -144,6 +160,7 @@ def compute_levels(
         "support": _r(support),
         "resistance": _r(resistance),
         "atr": _r(atr),
+        "atr_48h": _r(atr_48h),
         "band_low": _r(band_low),
         "band_high": _r(band_high),
         "range_position_pct": round(range_position, 1),
