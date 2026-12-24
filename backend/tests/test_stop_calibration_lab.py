@@ -150,11 +150,10 @@ def test_current_policy_is_the_live_rule_step_by_step(missing):
         assert stops[0, hour] == pytest.approx(live["active_stop"], rel=1e-9), hour
 
 
-def test_buffers_match_the_live_limit():
+def test_live_buffers_are_the_ones_the_study_measured():
+    # Pinned, not read from the app: its rule can move on, these results can't.
     volumes = np.array([50_000.0, 249_999.0, 250_000.0, 5e6])
-    lab_limit = 100 * (1 - lab.buffer_for("live", volumes))
-    live = [holding_defense.stop_limit(100.0, volume) for volume in volumes]
-    assert lab_limit == pytest.approx(live)
+    assert lab.buffer_for("live", volumes).tolist() == [0.015, 0.015, 0.004, 0.004]
     tiered = lab.buffer_for("tiered", np.array([50_000.0, 150_000.0, 250_000.0]))
     assert tiered.tolist() == [0.02, 0.015, 0.004]
 

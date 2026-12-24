@@ -486,7 +486,8 @@ def replay(p, policy, fills):
 
 # --- one product -----------------------------------------------------------
 
-# "live" is the limit the app ships today: 0.4%, or 1.5% under $250K a day.
+# "live" is the limit the app shipped when the study ran: 0.4%, or 1.5% under
+# $250K a day.
 HOURLY_FILLS = {"live": Fill(buffer=1.0, wick=0.0)}  # hours cannot price a limit
 BOTH = {"flat": Fill(), "live": Fill("live")}
 # How each buffer is priced: the central case, its two extremes, and "queue", a
