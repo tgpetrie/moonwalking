@@ -5,6 +5,7 @@ import { relativeStrengthContext } from "./portfolioDeepDive.js";
 import { money, percent, unitPrice } from "./portfolioFormat.js";
 import { hasOwnLevels, positionWithPlan } from "./positionLevels.js";
 import { levelPrice, orderAction, postureFacts, resolvePosture } from "./postureResolver.js";
+import { noPairText, passedNote, stopFor } from "./stopGuard.js";
 import "../styles/position-playbook.css";
 
 function BenchmarkCompare({ symbol }) {
@@ -40,10 +41,13 @@ export default function PositionPlaybook({ position, plan }) {
   const entry = position.briefEntry;
   const stop = facts.stop ?? facts.derivedStop;
   const estimated = facts.stop === null && stop !== null;
+  const guard = stopFor(holding);
+  const passed = passedNote(guard);
   const gap = facts.priceTrusted && stop > 0 ? (facts.price / stop - 1) * 100 : null;
   const strip = [
     ["Price", unitPrice(facts.price)],
-    [estimated ? "Estimated stop" : "Stop", unitPrice(stop)],
+    passed ? ["New stop under price", guard.pair ? unitPrice(guard.pair.trigger) : noPairText(guard)]
+      : [estimated ? "Estimated stop" : "Stop", unitPrice(stop)],
     ["Support zone", facts.supportLow === null ? "Unavailable" : `${unitPrice(facts.supportLow)} – ${unitPrice(facts.supportHigh)}`],
     ["Trim target", unitPrice(facts.trim)],
     ["Typical swing (ATR)", unitPrice(facts.atr)],
@@ -53,8 +57,8 @@ export default function PositionPlaybook({ position, plan }) {
   return (
     <section className="position-playbook" aria-label={`${position.symbol} position playbook`}>
       <div className="position-playbook__lead">
-        <strong>{gap === null ? "Stop distance unavailable"
-          : `Price ${Math.abs(gap).toFixed(1)}% ${gap < 0 ? "below" : "above"} ${estimated ? "estimated stop" : "stop"}`}</strong>
+        <strong>{passed || (gap === null ? "Stop distance unavailable"
+          : `Price ${Math.abs(gap).toFixed(1)}% ${gap < 0 ? "below" : "above"} ${estimated ? "estimated stop" : "stop"}`)}</strong>
         <span>Position {position.market_value_usd == null ? "unpriced" : money(position.market_value_usd)}
           {position.allocation_pct != null ? ` · ${percent(position.allocation_pct)} of portfolio` : ""}</span>
         {facts.price !== null && !facts.priceTrusted ? <span>The price needs a check, so distances are hidden until it refreshes.</span> : null}

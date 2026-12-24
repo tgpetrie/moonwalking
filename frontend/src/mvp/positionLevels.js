@@ -1,5 +1,5 @@
 import { postureFacts } from "./postureResolver.js";
-import { limitUnder } from "./stopLimit.js";
+import { noPairText, passedNote, stopFor } from "./stopGuard.js";
 
 // A held coin's sheet shows the levels its table row shows. Both read
 // postureFacts(), so stop, support, trim and ATR cannot disagree.
@@ -30,7 +30,9 @@ export function riskLevelsForPosition(data, position) {
   if (!hasOwnLevels(position)) return data;
   const facts = postureFacts(position);
   const plan = data?.plan || {};
-  const stop = facts.stop ?? facts.derivedStop;
+  // The playbook's own guard, so no tab can show a stop at or above the price.
+  const guard = stopFor(position);
+  const { pair } = guard;
   const price = facts.price ?? plan.current_price ?? null;
   const reward = facts.trim !== null && price !== null && facts.trim > price ? facts.trim - price : null;
   return {
@@ -43,12 +45,14 @@ export function riskLevelsForPosition(data, position) {
       from_position: true,
       stop: {
         ...plan.stop,
-        trigger_price: stop, limit_price: stop === null ? null
-          : limitUnder(stop, { volumeUsd: position.volume_24h_usd, step: position.price_increment }),
-        distance_pct: pct(price, stop), invalidation_price: facts.supportLow,
+        trigger_price: pair?.trigger ?? null, limit_price: pair?.limit ?? null,
+        passed_price: guard.state === "passed" ? guard.level : null,
+        note: passedNote(guard) ?? (guard.state === "none" || pair ? null : `${noPairText(guard)}.`),
+        distance_pct: pct(price, pair?.trigger ?? null), invalidation_price: facts.supportLow,
         why: [
           facts.supportLow === null ? null : `Your portfolio row puts support at ${facts.supportLow}.`,
-          stop === null ? "No stop level is on file for this holding."
+          guard.state === "none" ? "No stop level is on file for this holding."
+            : guard.state === "passed" ? [passedNote(guard), pair && `It comes from: ${pair.basis}.`].filter(Boolean).join(" ")
             : facts.stop === null ? "No stop is on file, so this is an estimate: support minus one ATR."
               : "This is the same stop your portfolio row and Position Playbook use.",
         ].filter(Boolean),

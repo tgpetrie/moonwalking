@@ -29,6 +29,7 @@ from collections import deque
 import threading
 import time
 from contextlib import closing
+from decimal import Decimal
 import holding_defense
 from pathlib import Path
 from typing import Any, Iterable
@@ -467,6 +468,11 @@ def fmt_price(value: float | None) -> str:
     return f"{value:.8f}".rstrip("0")
 
 
+def level_price(value: float) -> str:
+    """A level with enough digits to place it, and to tell a stop from its limit."""
+    return fmt_price(value) if value >= 100 else f"{Decimal(f'{value:.5g}'):f}"
+
+
 def fmt_usd(value: float | None) -> str:
     if value is None:
         return "$?"
@@ -481,9 +487,19 @@ def risk_text(entry, spot, stop):
         if qty is not None
         else "position risk unavailable"
     )
-    text = f"Spot ${fmt_price(spot)} · Protect Stop ${fmt_price(stop)} ({(stop - spot) / spot:+.2%} · {risk})"
     if spot <= stop:
-        text += " · trigger reached, remaining position exposed"
+        # Never print a passed level as a stop to place: Coinbase would refuse it.
+        text = (
+            f"Spot ${level_price(spot)} · Stop already breached (${level_price(stop)} passed)"
+            f" · remaining position exposed, {risk}"
+        )
+        fresh = holding_defense.next_stop(entry, spot)
+        if fresh:
+            text += "\nNew stop under spot ${} / limit ${}".format(
+                *map(level_price, fresh)
+            )
+    else:
+        text = f"Spot ${fmt_price(spot)} · Protect Stop ${fmt_price(stop)} ({(stop - spot) / spot:+.2%} · {risk})"
     if holding_defense.risk_capped(entry, spot):
         text += "\nRisk ceiling inside 2 hourly ATR"
     orders = [o for o in entry.get("stop_orders") or [] if o.get("stop_price")]

@@ -1026,6 +1026,7 @@ export function RiskLevelsPanel({ data, loading, error, compact = false, onOpen,
           </div>
           <button type="button" className="risk-levels-compact__open" onClick={onOpen}>Open risk levels</button>
         </div>
+        {stop.note ? <p className="risk-levels-compact__warning">{stop.note}</p> : null}
         {warning ? (
           <p className="risk-levels-compact__warning"><strong>{topSignal.label}.</strong> {topSignal.action}</p>
         ) : null}
@@ -1080,6 +1081,7 @@ export function RiskLevelsPanel({ data, loading, error, compact = false, onOpen,
         <article>
           <h3>Why the stop goes there</h3>
           <ul>{(stop.why || []).map((reason) => <li key={reason}>{reason}</li>)}</ul>
+          {stop.note ? <div className="risk-levels-warning">{stop.note}</div> : null}
           <div className="risk-levels-warning">{stop.execution_warning}</div>
         </article>
         <article>

@@ -35,6 +35,9 @@ export function levelPrice(value) {
     : { maximumSignificantDigits: 5 })}`;
 }
 
+/** How every view names a stop that price has already fallen through. */
+export const breachedLabel = (level) => `Stop already breached (${levelPrice(level)} passed)`;
+
 const gapPct = (from, to) => `${Math.abs(((to - from) / from) * 100).toFixed(1)}%`;
 
 /**
@@ -94,7 +97,7 @@ export function postureFacts(holding) {
 
 // Only levels still ahead of price are something to watch for.
 function tripwireFor({ price, stop, trim }) {
-  if (stop !== null && price <= stop) return `Stop level ${levelPrice(stop)}`;
+  if (stop !== null && price <= stop) return breachedLabel(stop);
   const parts = [];
   if (stop !== null) parts.push(`< ${levelPrice(stop)} stop`);
   if (trim !== null && price < trim) parts.push(`> ${levelPrice(trim)} trim`);

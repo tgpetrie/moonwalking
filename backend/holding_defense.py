@@ -1,7 +1,7 @@
 """The held position's published trigger, shared by the brief, watch and portfolio."""
 
 from contextlib import closing
-from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+from decimal import Context, Decimal, ROUND_CEILING, ROUND_FLOOR
 
 
 MAX_DISTANCE = 0.08
@@ -54,6 +54,49 @@ def risk_capped(entry, spot):
         return False
     tier = position_tier(qty * spot, entry.get("share_pct"))
     return tier != "small" and loss_ceiling(spot, qty, tier) < 2 * atr
+
+
+def next_stop(entry, spot):
+    """(trigger, limit) under spot once price has passed the saved stop, else None.
+
+    The saved stop never moves down, and Coinbase refuses a sell stop at or above
+    the price, so a passed level cannot be placed. This is the stop a position
+    opened at spot would get. frontend/src/mvp/stopGuard.js applies the same rule.
+    """
+    # Without this key the entry is too old, or too thin, to match the app's level.
+    if "atr_48h" not in entry or not spot or spot <= 0:
+        return None
+    price = Decimal(str(spot))
+    fast = Decimal(str(entry.get("hourly_atr") or entry.get("atr") or 0))
+    slow = Decimal(str(entry.get("atr_48h") or 0))
+    floor = Decimal(str(entry.get("deep_structure_floor") or 0))
+    anchors = []
+    if fast > 0:
+        room = max(2 * fast, slow * Decimal("2.5")) if slow > 0 else 3 * fast
+        anchors.append(price - room)
+    # An ordinary hour would hit a floor closer than one hourly ATR.
+    if 0 < floor < price and price - fast >= floor:
+        anchors.append(floor)
+    if not anchors:
+        return None
+    from holdings_brief import position_tier
+
+    qty = entry.get("quantity") or 0
+    tier = entry.get("tier") or position_tier(qty * spot, entry.get("share_pct"))
+    cap = price * Decimal(str(MAX_DISTANCE))
+    if tier == "large" and qty > 0:
+        cap = min(cap, Decimal(str(MAX_LARGE_RISK_USD)) / Decimal(str(qty)))
+    step = entry.get("price_increment")
+    tick = Decimal(str(step)) if step else Decimal(0)
+    gap = max(tick, price * Decimal(str(LIMIT_BUFFER)))
+    level = min(max(*anchors, price - cap), price - gap)
+    if tick > 0:
+        trigger = (level / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
+    else:
+        trigger = Context(prec=6, rounding=ROUND_FLOOR).plus(level)
+    if trigger <= 0:
+        return None
+    return float(trigger), stop_limit(trigger, entry.get("volume_24h_usd"), step)
 
 
 def project(entry, state):

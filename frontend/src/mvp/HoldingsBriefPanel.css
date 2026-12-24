@@ -76,6 +76,15 @@
   opacity: 0.6;
 }
 
+.mw-holdings-brief__passed {
+  display: block;
+  max-width: 24ch;
+  margin-left: auto;
+  font-size: 0.7rem;
+  white-space: normal;
+  color: var(--danger, #ff6b6b);
+}
+
 .mw-holdings-brief__unavailable {
   text-align: left !important;
   white-space: normal !important;
