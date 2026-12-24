@@ -3,6 +3,11 @@
 import sqlite3
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS holding_defense_state (
+    symbol TEXT PRIMARY KEY,
+    peak REAL NOT NULL,
+    stop REAL NOT NULL
+){strict};
 CREATE TABLE IF NOT EXISTS holding_level_state (
     symbol TEXT PRIMARY KEY,
     product_id TEXT NOT NULL,

@@ -80,7 +80,7 @@ def test_owner_sees_pending_then_latest_snapshot(api, monkeypatch):
         {"kind": "removed", "symbol": "ETH", "text": "ETH no longer held"}
     ]
     assert payload["recent_alerts"] == []
-    assert payload["watch"]["tiers"]["large_usd"] == 5000
+    assert payload["watch"]["tiers"]["large_usd"] == 1000
     assert payload["methodology"]["outcome_validated"] is False
     assert payload["freshness"]["brief_stale"] is False
 

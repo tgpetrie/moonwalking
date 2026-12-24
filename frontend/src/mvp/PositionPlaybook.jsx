@@ -61,7 +61,7 @@ export default function PositionPlaybook({ position, plan }) {
       </div>
       <dl className="position-playbook__levels">{strip.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
       <LevelPlaybook holding={holding} owner={position.owner} />
-      {entry?.v2_ratchet_stop != null ? (
+      {entry?.v2_ratchet_stop != null && !entry.deep_structure_floor ? (
         <details>
           <summary>Active {entry.active_mode === "v2" ? "v2" : "v1"} · Compare stops</summary>
           <p>v1 {unitPrice(entry.v1_calc_stop)} · v2 {unitPrice(entry.v2_ratchet_stop)}</p>

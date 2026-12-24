@@ -1,0 +1,94 @@
+import pytest
+
+import holding_levels
+import holdings_brief as brief
+import holdings_watch as watch
+from position_levels import compute_levels
+from sell_side_intelligence import build_sell_plan
+
+
+class Sender:
+    def __init__(self):
+        self.messages = []
+
+    def configured(self):
+        return True
+
+    def send_html(self, message):
+        self.messages.append(message)
+        return True, "sent"
+
+
+def zec_row(price=730.66, qty=2.19):
+    plan = build_sell_plan(product_id="ZEC-USD", current_price=price, levels={
+        "support": 587.30, "resistance": 844.44, "atr": 12.20142857, "atr_48h": 19.98625,
+        "volatility_pct": 1.67,
+    })
+    return dict(symbol="ZEC", quantity=qty, price_usd=price, price_increment="0.01",
+                plan=plan, orders_known=True, stop_orders=[])
+
+
+@pytest.mark.parametrize("mode", ["v1", "shadow", "v2"])
+def test_persisted_zec_defense_is_live_in_every_mode(tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("SELL_LEVELS_MODE", mode)
+    monkeypatch.setenv("MW_WATCH_PROXIMITY_MODE", "state")
+    monkeypatch.setattr(watch.feed, "history", lambda s, now: ((587.3,844.44,12.2,1,0), None))
+    path = tmp_path / "brief.db"
+    store = brief.HoldingsBriefStore(path)
+    sender = Sender()
+    def snapshot(t, rows):
+        return brief.run_cycle(store=store, rows=rows, sender=sender, now=t, total_usd=20_000)
+    def tick(t, price):
+        return watch.HoldingsWatcher().tick(store=store, sender=sender, prices={"ZEC":price}, prices_ts=t, now=t)
+    def published():
+        return holding_levels.rows(store, store.latest()["entries"])[0]
+
+    snapshot(1000, [zec_row()])
+    assert published()["active_stop"] == 680.70
+    assert published()["deep_structure_floor"] == 575.0986
+    tick(1001,730.66)
+    tick(1009,690)
+    assert any("above its stop" in s and "Spot $690.00 · Protect Stop $680.70 (-1.35% · ~$20 at risk)" in s and "UNPROTECTED — no Coinbase stop order" in s for s in sender.messages)
+    tick(1017,679)
+    assert any("at or below its stop" in s and "Spot $679.00 · Protect Stop $680.70" in s for s in sender.messages)
+    assert published()["stop_trigger"] == 680.70
+    tick(1025,750)
+    assert published()["active_stop"] == 700.04
+    store = brief.HoldingsBriefStore(path)
+    snapshot(2000, [zec_row(718)])
+    assert published()["active_stop"] == 700.04
+    assert any("sell levels moved" in s and "Protect Stop $700.04" in s for s in sender.messages)
+    snapshot(3000, [])
+    snapshot(4000, [zec_row()])
+    assert published()["active_stop"] == 680.70
+
+
+def test_large_risk_caps_and_medium_noise_room(tmp_path):
+    store = brief.HoldingsBriefStore(tmp_path / "brief.db")
+    sender = Sender()
+    for i,(qty,expected) in enumerate([(10,718.66), (1.5,680.70), (1,680.70)]):
+        brief.run_cycle(store=store,rows=[],sender=sender,now=2*i)
+        brief.run_cycle(store=store,rows=[zec_row(qty=qty)],sender=sender,now=2*i+1,total_usd=50_000)
+        e = store.latest()["entries"][0]
+        assert e["active_stop"] == expected
+        assert ("Risk ceiling inside 2 hourly ATR" in brief.risk_text(e,730.66,expected)) == (qty == 10)
+    row = zec_row(qty=1.5)
+    row["plan"]["market_structure"]["atr_48h"] = 50
+    brief.run_cycle(store=store,rows=[],sender=sender,now=10)
+    brief.run_cycle(store=store,rows=[row],sender=sender,now=11,total_usd=50_000)
+    assert store.latest()["entries"][0]["active_stop"] == 672.21
+
+
+def test_trail_volatility_excludes_incomplete_and_missing_hours():
+    rows = [[t*3600, 90, 110, 100, 100, 1] for t in range(49)]
+    rows.append([49*3600,1,200,100,150,1])
+    assert compute_levels(rows, 150, as_of=49*3600+10)["atr_48h"] == 20
+    assert compute_levels(rows[1:], 150, as_of=49*3600+10)["atr_48h"] is None
+
+
+def test_order_status_distinguishes_unknown_partial_and_triggered():
+    e = {"quantity":2, "orders_known":False}
+    assert "status unknown" in brief.risk_text(e,730,680)
+    e["stop_orders"] = [{"stop_price":677, "covered_pct_of_holding":40}]
+    assert "armed: $677.00 (40% coverage)" in brief.risk_text(e,730,680)
+    assert "trigger reached · check fill" in brief.risk_text(e,670,680)

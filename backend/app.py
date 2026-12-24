@@ -1450,6 +1450,7 @@ def _gather_levels_for_symbols(
                 price_by_symbol.get(sym),
                 granularity_seconds=_LEVELS_GRANULARITY_S,
                 include_candles=include_chart,
+                as_of=now,
             )
         except Exception:
             computed = None
@@ -14219,7 +14220,7 @@ def get_holdings_brief():
         prices = _live_price_map()
         import holding_levels
 
-        latest["entries"] = holding_levels.rows(store, latest["entries"])
+        latest["entries"] = holding_levels.rows(store, holdings_brief.expire_carried(latest["entries"], now))
         total = latest["meta"].get("portfolio_total_usd")
         latest["entries"], prices = holdings_watch.feed.merge(
             latest["entries"], prices, feed_as_of, now
@@ -18418,6 +18419,13 @@ def _holdings_brief_rows():
         # The half-hourly brief runs in the background: refresh every coin.
         fetch_all=True,
     )
+    from portfolio_mode import holding_order_context
+
+    by_symbol = {h["symbol"]: h for h in chosen}
+    for row in payload["rows"]:
+        holding = by_symbol[row["symbol"]]
+        row.update(holding_order_context(holding, snapshot))
+        row["price_increment"] = holding.get("price_increment")
     summary = snapshot.get("summary") or {}
     return {
         "rows": payload["rows"],
@@ -18509,6 +18517,7 @@ def _holdings_watch_tick(now=None):
     import holdings_brief
     import holdings_watch
     from portfolio_risk import timestamp
+    from portfolio_mode import get_portfolio_service
     from telegram_delivery import sender as telegram_sender
 
     now = float(now if now is not None else time.time())
@@ -18534,6 +18543,9 @@ def _holdings_watch_tick(now=None):
             prices_ts=timestamp(last_current_prices.get("timestamp")),
             now=now,
             volume_ratios=ratios,
+            order_context=holdings_watch.optional(
+                "cached Coinbase orders", lambda: get_portfolio_service().cached_orders_for_watch(), {}
+            ),
         )
     except Exception as exc:
         logging.exception("Holdings watch tick failed")
