@@ -3456,6 +3456,7 @@ a.news-item-title:hover {
     margin-top: 20px;
     border-top: 1px solid rgba(255, 255, 255, 0.06);
     padding-top: 16px;
+    font-variant-numeric: lining-nums tabular-nums;
 }
 
 .coh-header {
@@ -3476,7 +3477,14 @@ a.news-item-title:hover {
 
 .coh-header__sub {
     font-size: 0.72rem;
-    color: rgba(255, 255, 255, 0.3);
+    color: var(--text-muted);
+}
+
+.coh-header__note {
+    flex-basis: 100%;
+    margin: 0;
+    font-size: var(--text-xs);
+    color: var(--text-primary);
 }
 
 .coh-cards {
@@ -3497,7 +3505,7 @@ a.news-item-title:hover {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin-bottom: 10px;
+    margin-bottom: 4px;
 }
 
 .coh-card__label {
@@ -3507,7 +3515,15 @@ a.news-item-title:hover {
     letter-spacing: 0.02em;
 }
 
+.coh-card__read {
+    margin: 0;
+    font-size: var(--text-xs);
+    line-height: 1.45;
+    color: var(--text-muted);
+}
+
 .coh-card__dir {
+    flex-shrink: 0;
     font-size: 0.65rem;
     font-weight: 600;
     text-transform: uppercase;
@@ -3528,28 +3544,30 @@ a.news-item-title:hover {
 }
 
 .coh-card__dir--neutral {
-    color: rgba(255, 255, 255, 0.4);
+    color: var(--text-muted);
     border-color: rgba(255, 255, 255, 0.15);
 }
 
 .coh-card__stats {
     display: flex;
-    gap: 16px;
+    gap: 8px 16px;
     flex-wrap: wrap;
+    margin-top: 10px;
 }
 
 .coh-stat {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    min-width: 80px;
+    /* Fits "999 market periods", so the columns line up from row to row. */
+    min-width: 9.5rem;
 }
 
 .coh-stat__label {
     font-size: 0.62rem;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: rgba(255, 255, 255, 0.35);
+    color: var(--text-muted);
 }
 
 .coh-stat__value {
@@ -3564,7 +3582,7 @@ a.news-item-title:hover {
 
 .coh-stat__muted {
     font-size: 0.72rem;
-    color: rgba(255, 255, 255, 0.3);
+    color: var(--text-muted);
     font-style: italic;
 }
 
@@ -3587,13 +3605,9 @@ a.news-item-title:hover {
 .coh-loading,
 .coh-note {
     font-size: 0.78rem;
-    color: rgba(255, 255, 255, 0.3);
+    color: var(--text-muted);
     padding: 8px 0;
     font-style: italic;
-}
-
-.coh-note--error {
-    color: rgba(255, 255, 255, 0.2);
 }
 
 /* ── Sell-side intelligence / Risk Levels ──────────────────────────────── */

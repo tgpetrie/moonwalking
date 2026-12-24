@@ -91,6 +91,9 @@ const CARD_STRONG = {
   median_return: { "5m": 0.2, "15m": 0.4, "30m": -0.1, "60m": -0.5 },
   oldest_ts: 1700000000,
   newest_ts: 1700086400,
+  coin_graded_periods: 120,
+  pending_open_windows: 0,
+  market_wide_graded_periods: 640,
 };
 
 // Readiness now travels with the payload. The client renders what the server
@@ -135,9 +138,52 @@ function makeData(overrides = {}) {
     target_pct: 2.0,
     adverse_pct: 1.0,
     horizon_minutes: 60,
+    market_period_minutes: 120,
+    matched_controls_active: true,
     signal_types: [CARD_MEASURED],
     ...overrides,
   };
+}
+
+// What production sends today: outcomes are graded, but nothing collects
+// matched controls, so the server withholds every rate.
+function gradedCard(overrides = {}) {
+  return {
+    state: "Breakout",
+    direction: "up",
+    label: "CONTINUATION FAVORED",
+    sample_size: 0,
+    win_rate: null,
+    median_favorable_pct: null,
+    median_adverse_pct: null,
+    peer_status: "learning",
+    placebo_status: "learning",
+    required_market_periods: 100,
+    peer_market_periods: 0,
+    placebo_market_periods: 0,
+    coin_graded_periods: 39,
+    pending_open_windows: 0,
+    market_wide_graded_periods: 612,
+    ...overrides,
+  };
+}
+
+function renderUncontrolled(cards, overrides = {}) {
+  return render(
+    <CoinOutcomeHistory
+      data={makeData({
+        measurement_status: "learning",
+        matched_controls_active: false,
+        total_outcomes: 0,
+        market_wide_graded_periods: 874,
+        signal_types: cards,
+        ...overrides,
+      })}
+      loading={false}
+      error={null}
+      symbol="BTC"
+    />
+  );
 }
 
 const RISK_LEVELS = {
@@ -657,8 +703,123 @@ describe("CoinOutcomeHistory – multiple signal types", () => {
         symbol="BTC"
       />
     );
-    expect(screen.getByText("REVERSAL RISK RISING")).toBeInTheDocument();
-    expect(screen.getByText("LEARNING SIGNAL")).toBeInTheDocument();
+    expect(screen.getByText("Read at the time: Reversal risk rising")).toBeInTheDocument();
+    expect(screen.getByText("Read at the time: Learning signal")).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Graded without controls — what production sends today
+// ---------------------------------------------------------------------------
+
+describe("CoinOutcomeHistory – graded, with no matched controls", () => {
+  it("names each row after its signal and shows what has been graded", () => {
+    renderUncontrolled([gradedCard({ pending_open_windows: 2 })]);
+
+    expect(screen.getByText("Breakout · up-move")).toBeInTheDocument();
+    expect(screen.getByText("Read at the time: Continuation favored")).toBeInTheDocument();
+    expect(screen.getByText("Graded on BTC").nextSibling).toHaveTextContent("39 market periods");
+    expect(screen.getByText("Open now").nextSibling).toHaveTextContent("2 windows");
+    expect(screen.getByText("All coins").nextSibling).toHaveTextContent("612 market periods");
+  });
+
+  it("does not show control counters that cannot move", () => {
+    const { container } = renderUncontrolled([gradedCard()]);
+
+    expect(screen.queryByText("Coin-selection")).not.toBeInTheDocument();
+    expect(screen.queryByText("Timing")).not.toBeInTheDocument();
+    expect(screen.queryByText("Follow-through")).not.toBeInTheDocument();
+    expect(container).not.toHaveTextContent("0 of 100");
+  });
+
+  it("says why there is no success rate instead of claiming to measure one", () => {
+    renderUncontrolled([gradedCard()]);
+
+    expect(screen.getByText(/No success rates yet\. They need matched control coins/)).toBeInTheDocument();
+    expect(screen.getByText("Graded +2% vs −1% within 60 min · 1 market period = 2 hours")).toBeInTheDocument();
+    expect(screen.queryByText(/Measuring against matched control coins/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [1, "Collecting (1/100)"],
+    [9, "Collecting (9/100)"],
+    [10, "Bullish"],
+  ])("with %i graded periods the badge reads %s", (periods, badge) => {
+    renderUncontrolled([gradedCard({ coin_graded_periods: periods })]);
+
+    const shown = screen.getByText("Breakout · up-move").nextSibling;
+    expect(shown).toHaveTextContent(badge);
+    expect(shown).toHaveClass(`coh-card__dir--${badge === "Bullish" ? "up" : "neutral"}`);
+  });
+
+  it.each([
+    ["Breakout", "up", "CONTINUATION FAVORED", "Bullish"],
+    ["Reversal Risk", "down", "BREAKDOWN CONFIRMED", "Bearish"],
+    ["Reversal Risk", "up", "REVERSAL RISK RISING", "Neutral"],
+    ["Building", "up", "DOWNSIDE PRESSURE BUILDING", "Neutral"],
+    ["Building", "down", "QUIET STRENGTH BUILDING", "Neutral"],
+    ["Moonwalking", "up", "MIXED — NO CLEAR EDGE", "Neutral"],
+  ])("%s on an %s-move read as %s is %s", (state, direction, label, badge) => {
+    renderUncontrolled([gradedCard({ state, direction, label })]);
+
+    expect(screen.getByText(`${state} · ${direction}-move`).nextSibling).toHaveTextContent(badge);
+  });
+
+  it("folds signals with nothing graded into one collecting card", () => {
+    const { container } = renderUncontrolled([
+      gradedCard({ coin_graded_periods: 0, pending_open_windows: 2 }),
+      gradedCard({ coin_graded_periods: 0, pending_open_windows: 1, label: "EARLY — WATCH FOR CONFIRMATION" }),
+      gradedCard({
+        coin_graded_periods: 0,
+        pending_open_windows: 1,
+        state: "Reversal Risk",
+        direction: "down",
+        label: "BREAKDOWN CONFIRMED",
+      }),
+    ]);
+
+    expect(container.querySelectorAll(".coh-card")).toHaveLength(1);
+    expect(screen.getByText("Collecting live sample — 4 open windows pending")).toBeInTheDocument();
+    expect(screen.getByText("Collecting (0/100)")).toBeInTheDocument();
+    expect(screen.getByText(
+      "Not graded on BTC yet: Breakout · up-move (continuation favored), "
+      + "Breakout · up-move (early — watch for confirmation), "
+      + "Reversal Risk · down-move (breakdown confirmed)"
+    )).toBeInTheDocument();
+    expect(screen.getByText("Across all coins: 874 market periods graded so far")).toBeInTheDocument();
+    expect(screen.queryByText(/Bullish|Bearish/)).not.toBeInTheDocument();
+  });
+
+  it("keeps graded rows when other signals on the coin are still at zero", () => {
+    const { container } = renderUncontrolled([
+      gradedCard(),
+      gradedCard({ label: "MARKET-LED MOVE", coin_graded_periods: 0, pending_open_windows: 1 }),
+    ]);
+
+    expect(container.querySelectorAll(".coh-card")).toHaveLength(2);
+    expect(screen.getByText("Breakout · up-move").nextSibling).toHaveTextContent("Bullish");
+    expect(screen.getByText("Collecting live sample — 1 open window pending")).toBeInTheDocument();
+    expect(screen.getByText("Not graded on BTC yet: Breakout · up-move (market-led move)")).toBeInTheDocument();
+  });
+
+  it("leaves the all-coins count out until the server has one", () => {
+    renderUncontrolled(
+      [
+        gradedCard({ market_wide_graded_periods: null }),
+        gradedCard({ state: "Building", coin_graded_periods: 0, market_wide_graded_periods: null }),
+      ],
+      { market_wide_graded_periods: null }
+    );
+
+    expect(screen.queryByText(/all coins/i)).not.toBeInTheDocument();
+  });
+
+  it("shows no side when the server sent no graded count", () => {
+    const { coin_graded_periods: _count, ...card } = gradedCard();
+    renderUncontrolled([card]);
+
+    expect(screen.getByText("Collecting (0/100)")).toBeInTheDocument();
+    expect(screen.queryByText("Bullish")).not.toBeInTheDocument();
   });
 });
 
