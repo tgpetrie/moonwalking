@@ -587,3 +587,10 @@ def test_the_order_client_refuses_any_other_path():
     client = orders.CoinbaseOrderClient("key", "test", http_session=object())
     with pytest.raises(ValueError):
         client.send("/api/v3/brokerage/orders/batch_cancel", {})
+
+
+@pytest.mark.parametrize("digits", ["", ".5", ".50000", ".500000", ".500000123"])
+def test_quote_times_parse_at_any_precision(digits):
+    whole = datetime(2026, 12, 24, tzinfo=timezone.utc).timestamp()
+    expected = whole + (0.5 if digits else 0)
+    assert orders._timestamp(f"2026-12-24T00:00:00{digits}Z") == expected

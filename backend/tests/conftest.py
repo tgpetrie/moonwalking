@@ -27,15 +27,29 @@ def macro_scan_state(monkeypatch):
     import app as backend_app
 
     state = {
-        "payload": None, "computed_at": 0.0, "day": None, "products": (),
-        "running": False, "supplements": {}, "supplement_day": None,
-        "supplement_at": 0.0, "retry_after": 0.0,
+        "payload": None,
+        "computed_at": 0.0,
+        "day": None,
+        "products": (),
+        "running": False,
+        "supplements": {},
+        "supplement_day": None,
+        "supplement_at": 0.0,
+        "retry_after": 0.0,
     }
     monkeypatch.setattr(backend_app, "_MACRO_SCAN_STATE", state)
     monkeypatch.setattr(backend_app, "_MACRO_ATLAS", None)
     monkeypatch.setattr(
-        backend_app, "_MACRO_ATLAS_PRIORITY",
-        {"held": (), "watchlist": (), "paper": (), "saved_watchlist": (), "reload": (), "requested": ()},
+        backend_app,
+        "_MACRO_ATLAS_PRIORITY",
+        {
+            "held": (),
+            "watchlist": (),
+            "paper": (),
+            "saved_watchlist": (),
+            "reload": (),
+            "requested": (),
+        },
     )
     monkeypatch.setattr(backend_app, "cache", {"data": None, "timestamp": 0, "ttl": 60})
     monkeypatch.setattr(backend_app, "PRODUCT_IDS", set())

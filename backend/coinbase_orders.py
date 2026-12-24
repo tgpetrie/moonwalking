@@ -256,8 +256,10 @@ def _require_app_price(symbol: str, product_id: str | None = None) -> None:
 
 def _timestamp(value: Any) -> float | None:
     try:
-        # Coinbase sends up to nanoseconds; fromisoformat reads microseconds.
-        text = re.sub(r"(\.\d{6})\d+", r"\1", str(value)).replace("Z", "+00:00")
+        # Coinbase sends 0 to 9 fraction digits; Python 3.10 reads only 3 or 6.
+        text = re.sub(
+            r"\.(\d+)", lambda m: "." + m.group(1)[:6].ljust(6, "0"), str(value)
+        ).replace("Z", "+00:00")
         stamp = datetime.fromisoformat(text)
     except ValueError:
         return None
