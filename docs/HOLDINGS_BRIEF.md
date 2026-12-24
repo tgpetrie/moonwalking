@@ -40,9 +40,10 @@ The numbers are a risk rule, not a tested edge. Small holdings keep the
 support-based stop.
 
 The suggested sell limit always rests below the stop trigger, so a fast candle
-can still fill it: 0.4% under, or 1.5% when the coin trades less than $250K a
-day on its own book. Unknown volume counts as liquid. `holding_defense.stop_limit`
-and `frontend/src/mvp/stopLimit.js` apply the same rule.
+can still fill it. The gap depends on what the coin trades in a day on its own
+book: 0.4% from $1M up, 1.0% from $250K to $1M, and 1.5% under $250K. Unknown
+volume counts as liquid. `holding_defense.stop_limit` and
+`frontend/src/mvp/stopLimit.js` apply the same rule.
 
 Stablecoins get no stop, trim or support levels and no alerts about them. Their
 sharp moves and halted pairs still alert.

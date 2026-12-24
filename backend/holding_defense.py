@@ -8,24 +8,35 @@ MAX_DISTANCE = 0.08
 MAX_LARGE_RISK_USD = 120.0
 
 # How far the sell limit rests under the stop trigger, so a fast candle can
-# still fill it. frontend/src/mvp/stopLimit.js applies the same rule.
+# still fill it. The less a coin trades, the more room it needs.
+# frontend/src/mvp/stopLimit.js applies the same rule.
 LIMIT_BUFFER = 0.004
+MID_LIMIT_BUFFER = 0.010
 THIN_LIMIT_BUFFER = 0.015
+MID_VOLUME_USD = 1_000_000.0
 THIN_VOLUME_USD = 250_000.0
 
 
+def limit_buffer(volume_24h_usd=None):
+    """Share of the stop left for the fill. Unknown volume counts as liquid."""
+    if volume_24h_usd is not None:
+        if volume_24h_usd < THIN_VOLUME_USD:
+            return THIN_LIMIT_BUFFER
+        if volume_24h_usd < MID_VOLUME_USD:
+            return MID_LIMIT_BUFFER
+    return LIMIT_BUFFER
+
+
 def stop_limit(stop, volume_24h_usd=None, step=None):
-    """Sell limit for a stop, always below it. Unknown volume counts as liquid."""
-    thin = volume_24h_usd is not None and volume_24h_usd < THIN_VOLUME_USD
-    limit = stop * (1 - (THIN_LIMIT_BUFFER if thin else LIMIT_BUFFER))
+    """Sell limit for a stop, always below it."""
+    # In decimals, like the app: a float product can fall just under a price step.
+    limit = Decimal(str(stop)) * (1 - Decimal(str(limit_buffer(volume_24h_usd))))
     tick = Decimal(str(step)) if step else Decimal(0)
     if tick > 0:
-        snapped = (Decimal(str(limit)) / tick).to_integral_value(
-            rounding=ROUND_FLOOR
-        ) * tick
+        snapped = (limit / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
         if snapped > 0:
             return float(snapped)
-    return limit
+    return float(limit)
 
 
 def loss_ceiling(spot, qty, tier):

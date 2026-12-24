@@ -102,6 +102,7 @@ describe("the ticket", () => {
 
   it("widens the limit buffer for thinly traded coins", () => {
     expect(ticket(qnt()).body).toEqual({ symbol: "QNT", intent: "protect", base_size: "15.19", stop_price: "108.5", limit_price: "108.06" });
+    expect(ticket(qnt({ volume_24h_usd: 600_000 }))).toMatchObject({ bufferPct: 1, body: { limit_price: "107.41" } });
     expect(ticket(qnt({ volume_24h_usd: 100_000 }))).toMatchObject({ bufferPct: 1.5, body: { limit_price: "106.87" } });
   });
 
@@ -206,6 +207,16 @@ describe("OrderPreviewModal", () => {
     expect(row("Coinbase fee")).toHaveTextContent("$6.57 (0.40%)");
     expect(row("You keep at the limit")).toHaveTextContent("$1,634.86");
     expect(sent(SUBMIT)).toEqual([]);
+  });
+
+  it.each([
+    ["a busy coin", 9_000_000, "0.4% under the stop so a fast drop can still fill. If price falls"],
+    ["a mid-size coin", 600_000, "1% under the stop so a fast drop can still fill. It is wider here because this coin trades under $1M a day. If price falls"],
+    ["a thin coin", 100_000, "1.5% under the stop so a fast drop can still fill. It is wider here because this coin trades under $250K a day. If price falls"],
+  ])("says how far under the stop the limit sits, and why, for %s", async (_name, volume_24h_usd, words) => {
+    open(qnt({ volume_24h_usd }));
+    await ready();
+    expect(screen.getByText(/^The limit sits/)).toHaveTextContent(`The limit sits about ${words}`);
   });
 
   it("re-previews for the tight preset, a trim and each share", async () => {

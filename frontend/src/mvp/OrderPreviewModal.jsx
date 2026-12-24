@@ -2,6 +2,7 @@ import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { buildOrderTicket, freeSize, loadOrderRules, previewOrder, rowBalance, snapSize, submitOrder } from "./coinbaseOrdersClient.js";
 import { decimal } from "./portfolioPlan.js";
+import { LIMIT_BUFFER_PCT, MID_LIMIT_BUFFER_PCT } from "./stopLimit.js";
 import "../styles/order-preview.css";
 
 const INTENTS = [["protect", "Protect / Stop-Limit"], ["trim", "Trim / Limit Sell"]];
@@ -304,7 +305,7 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
               ]} />
               {protect && ticket.bufferPct ? (
                 <p className="order-preview__message">
-                  The limit sits about {ticket.bufferPct}% under the stop so a fast drop can still fill{ticket.bufferPct > 1 ? ". It is wider here because this coin trades under $250K a day" : ""}. If price falls past the limit, the order may not fill.
+                  The limit sits about {ticket.bufferPct}% under the stop so a fast drop can still fill{ticket.bufferPct > LIMIT_BUFFER_PCT ? `. It is wider here because this coin trades under ${ticket.bufferPct > MID_LIMIT_BUFFER_PCT ? "$250K" : "$1M"} a day` : ""}. If price falls past the limit, the order may not fill.
                 </p>
               ) : null}
               {notes.length ? <ul className="order-preview__notes">{notes.map((code) => <li key={code}>{note(code)}</li>)}</ul> : null}
