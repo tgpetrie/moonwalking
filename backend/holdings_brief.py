@@ -45,7 +45,7 @@ MESSAGE_MAX_CHARS = 3500
 
 # Position tiers. A position is "large" if either its USD value or its share of
 # the portfolio reaches the large threshold, "medium" likewise, else "small".
-DEFAULT_LARGE_USD = 1000.0
+DEFAULT_LARGE_USD = 5000.0
 DEFAULT_LARGE_SHARE_PCT = 10.0
 DEFAULT_MEDIUM_USD = 500.0
 DEFAULT_MEDIUM_SHARE_PCT = 2.0
@@ -449,18 +449,25 @@ def fmt_usd(value: float | None) -> str:
 def risk_text(entry, spot, stop):
     qty = entry.get("quantity")
     gap = spot - stop if spot > stop else spot
-    risk = f"~{fmt_usd(gap * qty)} at risk" if qty is not None else "position risk unavailable"
+    risk = (
+        f"~{fmt_usd(gap * qty)} at risk"
+        if qty is not None
+        else "position risk unavailable"
+    )
     text = f"Spot ${fmt_price(spot)} · Protect Stop ${fmt_price(stop)} ({(stop - spot) / spot:+.2%} · {risk})"
     if spot <= stop:
         text += " · trigger reached, remaining position exposed"
-    if entry.get("deep_structure_floor") and entry.get("hourly_atr"):
-        if qty and position_tier(qty*spot, entry.get("share_pct")) == "large" and min(spot*.08,120/qty) < 2*entry["hourly_atr"]:
-            text += "\nRisk ceiling inside 2 hourly ATR"
+    if holding_defense.risk_capped(entry, spot):
+        text += "\nRisk ceiling inside 2 hourly ATR"
     orders = [o for o in entry.get("stop_orders") or [] if o.get("stop_price")]
-    armed = [o for o in orders if not o.get("stop_triggered") and o["stop_price"] < spot]
+    armed = [
+        o for o in orders if not o.get("stop_triggered") and o["stop_price"] < spot
+    ]
     if armed:
         status = "Coinbase open stop armed: " + ", ".join(
-            f"${fmt_price(o['stop_price'])} ({o.get('covered_pct_of_holding') or 0:.0f}% coverage)" for o in armed)
+            f"${fmt_price(o['stop_price'])} ({o.get('covered_pct_of_holding') or 0:.0f}% coverage)"
+            for o in armed
+        )
     elif orders:
         status = "Coinbase stop trigger reached · check fill"
     elif entry.get("orders_known") is True:
@@ -468,6 +475,7 @@ def risk_text(entry, spot, stop):
     else:
         status = "Coinbase stop order status unknown"
     from portfolio_risk import timestamp
+
     stamp = timestamp(entry.get("orders_as_of"))
     if stamp:
         status += time.strftime(" (checked %H:%M UTC)", time.gmtime(stamp))
@@ -477,7 +485,8 @@ def risk_text(entry, spot, stop):
 def notify_stop_move(prior, stop, spot):
     move = abs(stop - prior) / prior * 100
     return stop >= spot * (1 - DISTANT_STOP_PCT / 100) and (
-        move >= DISTANT_RATCHET_MIN_MOVE_PCT or math.isclose(move, DISTANT_RATCHET_MIN_MOVE_PCT)
+        move >= DISTANT_RATCHET_MIN_MOVE_PCT
+        or math.isclose(move, DISTANT_RATCHET_MIN_MOVE_PCT)
     )
 
 
@@ -814,7 +823,9 @@ def run_cycle(
         entry["as_of"] = int(now)
     with closing(store._connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        latest = db.execute("SELECT created_ts,entries_json FROM holdings_brief_snapshots ORDER BY id DESC LIMIT 1").fetchone()
+        latest = db.execute(
+            "SELECT created_ts,entries_json FROM holdings_brief_snapshots ORDER BY id DESC LIMIT 1"
+        ).fetchone()
         if latest and latest["created_ts"] > now:
             return {"skipped": "superseded"}
         previous = json.loads(latest["entries_json"]) if latest else None
@@ -823,9 +834,22 @@ def run_cycle(
         for (s,) in db.execute("SELECT symbol FROM holding_defense_state").fetchall():
             if s not in held:
                 db.execute("DELETE FROM holding_defense_state WHERE symbol=?", (s,))
-        entries = [holding_defense.advance(db, e, live_prices.get(e["symbol"]) if live_prices is not None else e["price"]) for e in entries]
+        entries = [
+            holding_defense.advance(
+                db,
+                e,
+                live_prices.get(e["symbol"]) if live_prices is not None else e["price"],
+            )
+            for e in entries
+        ]
         changes = detect_changes(previous, entries)
-        snapshot_id = store.record(entries, changes, now=now, meta={"portfolio_total_usd": _number(total_usd)}, transaction=db)
+        snapshot_id = store.record(
+            entries,
+            changes,
+            now=now,
+            meta={"portfolio_total_usd": _number(total_usd)},
+            transaction=db,
+        )
     delivery = "none"
     delivered_ts = None
     kinds = notify_kinds()
@@ -843,7 +867,9 @@ def run_cycle(
         if not spot or spot <= 0:
             continue
         if change["kind"] == "stop_moved":
-            if os.getenv("SELL_LEVELS_MODE") == "v2" and not entry.get("deep_structure_floor"):
+            if os.getenv("SELL_LEVELS_MODE") == "v2" and not entry.get(
+                "deep_structure_floor"
+            ):
                 continue
             if not notify_stop_move(change["from"], stop, spot):
                 continue

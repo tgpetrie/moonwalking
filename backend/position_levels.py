@@ -37,9 +37,13 @@ def _to_rows(
             )
         except (TypeError, ValueError):
             continue
-        if (not all(math.isfinite(v) for v in (ts, low, high, open_, close, volume))
-                or low <= 0 or volume < 0 or ts < 0
-                or not low <= min(open_, close) <= max(open_, close) <= high):
+        if (
+            not all(math.isfinite(v) for v in (ts, low, high, open_, close, volume))
+            or low <= 0
+            or volume < 0
+            or ts < 0
+            or not low <= min(open_, close) <= max(open_, close) <= high
+        ):
             continue
         rows.append((ts, low, high, open_, close, volume))
     # Ascending by timestamp so true-range sequencing is correct.
@@ -120,9 +124,12 @@ def compute_levels(
     cutoff = rows[-1][0] if as_of is None else as_of
     closed = [r for r in rows if r[0] + 3600 <= cutoff][-49:]
     atr_48h = None
-    if granularity_seconds == 3600 and len(closed) == 49 and all(
-        b[0] - a[0] == 3600 for a, b in zip(closed, closed[1:])
-    ) and cutoff - closed[-1][0] < 7200:
+    if (
+        granularity_seconds == 3600
+        and len(closed) == 49
+        and all(b[0] - a[0] == 3600 for a, b in zip(closed, closed[1:]))
+        and cutoff - closed[-1][0] < 7200
+    ):
         atr_48h = _atr(closed, 48)
     band_low = band_high = volatility_pct = None
     if atr is not None and atr > 0:

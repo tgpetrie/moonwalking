@@ -14228,7 +14228,9 @@ def get_holdings_brief():
         prices = _live_price_map()
         import holding_levels
 
-        latest["entries"] = holding_levels.rows(store, holdings_brief.expire_carried(latest["entries"], now))
+        latest["entries"] = holding_levels.rows(
+            store, holdings_brief.expire_carried(latest["entries"], now)
+        )
         total = latest["meta"].get("portfolio_total_usd")
         latest["entries"], prices = holdings_watch.feed.merge(
             latest["entries"], prices, feed_as_of, now
@@ -18581,7 +18583,9 @@ def _holdings_watch_tick(now=None):
             now=now,
             volume_ratios=ratios,
             order_context=holdings_watch.optional(
-                "cached Coinbase orders", lambda: get_portfolio_service().cached_orders_for_watch(), {}
+                "cached Coinbase orders",
+                lambda: get_portfolio_service().cached_orders_for_watch(),
+                {},
             ),
         )
     except Exception as exc:

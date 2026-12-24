@@ -134,7 +134,9 @@ def route(store, events, now) -> tuple[set[int], str | None]:
     held: set[int] = set()
     for i, event in dips:
         symbol = event["symbol"]
-        alone = event["kind"] in PASS_THROUGH or (event["kind"] == "near_stop" and bool(event.get("deep_structure_floor")))
+        alone = event["kind"] in PASS_THROUGH or (
+            event["kind"] == "near_stop" and bool(event.get("deep_structure_floor"))
+        )
         if not alone:
             held.add(i)
         prior = log.get(symbol)

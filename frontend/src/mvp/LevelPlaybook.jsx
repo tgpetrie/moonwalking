@@ -84,7 +84,8 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
               ["Portfolio weight", trim.weightAfter === null ? "Unavailable" : `${percent(trim.weightBefore)} → ${percent(trim.weightAfter)}`],
             ])]} />
           <Card tone="hot" title="Protect / stop at" level={unitPrice(protect.trigger)}
-            note={[away(protect.distancePct), protect.structural && "Trailing defense",
+            note={[away(protect.distancePct), protect.defended && "Trailing defense",
+              protect.capped && "Loss cap is tighter than 2 hourly ATR",
               protect.estimated && "Estimate: support minus 1 ATR"].filter(Boolean).join(" · ")}
             message={protect.unavailable || (protect.breached ? "Price is already under this level. Review your exit." : null)}
             rows={[...(protect.structural ? [["Deep structure floor", unitPrice(protect.structural)]] : []),

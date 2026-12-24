@@ -182,7 +182,7 @@ def test_only_stop_moves_on_big_positions_are_sent(store):
     # price nears the stop: the real-time watcher handles that, not the brief
     result = hb.run_cycle(
         store=store,
-        rows=[_row("SOL", 91, 90, 112, qty=7)],
+        rows=[_row("SOL", 95.6, 90, 112, qty=7)],
         sender=sender,
         now=2,
         total_usd=10_000,
@@ -190,7 +190,7 @@ def test_only_stop_moves_on_big_positions_are_sent(store):
     assert result["delivery"] == "page_only" and sender.sent == []
     result = hb.run_cycle(
         store=store,
-        rows=[_row("SOL", 91, 87, 112, qty=7)],
+        rows=[_row("SOL", 101, 98, 112, qty=7)],
         sender=sender,
         now=3,
         total_usd=10_000,
@@ -201,8 +201,13 @@ def test_only_stop_moves_on_big_positions_are_sent(store):
 
 @pytest.mark.parametrize(
     "prior,stop,spot,sent",
-    [(569.0807, 575.0986, 730.66, False), (86, 88, 100, True),
-     (85, 87.999, 100, False), (86.9, 88, 100, False), (90, 88, 100, True)],
+    [
+        (569.0807, 575.0986, 730.66, False),
+        (86, 88, 100, True),
+        (85, 87.999, 100, False),
+        (86.9, 88, 100, False),
+        (90, 88, 100, True),
+    ],
 )
 def test_move_requires_both_size_and_distance(prior, stop, spot, sent):
     assert hb.notify_stop_move(prior, stop, spot) is sent
@@ -242,11 +247,11 @@ def test_next_run_lands_on_the_half_hour():
 def test_daily_cap_stops_sending(store, monkeypatch):
     monkeypatch.setenv("MW_HOLDINGS_BRIEF_MAX_PER_DAY", "1")
     sender = FakeSender()
-    stops = [96, 93, 90]
+    stops = [90, 93, 96]
     for i, stop in enumerate(stops):
         result = hb.run_cycle(
             store=store,
-            rows=[_row("SOL", 100, stop, 112, qty=7)],
+            rows=[_row("SOL", stop / 0.97, stop, 130, qty=7)],
             sender=sender,
             now=i + 1,
             total_usd=10_000,
@@ -265,13 +270,13 @@ def test_unconfigured_sender_still_records(store):
     )
     result = hb.run_cycle(
         store=store,
-        rows=[_row("SOL", 100, 93, 112, qty=7)],
+        rows=[_row("SOL", 100, 98, 112, qty=7)],
         sender=sender,
         now=2,
         total_usd=10_000,
     )
     assert result["delivery"] == "skipped:not_configured"
-    assert store.latest()["entries"][0]["stop_trigger"] == 93
+    assert store.latest()["entries"][0]["stop_trigger"] == 98
 
 
 def test_failed_send_is_recorded_and_not_counted(store):
@@ -285,7 +290,7 @@ def test_failed_send_is_recorded_and_not_counted(store):
     )
     result = hb.run_cycle(
         store=store,
-        rows=[_row("SOL", 100, 93, 112, qty=7)],
+        rows=[_row("SOL", 100, 98, 112, qty=7)],
         sender=sender,
         now=2,
         total_usd=10_000,
@@ -392,18 +397,18 @@ def test_cap_reset_restarts_the_daily_count_without_removing_the_cap(
     def cycle(now, stop):
         return hb.run_cycle(
             store=store,
-            rows=[_row("SOL", 100, stop, 112, qty=7)],
+            rows=[_row("SOL", stop / 0.97, stop, 130, qty=7)],
             sender=sender,
             now=now,
             total_usd=10_000,
         )
 
-    cycle(1, 99)  # first sight: quiet baseline
-    assert cycle(2, 96)["delivery"] == "sent"
-    assert cycle(3, 93)["delivery"] == "skipped:daily_cap"
+    cycle(1, 90)  # first sight: quiet baseline
+    assert cycle(2, 93)["delivery"] == "sent"
+    assert cycle(3, 96)["delivery"] == "skipped:daily_cap"
     monkeypatch.setenv("MW_ALERT_CAP_RESET_TS", "4")
-    assert cycle(5, 90)["delivery"] == "sent"
-    assert cycle(6, 88)["delivery"] == "skipped:daily_cap"  # still capped
+    assert cycle(5, 99)["delivery"] == "sent"
+    assert cycle(6, 102)["delivery"] == "skipped:daily_cap"  # still capped
     assert len(sender.sent) == 2
     # The old rows are still there.
     assert store.brief_sent_since(0) == 2

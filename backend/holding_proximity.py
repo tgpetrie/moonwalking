@@ -239,7 +239,9 @@ def advance(
     if cand == current:
         rec.update(pending=None, pending_since=None, pending_count=0)
         return rec, None
-    if cand not in IMMEDIATE and not (cand == "NEAR_STOP" and g.get("trailing_defense")):
+    if cand not in IMMEDIATE and not (
+        cand == "NEAR_STOP" and g.get("trailing_defense")
+    ):
         pending = rec.get("pending")
         same_way = pending in RANK and (
             (RANK[pending] > RANK[current]) == (RANK[cand] > RANK[current])
@@ -350,14 +352,18 @@ def update(store, observations, now: float) -> list[dict[str, Any]]:
             )
             move = (
                 {"from": "ABOVE_SUPPORT", "to": state, "kind": state.lower()}
-                if state == "STOP_HIT" or (state == "NEAR_STOP" and g.get("trailing_defense"))
+                if state == "STOP_HIT"
+                or (state == "NEAR_STOP" and g.get("trailing_defense"))
                 else None
             )
         else:
             rec, move = advance(before, obs["price"], g, now)
         if before is None or any(rec.get(f) != before.get(f) for f in FIELDS):
             changed[symbol] = rec
-        if move and (move["kind"] in ROUTES.get(obs["tier"], ()) or (g.get("trailing_defense") and move["kind"] == "near_stop")):
+        if move and (
+            move["kind"] in ROUTES.get(obs["tier"], ())
+            or (g.get("trailing_defense") and move["kind"] == "near_stop")
+        ):
             moves.append({"symbol": symbol, **move})
     save(store, changed, now)
     return moves

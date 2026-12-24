@@ -192,8 +192,10 @@ def position(entry, price, ts, now, total, level_mode=None):
             hb.env_float(f"MW_WATCH_{name}_USD", usd, 0, 1e9),
             hb.env_float(f"MW_WATCH_{name}_SHARE_PCT", share, 0, 100),
         )
-        for name, usd, share in (("LARGE", hb.DEFAULT_LARGE_USD, hb.DEFAULT_LARGE_SHARE_PCT),
-                                 ("MEDIUM", hb.DEFAULT_MEDIUM_USD, hb.DEFAULT_MEDIUM_SHARE_PCT))
+        for name, usd, share in (
+            ("LARGE", hb.DEFAULT_LARGE_USD, hb.DEFAULT_LARGE_SHARE_PCT),
+            ("MEDIUM", hb.DEFAULT_MEDIUM_USD, hb.DEFAULT_MEDIUM_SHARE_PCT),
+        )
     ]
     quote = dict(
         price=price, ts_ms=(ts or 0) * 1000, product_status=entry.get("product_status")
@@ -327,7 +329,8 @@ def evaluate(
                 else None
             )
             if (
-                entry.get("deep_structure_floor") or entry.get("active_mode") != "v2"
+                entry.get("deep_structure_floor")
+                or entry.get("active_mode") != "v2"
                 or entry.get("stop_state") != "BREACHED"
                 or signal
             ):
@@ -503,7 +506,12 @@ def format_message(
     ]
     if context_lines:
         lines += [""] + ["• " + html.escape(line) for line in context_lines]
-    if event.get("stop") and event["kind"] in ("near_stop", "stop_hit", "support_broken", "sharp_drop"):
+    if event.get("stop") and event["kind"] in (
+        "near_stop",
+        "stop_hit",
+        "support_broken",
+        "sharp_drop",
+    ):
         lines.append(html.escape(hb.risk_text(event, event["price"], event["stop"])))
     if event.get("transition") and event["kind"] != "stop_hit":
         lines.append(
@@ -632,8 +640,17 @@ def deliver(events, *, store, sender, now, market=None):
                     if not last or t >= last["ts"]:
                         last = dict(ts=t, severity=prior["severity"])
                     break
-            defense_crossing = event.get("deep_structure_floor") and kind in ("near_stop", "stop_hit") and event.get("transition")
-            if not defense_crossing and not signal and last and now - last["ts"] < cooldown_seconds():
+            defense_crossing = (
+                event.get("deep_structure_floor")
+                and kind in ("near_stop", "stop_hit")
+                and event.get("transition")
+            )
+            if (
+                not defense_crossing
+                and not signal
+                and last
+                and now - last["ts"] < cooldown_seconds()
+            ):
                 # A state change re-entering the same state soon after is chop.
                 if (
                     event.get("transition")
@@ -684,7 +701,9 @@ def deliver(events, *, store, sender, now, market=None):
                 delivery = "SHOCK_BUNDLED"
             elif not sender.configured():
                 delivery = "skipped:not_configured"
-            elif not (event.get("deep_structure_floor") and kind in ("near_stop", "stop_hit")) and at_cap(store, event["urgent"], now):
+            elif not (
+                event.get("deep_structure_floor") and kind in ("near_stop", "stop_hit")
+            ) and at_cap(store, event["urgent"], now):
                 delivery = (
                     "skipped:urgent_hourly_cap"
                     if event["urgent"]
@@ -774,7 +793,12 @@ class HoldingsWatcher:
         )
         if order_context is not None:
             for e in entries:
-                e.update(order_context.get(e["symbol"], {"orders_known": None, "orders_as_of": None, "stop_orders": []}))
+                e.update(
+                    order_context.get(
+                        e["symbol"],
+                        {"orders_known": None, "orders_as_of": None, "stop_orders": []},
+                    )
+                )
         if not prices and not any(
             e.get("product_status") not in (None, "online") for e in entries
         ):

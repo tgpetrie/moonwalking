@@ -229,7 +229,7 @@ def _entry(symbol, quantity):
 def test_watcher_sell_off_sends_one_digest_with_btc_context(store):
     coins = ("AAA", "BBB", "CCC", "DDD")
     store.record(
-        [dict(_entry(s, 70), stop_trigger=9.4) for s in coins],
+        [_entry(s, 300) for s in coins],
         [],
         now=1,
         meta={"portfolio_total_usd": 20_000},

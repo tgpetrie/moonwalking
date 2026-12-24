@@ -259,7 +259,9 @@ export default function HoldingsBriefPanel({ onBrief, controls, holdings }) {
                   {entry.available ? (
                     <>
                       <td>{price(entry.stop_trigger)}
-                        {entry.v2_ratchet_stop != null && <small style={{display:"block"}}>
+                        {entry.deep_structure_floor < entry.stop_trigger && <small style={{display:"block"}}>
+                          Deep structure floor {price(entry.deep_structure_floor)}</small>}
+                        {entry.v2_ratchet_stop != null && !entry.deep_structure_floor && <small style={{display:"block"}}>
                           Active {entry.active_mode === "v2" ? "v2" : "v1"} · v1 {price(entry.v1_calc_stop)} · v2 {price(entry.v2_ratchet_stop)}
                         </small>}
                       </td>

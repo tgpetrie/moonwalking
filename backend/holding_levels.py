@@ -186,10 +186,15 @@ def overlay(e, row):
 def reset_floor(store, symbol):
     """Explicit local operator reset. The next fresh tick initializes the new floor."""
     with closing(store._connect()) as db, db:
-        removed = db.execute("DELETE FROM holding_defense_state WHERE symbol=?", (symbol.upper(),)).rowcount
-        return db.execute(
-            "DELETE FROM holding_level_state WHERE symbol=?", (symbol.upper(),)
-        ).rowcount or removed
+        removed = db.execute(
+            "DELETE FROM holding_defense_state WHERE symbol=?", (symbol.upper(),)
+        ).rowcount
+        return (
+            db.execute(
+                "DELETE FROM holding_level_state WHERE symbol=?", (symbol.upper(),)
+            ).rowcount
+            or removed
+        )
 
 
 def rows(store, entries):
@@ -197,8 +202,15 @@ def rows(store, entries):
         states = {
             r["symbol"]: r for r in db.execute("SELECT * FROM holding_level_state")
         }
-        defenses = {r["symbol"]: r for r in db.execute("SELECT * FROM holding_defense_state")}
-    return [holding_defense.project(overlay(e, states.get(e["symbol"])), defenses.get(e["symbol"])) for e in entries]
+        defenses = {
+            r["symbol"]: r for r in db.execute("SELECT * FROM holding_defense_state")
+        }
+    return [
+        holding_defense.project(
+            overlay(e, states.get(e["symbol"])), defenses.get(e["symbol"])
+        )
+        for e in entries
+    ]
 
 
 def record(
@@ -294,7 +306,11 @@ def compare(store, entries, prices, ratios, now, total, tape, history, sender):
                 "SELECT active_stop,active_mode FROM holding_level_state WHERE symbol=?",
                 (s,),
             ).fetchone()
-            legacy = dict(e, stop_trigger=e["deep_structure_floor"]) if e.get("deep_structure_floor") else e
+            legacy = (
+                dict(e, stop_trigger=e["deep_structure_floor"])
+                if e.get("deep_structure_floor")
+                else e
+            )
             row = advance(db, legacy, prices.get(s), data, now) if mode() != "v1" else e
             active.append(row)
             if volumes:
@@ -312,11 +328,22 @@ def compare(store, entries, prices, ratios, now, total, tape, history, sender):
                         first_trim=row["v2_breakout_trim"],
                     )
                 )
-            elif old and old[1] == "v2" and not e.get("deep_structure_floor") and prices.get(s) and row["stop_trigger"] > old[0]:
-                if w.hb.notify_stop_move(old[0], row["stop_trigger"], prices[s]) and not db.execute(
-                    "SELECT 1 FROM holding_defense_state WHERE symbol=?", (s,)
-                ).fetchone():
-                    moves.append(f"{s} {w.hb.risk_text(row, prices[s], row['stop_trigger'])}")
+            elif (
+                old
+                and old[1] == "v2"
+                and not e.get("deep_structure_floor")
+                and prices.get(s)
+                and row["stop_trigger"] > old[0]
+            ):
+                if (
+                    w.hb.notify_stop_move(old[0], row["stop_trigger"], prices[s])
+                    and not db.execute(
+                        "SELECT 1 FROM holding_defense_state WHERE symbol=?", (s,)
+                    ).fetchone()
+                ):
+                    moves.append(
+                        f"{s} {w.hb.risk_text(row, prices[s], row['stop_trigger'])}"
+                    )
         for event in w.evaluate(
             shadow,
             prices,
