@@ -2294,10 +2294,14 @@ def _update_3m_trend(sym: str, gain_val):
 @app.route("/api/health")
 def api_health():
     """Lightweight health alias (faster than full server-info)."""
+    from server_health import disk_free_gb
+
     payload = {
+        # Stays ok on a low disk, so that alone never fails a deploy check.
         "status": "ok",
         "uptime_seconds": round(time.time() - startup_time, 2),
         "errors_5xx": _ERROR_STATS["5xx"],
+        "disk_free_gb": disk_free_gb(),
     }
     return jsonify(HealthResponse(**payload).model_dump())
 
@@ -14258,7 +14262,7 @@ def get_holdings_brief():
             e["proximity_state"] = record.get("state")
             e["proximity_since_ts"] = record.get("since_ts")
     brief_age = int(now - latest["created_ts"]) if latest else None
-    brief_stale = brief_age is not None and brief_age > 2 * interval + 300
+    brief_stale = bool(latest) and holdings_brief.is_stale(latest["created_ts"], now)
     recent = [
         {
             "created_ts": row["created_ts"],
@@ -18573,7 +18577,8 @@ def _holdings_watch_tick(now=None):
     now = float(now if now is not None else time.time())
     try:
         store = holdings_brief.get_store()
-        latest = store.latest()
+        latest = holdings_watch.optional("snapshot read", store.latest)
+        ratios = {}
         if latest:
             try:
                 import market_sources
@@ -18585,7 +18590,11 @@ def _holdings_watch_tick(now=None):
                 holdings_watch.feed.merge(latest["entries"], {}, None, now, start=True)
             except Exception as exc:
                 holdings_watch.feed.warn("feed startup", exc)
-        ratios = _holdings_volume_ratios(latest["entries"], now) if latest else {}
+            ratios = holdings_watch.optional(
+                "volume ratios",
+                lambda: _holdings_volume_ratios(latest["entries"], now),
+                {},
+            )
         result = holdings_watch.watcher.tick(
             store=store,
             sender=telegram_sender,
@@ -18608,37 +18617,64 @@ def _holdings_watch_tick(now=None):
     return result
 
 
-def _holdings_brief_loop(stop_event):
-    """Half-hourly brief on :00/:30, real-time watch every few seconds."""
+# After a restart, how long the watch waits for the first brief when the saved
+# levels are too old to alert on.
+_HOLDINGS_FIRST_BRIEF_WAIT_S = 300
+
+
+def _holdings_levels_recent():
+    """Whether the saved brief is recent enough to watch right after a restart."""
     import holdings_brief
+
+    store = holdings_brief.get_store()
+    # Never create a brief database just to read it.
+    latest = store.latest() if store.db_path.exists() else None
+    return bool(latest) and not holdings_brief.is_stale(
+        latest["created_ts"], time.time()
+    )
+
+
+def _holdings_brief_loop(stop_event):
+    """Real-time watch every few seconds, with a brief on :00/:30 beside it.
+
+    A brief polls Coinbase for balances, orders and every coin's candles, which
+    can take minutes. It runs on its own thread, one at a time, so a slow or
+    hung reply never pauses the stop checks.
+    """
+    import holdings_brief
+    from holdings_watch import optional
 
     # Let prices and the owner portfolio warm up after a restart.
     if stop_event.wait(120):
         return
-    _holdings_brief_cycle()
-    interval = holdings_brief.interval_seconds()
-    next_brief = holdings_brief.next_run_ts(time.time(), interval)
-    _HOLDINGS_BRIEF_STATE["next_run_ts"] = next_brief
     watch_every = holdings_brief.env_float(
         "MW_HOLDINGS_WATCH_INTERVAL_SECONDS", 8.0, 2.0, 300.0
     )
-    cycle = None
+    brief, next_brief = None, 0
+
+    def start_brief():
+        nonlocal brief, next_brief
+        if brief is None or not brief.is_alive():
+            thread = threading.Thread(
+                target=_holdings_brief_cycle,
+                name="mw-holdings-brief-cycle",
+                daemon=True,
+            )
+            thread.start()
+            brief = thread
+        next_brief = holdings_brief.next_run_ts(
+            time.time(), holdings_brief.interval_seconds()
+        )
+        _HOLDINGS_BRIEF_STATE["next_run_ts"] = next_brief
+
+    optional("brief start", start_brief)
+    if brief and not optional("saved levels", _holdings_levels_recent):
+        brief.join(_HOLDINGS_FIRST_BRIEF_WAIT_S)
     while not stop_event.is_set():
         if time.time() >= next_brief:
-            # A brief refreshes every coin's candles and can take a minute; run
-            # it beside the watch so stop checks never pause, one at a time.
-            if cycle is None or not cycle.is_alive():
-                cycle = threading.Thread(
-                    target=_holdings_brief_cycle,
-                    name="mw-holdings-brief-cycle",
-                    daemon=True,
-                )
-                cycle.start()
-            interval = holdings_brief.interval_seconds()
-            next_brief = holdings_brief.next_run_ts(time.time(), interval)
-            _HOLDINGS_BRIEF_STATE["next_run_ts"] = next_brief
+            optional("brief start", start_brief)
         if os.environ.get("MW_HOLDINGS_WATCH_ENABLED", "1") == "1":
-            _holdings_watch_tick()
+            optional("watch tick", _holdings_watch_tick)
         stop_event.wait(watch_every)
 
 
@@ -18783,8 +18819,6 @@ def _maybe_start_holdings_brief():
             return
         try:
             _HOLDINGS_BRIEF_STOP.clear()
-            _start_clean_zone_scanner()
-            _start_market_movers()
             t = threading.Thread(
                 target=_holdings_brief_loop,
                 args=(_HOLDINGS_BRIEF_STOP,),
@@ -18793,9 +18827,20 @@ def _maybe_start_holdings_brief():
             t.daemon = True
             t.start()
             _HOLDINGS_BRIEF_THREAD = t
-            _start_holdings_buttons()
         except Exception as e:
             logging.warning(f"Failed to start holdings brief: {e}")
+            return
+        # The stop watch is running. One helper that cannot start must not stop
+        # the others.
+        for start in (
+            _start_market_movers,
+            _start_clean_zone_scanner,
+            _start_holdings_buttons,
+        ):
+            try:
+                start()
+            except Exception as e:
+                logging.warning(f"Holdings helper failed to start: {e}")
 
 
 def _holdings_cached_candles(symbol):
@@ -18829,6 +18874,38 @@ def _start_holdings_buttons():
 
 
 atexit.register(_HOLDINGS_BRIEF_STOP.set)
+
+
+# Low-disk warning: on its own thread, with or without the holdings alerts.
+_DISK_WATCH_THREAD = None
+_DISK_WATCH_LOCK = threading.Lock()
+_DISK_WATCH_STOP = threading.Event()
+
+
+def _maybe_start_disk_watch():
+    global _DISK_WATCH_THREAD
+    if os.environ.get("MW_DISK_WATCH_ENABLED", "1") != "1":
+        return
+    with _DISK_WATCH_LOCK:
+        if _DISK_WATCH_THREAD is not None and _DISK_WATCH_THREAD.is_alive():
+            return
+        try:
+            import holdings_brief
+            import server_health
+
+            t = threading.Thread(
+                target=server_health.DiskWatch(holdings_brief.get_store()).loop,
+                args=(_DISK_WATCH_STOP,),
+                name="mw-disk-watch",
+                daemon=True,
+            )
+            t.start()
+            _DISK_WATCH_THREAD = t
+        except Exception as e:
+            logging.warning(f"Failed to start disk watch: {e}")
+
+
+atexit.register(_DISK_WATCH_STOP.set)
 
 
 # News, macro and buzz alerts: separate from the holdings watch, same bot.
@@ -18951,6 +19028,7 @@ def _mw_ensure_background_started():
     _maybe_start_alert_rules_scanner()
     _maybe_start_owner_portfolio_refresher()
     _maybe_start_holdings_brief()
+    _maybe_start_disk_watch()
     _maybe_start_news_watch()
     _maybe_start_paper_loop_feed()
 

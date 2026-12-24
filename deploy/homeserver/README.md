@@ -142,6 +142,18 @@ It never touches the live build, and it deletes nothing if there is no live buil
 "Newest" means built last. To keep a build for good, rename it so that it no longer
 starts with `dist-prev-`.
 
+### Low disk space
+
+With a full disk the backend can no longer save prices, alerts or stops. It checks every
+5 minutes, and below 1.5 GB free it logs a warning and sends a Telegram message to the
+holdings alerts chat, at most every 12 hours. Old frontend builds are the first thing to
+clear.
+
+`/api/health` shows the free space as `disk_free_gb`. On a Mac it can be lower than
+Finder's number, which also counts space macOS can clear by itself.
+
+`MW_DISK_WATCH_ENABLED=0` turns the warning off; the field stays.
+
 ### Back up accounts/watchlists
 
 The whole database is one file:

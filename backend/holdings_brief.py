@@ -177,6 +177,11 @@ def next_run_ts(now: float, interval: int) -> int:
     return int((math.floor(now / interval) + 1) * interval)
 
 
+def is_stale(created_ts: float, now: float) -> bool:
+    """A brief this old has missed two runs in a row."""
+    return now - created_ts > 2 * interval_seconds() + 300
+
+
 def _symbol(value: Any) -> str:
     return str(value or "").upper().split("-")[0]
 
