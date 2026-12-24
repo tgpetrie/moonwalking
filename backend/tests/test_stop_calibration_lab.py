@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -210,6 +211,41 @@ def test_a_stop_never_moves_down(name):
     assert (np.diff(stop, axis=1) >= 0).all()
 
 
+@pytest.mark.parametrize(
+    "prices, low, atr, lock",
+    [
+        ([100, 106], 100, 1.5, 106 - 1.5 * 1.5),
+        ([100, 106], 100, 1.0, 106 - 1.35 * 1.0),
+        ([100, 112], 100, 1.0, 112 - 1.2 * 1.0),
+        ([100, 105], 100, 1.0, None),
+        ([100, 107], 100, 2.0, None),
+        ([100, 90, 97], 90, 1.0, None),
+    ],
+    ids=["4 ATR up", "6 ATR up", "over 8 ATR", "under 6%", "under 4 ATR", "at a loss"],
+)
+def test_the_ratchet_by_hand(prices, low, atr, lock):
+    spot = np.array([prices], dtype=float)
+    seen = SimpleNamespace(
+        entry=spot[:, 0],
+        horizon=len(prices),
+        spot=spot,
+        peak=np.maximum.accumulate(spot, axis=1),
+        fast=np.full_like(spot, atr),
+        slow=np.full_like(spot, atr),
+        support=np.full_like(spot, 50),
+        recent_low=np.full_like(spot, low),
+    )
+    stop, armed_at = lab.stop_path(lab.POLICIES["ratchet"], seen)
+    plain, _ = lab.stop_path(lab.POLICIES["current"], seen)
+    if lock is None:
+        assert armed_at[0] == len(prices)
+        assert np.array_equal(stop, plain)
+    else:
+        assert armed_at[0] == 1
+        assert stop[0, 1] == pytest.approx(lock)
+        assert stop[0, 1] > plain[0, 1]
+
+
 # --- test positions --------------------------------------------------------
 
 
@@ -400,17 +436,18 @@ def test_the_worst_1_in_200_is_the_average_of_the_tail():
 
 
 def test_the_worst_givebacks_are_split_by_whether_the_order_sold():
-    tail = {"giveback": [10, 900, 800, 5], "delay": [np.inf, np.inf, 3, 0]}
+    tail = {"giveback": [10, 900, 800, 5], "delay": [0, np.inf, 3, 0]}
     stage = _stage(np.zeros(4), np.ones(4), np.zeros((4, 168)), np.zeros(4), **tail)
     worst = lab.worst_givebacks(stage, "x|live", top=2)
     assert worst == {"looked_at": 2, "never_sold": 1}
 
 
-def test_giveback_whipsaw_and_rebound_by_hand():
+@pytest.mark.parametrize("back_to, regained", [(110, 1), (109, 0)])
+def test_giveback_whipsaw_and_rebound_by_hand(back_to, regained):
     minutes = [(100, 100, 100, 100)] * (lab.WARMUP_H * 60 + 1)
     minutes += [(100, 110, 100, 110), (110, 110, 99, 99)]
-    minutes += [(99, 104, 99, 104)] * 60 + [(104, 110, 104, 110)]
-    minutes += [(110, 110, 110, 110)] * (8 * 1440)
+    minutes += [(99, 104, 99, 104)] * 60 + [(104, back_to, 104, back_to)]
+    minutes += [(back_to,) * 4] * (8 * 1440)
     rows = [(60 * i, *candle, 1e6) for i, candle in enumerate(minutes)]
     tape = lab.grid(rows, 60)
     hours = lab.hour_state(lab.grid(lab.hour_rows(tape), HOUR))
@@ -421,10 +458,17 @@ def test_giveback_whipsaw_and_rebound_by_hand():
     sale = 105 * 0.999
     assert got["gross"] == pytest.approx(sale / 100 - 1, rel=1e-5)
     assert got["giveback"] == pytest.approx(1800 * (110 - sale) / 100, rel=1e-5)
-    assert got["fired"] == got["regained"] == 1
-    assert got["rebound"] == pytest.approx(110 / 105 - 1, rel=1e-5)
+    assert (got["fired"], got["regained"]) == (1, regained)
+    assert got["rebound"] == pytest.approx(back_to / 105 - 1, rel=1e-5)
     assert got["delay"] == 0
     assert got["distance"] == pytest.approx(0.05)
+
+
+def test_the_48h_atr_is_counted_at_the_start_only():
+    _, p = positions()
+    p.slow[0, 0] = np.nan
+    trails = lab.outcomes(p, {"x": lab.Fill()})["trails"]
+    assert trails.tolist() == [False, True, True]
 
 
 def test_drift_earns_no_timing_value():
@@ -642,6 +686,12 @@ def test_the_study_runs_end_to_end(results):
     assert sum(row["positions"] for row in data["trails"].values()) == (
         data["check"]["positions"]
     )
+    for book in results["buffers"].values():
+        for cost in book["cost"].values():
+            assert cost["0.004"]["gap"] in (
+                0,
+                None,
+            )  # the buffer others are set against
     # Tuning outcomes end before the first position of the check opens.
     assert data["tune"]["last"] + lab.OUTCOME_S < data["check"]["first"]
     assert set(results["policies"]["all"]) == set(lab.HEADLINE)
