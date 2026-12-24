@@ -45,6 +45,7 @@ class Coinbase:
         self.bid, self.ask = "100", "100.1"
         self.quote_time = lambda: datetime.now(timezone.utc)
         self.listed = {"BTC-USD": self.product(), "BTC-USDC": self.product()}
+        self.symbol = "BTC"
         self.balance, self.held = "2", "0"
         self.open_orders = []
         self.venue_preview = {
@@ -84,7 +85,7 @@ class Coinbase:
         if path.endswith("/accounts"):
             account = {
                 "uuid": "a",
-                "currency": "BTC",
+                "currency": self.symbol,
                 "available_balance": {"value": self.balance},
                 "hold": {"value": self.held},
             }
@@ -119,23 +120,36 @@ class Coinbase:
             return Response(self.venue_preview)
         assert path == orders.SUBMIT_PATH
         answer = self.submit_answers.pop(0) if self.submit_answers else None
+        if callable(answer):
+            answer = answer(json)
         if isinstance(answer, Exception):
             raise answer
-        if answer is not None:
-            return answer
-        size = json["order_configuration"][next(iter(json["order_configuration"]))]
-        self.held = size["base_size"]
-        self.balance = str(Decimal(self.balance) - Decimal(size["base_size"]))
-        self.open_orders = [
-            {
-                "order_id": "order-1",
-                "product_id": json["product_id"],
-                "side": json["side"],
-                "status": "OPEN",
-                "order_configuration": json["order_configuration"],
-            }
-        ]
-        return Response({"success": True, "success_response": {"order_id": "order-1"}})
+        return answer if answer is not None else self.place(json)
+
+    def place(self, body):
+        """Accept an order. A repeated client_order_id returns the first one."""
+        for order in self.open_orders:
+            if order.get("client_order_id") == body["client_order_id"]:
+                return self.accepted(order)
+        size = next(iter(body["order_configuration"].values()))["base_size"]
+        self.held = str(Decimal(self.held) + Decimal(size))
+        self.balance = str(Decimal(self.balance) - Decimal(size))
+        order = {
+            "order_id": f"order-{len(self.open_orders) + 1}",
+            "client_order_id": body["client_order_id"],
+            "product_id": body["product_id"],
+            "side": body["side"],
+            "status": "OPEN",
+            "order_configuration": body["order_configuration"],
+        }
+        self.open_orders.append(order)
+        return self.accepted(order)
+
+    @staticmethod
+    def accepted(order):
+        return Response(
+            {"success": True, "success_response": {"order_id": order["order_id"]}}
+        )
 
 
 @pytest.fixture
@@ -157,6 +171,7 @@ def desk(monkeypatch):
     venue.service = portfolio_mode.PortfolioService(client())
     monkeypatch.setattr(portfolio_mode, "_SERVICE", venue.service)
     monkeypatch.setattr(orders, "_PREVIEWS", {})
+    monkeypatch.setattr(orders, "RECONCILE_WAITS", (0.0, 0.0))
     monkeypatch.setattr(
         backend_app,
         "last_current_prices",
@@ -335,8 +350,7 @@ def test_a_halted_pair_is_refused(desk, monkeypatch):
     [
         ({**PROTECT, "stop_price": "100"}, "invalid_stop_price"),
         ({**PROTECT, "limit_price": "91"}, "invalid_limit_price"),
-        # Both round up to 90.01, which would leave no room below the stop.
-        ({**PROTECT, "limit_price": "90.0005"}, "invalid_limit_price"),
+        ({**PROTECT, "limit_price": "90.001"}, "invalid_limit_price"),
         ({**TRIM, "limit_price": "100"}, "invalid_limit_price"),
     ],
 )
@@ -397,7 +411,7 @@ def test_preview_snaps_and_returns_the_venue_cost(desk):
                 "order_configuration": {
                     "stop_limit_stop_limit_gtc": {
                         "base_size": "0.512",
-                        "limit_price": "89.01",
+                        "limit_price": "89",
                         "stop_price": "90.01",
                         "stop_direction": "STOP_DIRECTION_STOP_DOWN",
                     }
@@ -406,9 +420,7 @@ def test_preview_snaps_and_returns_the_venue_cost(desk):
         )
     ]
     assert data["estimated_fee"] == "0.27"
-    assert Decimal(data["net_proceeds"]) == Decimal("0.512") * Decimal(
-        "89.01"
-    ) - Decimal("0.27")
+    assert Decimal(data["net_proceeds"]) == Decimal("0.512") * 89 - Decimal("0.27")
     assert data["warnings"] == []
     assert data["expires_in_seconds"] == 30
     assert uuid.UUID(data["client_order_id"])
@@ -430,7 +442,7 @@ def test_trim_is_a_plain_limit_and_a_wide_spread_is_a_warning(desk):
 def test_a_coarser_price_increment_wins(desk):
     desk.listed["BTC-USD"] = desk.product(price_increment="0.5")
     data = preview(desk).get_json()
-    assert (data["limit_price"], data["stop_price"]) == ("89.5", "90.5")
+    assert (data["limit_price"], data["stop_price"]) == ("89", "90.5")
 
 
 def test_usdc_is_used_when_there_is_no_open_usd_book(desk):

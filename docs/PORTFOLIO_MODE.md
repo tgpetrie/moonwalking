@@ -48,16 +48,32 @@ and use a key with View and Trade, never Transfer. The paper exit collector
 still requires a View-only key.
 
 1. `POST /api/portfolio/orders/preview` with `symbol`, `intent`, `base_size`,
-   `limit_price` and, for `protect`, `stop_price`. Size rounds down and prices
-   round up to the product's increments. The answer has the fee, net proceeds
-   at the limit price, warnings, `preview_id` and `client_order_id`.
+   `limit_price` and, for `protect`, `stop_price`. `product_id` is optional
+   and picks the `-USD` or `-USDC` book. The answer has the fee, net proceeds
+   at the limit price, `balance`, warnings, `preview_id` and `client_order_id`.
 2. `POST /api/portfolio/orders/submit` with that `preview_id` and
    `client_order_id` within 30 seconds. All checks run again. Repeating the
    call returns the first result; it never places a second order.
 
-Both steps refuse stale or halted prices. If the submit answers
-`order_outcome_unknown`, check open orders on Coinbase before trying again.
-Previews live in process memory, so the backend must stay at one worker.
+Both steps refuse stale or halted prices and books that cannot take the order.
+
+- **Rounding:** size rounds down. A trim's limit rounds up. A stop rounds up,
+  unless that would reach the bid, then down. The stop's limit rounds down and
+  stays at least 2 ticks under the stop. `adjustments` says when it was moved.
+- **Book:** without `product_id`, the order uses the book the coin's open
+  sells already rest on, then `-USD`, then `-USDC`.
+- **Locked coins:** `balance` splits the holding into free and locked, with
+  each open sell order. Asking for more than the free part is `balance_locked`.
+- **Lost answers:** if Coinbase does not answer a submit, the backend looks for
+  the order by `client_order_id`. If it still cannot tell, the answer is
+  `order_outcome_unknown`. Submit the same preview again to check or finish it.
+  New previews of that coin are refused (`order_unresolved`) until it settles.
+- **One at a time:** sending an order voids the other open previews of that
+  coin (`preview_superseded`).
+
+Previews live in process memory, so the backend must stay at one worker. A
+restart also forgets an order whose outcome is unknown: check open orders on
+Coinbase before placing another.
 
 ## Deliberate omissions
 
