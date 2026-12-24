@@ -241,12 +241,14 @@ def _stale(message: str) -> OrderError:
 def _require_app_price(symbol: str, product_id: str | None = None) -> None:
     """The app's own live-price rule, the one behind its stop alerts.
 
-    A coin the USD feed does not carry may pass only for a USDC book, where
-    the Coinbase quote below is then the only live price.
+    The feed follows USD pairs only. A coin it does not carry, or whose USD pair
+    is halted, may pass only for a USDC book, where the Coinbase quote below is
+    then the live price. ``product_id`` is None until the book is chosen.
     """
     state = str((_live_price(symbol) if _live_price else {}).get("state") or "")
     if state == "LIVE" or (
-        state == "UNTRACKED" and (product_id is None or product_id.endswith("-USDC"))
+        state in ("UNTRACKED", "PAIR_HALTED")
+        and (product_id is None or product_id.endswith("-USDC"))
     ):
         return
     if state == "PAIR_HALTED":
@@ -653,9 +655,15 @@ def _submit():
         bid, _ask = _venue_quote(client, record.product_id)
         _check_prices(ticket.intent, ticket.limit_price, ticket.stop_price, bid)
         if time.monotonic() >= record.expires_at:
-            raise _unknown_outcome() if previous == "unknown" else _expired()
+            raise _expired()
         sent = True
         return _send_order(client, record, user["id"], resend=previous == "unknown")
+    except (OrderError, portfolio.PortfolioModeError) as error:
+        if previous == "unknown" and not sent:
+            # The check only stopped a resend. The first attempt may be resting
+            # or filled, so this must not read as "rejected".
+            raise _unknown_outcome() from error
+        raise
     finally:
         # A failed check sent nothing, so the owner may try again in the TTL.
         # Anything unexpected after sending must stay "unknown", never "ready".

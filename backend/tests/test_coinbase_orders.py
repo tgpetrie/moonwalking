@@ -583,6 +583,55 @@ def test_a_refused_resend_does_not_hide_a_possible_first_order(desk, second):
     assert len(desk.submits) == 2
 
 
+def _crossed_stop(desk, monkeypatch):
+    desk.bid = "89.5"
+
+
+def _halted(desk, monkeypatch):
+    import holding_feed
+
+    monkeypatch.setitem(holding_feed.statuses, "BTC-USD", ("offline", time.time()))
+
+
+def _view_only_key(desk, monkeypatch):
+    desk.permissions["can_trade"] = False
+
+
+def _coinbase_down(desk, monkeypatch):
+    def fail(*args, **kwargs):
+        raise requests.ConnectionError("down")
+
+    monkeypatch.setattr(desk, "get", fail)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [_crossed_stop, _old_feed, _old_quote, _halted, _view_only_key, _coinbase_down],
+)
+def test_a_blocked_retry_still_says_the_first_order_may_exist(
+    desk, monkeypatch, change
+):
+    ready = signed_off(desk)
+    desk.submit_answers = [requests.Timeout("slow")]
+    refused(desk.http.post(SUBMIT, json=ready), 502, "order_outcome_unknown")
+    with monkeypatch.context() as patch:
+        change(desk, patch)
+        for _ in range(2):
+            refused(desk.http.post(SUBMIT, json=ready), 502, "order_outcome_unknown")
+    assert len(desk.submits) == 1
+
+
+def test_a_halted_usd_pair_does_not_block_an_open_usdc_book(desk, monkeypatch):
+    _halted(desk, monkeypatch)
+    desk.listed["BTC-USD"] = desk.product(status="offline")
+    ready = signed_off(desk)
+    assert desk.posts[0][1]["product_id"] == "BTC-USDC"
+    assert desk.http.post(SUBMIT, json=ready).status_code == 200
+    # The USDC book still needs its own fresh quote.
+    _old_quote(desk, monkeypatch)
+    refused(preview(desk), 409, "stale_price")
+
+
 def test_the_order_client_refuses_any_other_path():
     client = orders.CoinbaseOrderClient("key", "test", http_session=object())
     with pytest.raises(ValueError):
