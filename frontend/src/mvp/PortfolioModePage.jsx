@@ -690,13 +690,16 @@ export default function PortfolioModePage({ owner }) {
     setFocusedSymbol(next);
   });
   const openHolding = (symbol) => openCoin?.(symbol, { source: "portfolio", symbol, tab: "playbook" });
-  // Deep links and Back/Forward: the address decides what is open.
-  const linked = focusedSymbol && positions.has(focusedSymbol) ? focusedSymbol : null;
+  // Deep links and Back/Forward: the address decides what is open. Market-mover
+  // alerts link coins that are not held; those wait for the portfolio, so a held
+  // coin is never opened without its position.
+  const linkedHeld = positions.has(focusedSymbol);
+  const linked = focusedSymbol && (linkedHeld || (portfolio && /^[A-Z0-9]{1,20}$/.test(focusedSymbol))) ? focusedSymbol : null;
   useEffect(() => {
     if (linked === shown.current) return;
     shown.current = linked;
-    showCoin?.(linked, { source: "portfolio", symbol: linked, tab: "playbook" });
-  }, [linked, showCoin]);
+    showCoin?.(linked, { source: "portfolio", symbol: linked, tab: linkedHeld ? "playbook" : "coin" });
+  }, [linked, linkedHeld, showCoin]);
 
   useEffect(() => {
     const syncFocus = () => setFocusedSymbol(new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
