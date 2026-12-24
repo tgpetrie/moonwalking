@@ -1,0 +1,69 @@
+/* Order preview: the last screen before a real Coinbase order.
+   It renders on document.body, outside .mw-app, so it sets the shell's colour
+   names itself for .mw-button to use. */
+.order-preview {
+  --mw-text: var(--text-primary);
+  --mw-muted: rgba(255, 255, 255, 0.68);
+  --mw-line: rgba(255, 255, 255, 0.14);
+  --mw-signal: var(--color-amber);
+  position: fixed; inset: 0; z-index: var(--z-modal); display: grid; place-items: center; padding: var(--space-4); overflow-y: auto;
+  background: rgba(0, 0, 0, 0.75); font-family: var(--font-sans); font-size: 14px; color: var(--mw-text);
+}
+.order-preview__panel {
+  box-sizing: border-box; display: grid; gap: var(--space-4); width: 100%; max-width: 520px; padding: var(--space-5);
+  background: #0c0912; border: 1px solid var(--mw-line); border-radius: var(--r-3); outline: none;
+}
+:where(.order-preview) :where(h2, p, dl, dd, ul) { margin: 0; }
+.order-preview button { font-family: inherit; }
+.order-preview button:focus-visible { outline: 2px solid var(--mw-signal); outline-offset: 2px; }
+.order-preview header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.order-preview h2 { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.order-preview__close {
+  flex: none; width: 44px; height: 44px; margin: -10px -12px -10px 0; font-size: 24px; line-height: 1; cursor: pointer;
+  color: var(--mw-muted); background: none; border: 0; border-radius: var(--r-2);
+}
+.order-preview__close:hover { color: var(--mw-text); }
+
+.order-preview__choices { display: grid; gap: var(--space-2); }
+.order-preview__picker { display: flex; gap: 6px; }
+.order-preview__picker button {
+  flex: 1; min-width: 0; min-height: 44px; padding: 6px 8px; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer;
+  color: var(--mw-muted); background: transparent; border: 1px solid var(--mw-line); border-radius: var(--r-2);
+}
+.order-preview__picker button:hover:not(:disabled) { color: var(--mw-text); }
+.order-preview__picker button[aria-pressed="true"] { color: var(--mw-text); background: color-mix(in srgb, var(--mw-signal) 12%, transparent); border-color: var(--mw-signal); }
+.order-preview__picker button:disabled { cursor: not-allowed; opacity: 0.6; }
+
+.order-preview__notice { --tone: var(--caution); display: grid; gap: 6px; justify-items: start; padding: var(--space-3); border: 1px solid var(--mw-line); border-left: 3px solid var(--tone); border-radius: var(--r-3); overflow-wrap: anywhere; }
+.order-preview__notice[data-tone="danger"] { --tone: var(--danger); }
+.order-preview__notice[data-tone="ok"] { --tone: var(--status-ok); }
+.order-preview__notice .order-preview__rows { width: 100%; }
+.order-preview :is(.order-preview__notice p, .order-preview__notice li, .order-preview__message, .order-preview__notes) { color: var(--mw-muted); font-size: 13px; line-height: 1.45; }
+.order-preview ul { padding-left: 18px; list-style: disc; }
+.order-preview code { color: var(--mw-text); font-family: var(--font-mono-numeric); font-size: 12px; overflow-wrap: anywhere; }
+
+.order-preview__source { color: var(--mw-muted); font-size: 13px; }
+.order-preview__source b { margin-right: 6px; color: var(--mw-text); }
+.order-preview__rows { margin: var(--space-2) 0; }
+.order-preview__rows > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 7px 0; border-top: 1px solid var(--mw-line); }
+.order-preview__rows dt { color: var(--mw-muted); }
+.order-preview__rows dd { min-width: 0; margin-left: auto; font-weight: 600; text-align: right; font-variant-numeric: lining-nums tabular-nums; overflow-wrap: anywhere; }
+.order-preview__rows [data-strong] :is(dt, dd) { color: var(--mw-text); font-size: 16px; font-weight: 700; }
+.order-preview [aria-busy="true"] dd { opacity: 0.55; }
+.order-preview__notes { margin-top: var(--space-2); }
+
+.order-preview footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+.order-preview footer .mw-button { letter-spacing: 0.03em; text-transform: none; font-size: 14px; }
+.order-preview .mw-button--sm { min-height: 40px; letter-spacing: 0; text-transform: none; font-size: 13px; }
+.order-preview__timer { flex: 1 1 100%; min-height: 20px; color: var(--mw-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.order-preview__timer:empty { display: none; }
+.order-preview__timer[data-urgent] { color: var(--caution); }
+
+@media (max-width: 480px) {
+  .order-preview { padding: 0; place-items: end stretch; }
+  .order-preview__panel { max-width: none; padding: var(--space-4); }
+  /* The details scroll; the time left and the buttons stay in view. */
+  .order-preview footer { position: sticky; bottom: 0; margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-4)); padding: var(--space-3) var(--space-4); background: #0c0912; border-top: 1px solid var(--mw-line); }
+  .order-preview footer .mw-button { flex: 1 1 100%; }
+  .order-preview footer .mw-button--primary { box-shadow: none; }
+}

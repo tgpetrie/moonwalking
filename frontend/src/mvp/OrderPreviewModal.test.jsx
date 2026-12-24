@@ -1,0 +1,413 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import Decimal from "decimal.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import OrderPreviewModal from "./OrderPreviewModal.jsx";
+import { buildOrderTicket, previewOrder, submitOrder } from "./coinbaseOrdersClient.js";
+
+// The network is faked at fetch, so these run the real client under the modal.
+
+const PREVIEW = "/api/portfolio/orders/preview";
+const SUBMIT = "/api/portfolio/orders/submit";
+const RULES = { price_increment: "0.01", base_increment: "0.001" };
+
+const qnt = (overrides = {}) => ({
+  symbol: "QNT", quantity: 15.19, available_quantity: 15.19, held_quantity: 0, orders_known: true, open_orders: [],
+  price_usd: 115, market_value_usd: 1746.85, volume_24h_usd: 9_000_000, ...RULES,
+  risk_levels: { stop: 108.5, support_low: 109, support_high: 111, trim: 130, hourly_atr: 1 },
+  ...overrides,
+});
+const partlyLocked = (overrides = {}) => qnt({
+  available_quantity: 5.19, held_quantity: 10,
+  open_orders: [{ order_id: "resting-1", side: "SELL", product_id: "QNT-USDC", order_type: "stop_limit", remaining_size: 10, stop_price: 105, limit_price: 104 }],
+  ...overrides,
+});
+const lockedBalance = {
+  total: "15.19", free: "5.19", locked: "10", locked_in_orders: "10", locked_other: "0", orders_known: true,
+  open_sells: [{ order_id: "resting-1", product_id: "QNT-USDC", order_type: "stop_limit", size: "10", stop_price: "105", limit_price: "104", stranded: false }],
+};
+const answer = (status, payload) => ({ status, ok: status === 200, json: async () => payload });
+const refuse = (status, code, error, details = {}) => answer(status, { status: "rejected", code, error, ...details });
+const html = (status) => ({ status, ok: false, json: async () => { throw new SyntaxError("not JSON"); } });
+
+let previews = 0;
+function previewed(body, overrides = {}) {
+  previews += 1;
+  const gross = new Decimal(body.base_size).times(body.limit_price);
+  const stop = body.stop_price ?? null;
+  const gap = stop && new Decimal(stop).minus(body.limit_price);
+  return answer(200, {
+    status: "previewed", preview_id: `preview-${previews}`, client_order_id: `client-${previews}`, expires_in_seconds: 30,
+    symbol: body.symbol, intent: body.intent, product_id: `${body.symbol}-USDC`, side: "SELL",
+    base_size: body.base_size, limit_price: body.limit_price, stop_price: stop, best_bid: "114.98", best_ask: "115.02",
+    limit_buffer: gap ? { per_coin: gap.toFixed(), pct: gap.div(stop).times(100).toNumber(), ticks: 44, value: gap.times(body.base_size).toFixed() } : null,
+    balance: { total: "15.19", free: "15.19", locked: "0", open_sells: [], orders_known: true },
+    gross_proceeds: gross.toFixed(), estimated_fee: "6.57", commission_rate_pct: 0.4, net_proceeds: gross.minus("6.57").toFixed(),
+    warnings: [], adjustments: [], ...overrides,
+  });
+}
+const placed = (overrides = {}) => answer(200, {
+  status: "submitted", order_id: "venue-order-9", client_order_id: "client-1", symbol: "QNT", product_id: "QNT-USDC",
+  base_size: "15.19", limit_price: "108.06", stop_price: "108.5", ...overrides,
+});
+
+let onPreview;
+let onSubmit;
+const sent = (path) => fetch.mock.calls.filter(([url]) => url === path).map(([, init]) => JSON.parse(init.body));
+const button = (name) => screen.getByRole("button", { name });
+const confirmButton = () => button("Confirm & Place on Coinbase");
+const row = (name) => screen.getByText(name, { selector: "dt" }).nextElementSibling;
+const ready = async () => { await screen.findByText(/^Preview expires in/); };
+const open = (holding = qnt(), props = {}) => render(<OrderPreviewModal holding={holding} onClose={() => {}} {...props} />);
+
+beforeEach(() => {
+  previews = 0;
+  onPreview = (body) => previewed(body);
+  onSubmit = () => placed();
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => (url === PREVIEW ? onPreview : onSubmit)(JSON.parse(init.body), init)));
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe("the ticket", () => {
+  const ticket = (holding, choice = {}) => buildOrderTicket({ holding, rules: holding, intent: "protect", preset: "swing", slicePct: 100, ...choice });
+  const penny = (symbol, price, tick, stop) => qnt({
+    symbol, quantity: 250000, price_usd: price, market_value_usd: price * 250000, price_increment: tick, base_increment: "1",
+    risk_levels: { stop, support_low: stop, support_high: price, trim: price * 1.2, hourly_atr: price * 0.01 },
+  });
+
+  it.each([
+    ["AMP", 0.00045, "0.0000001", 0.00043],
+    ["AMP on a coarse step", 0.00045, "0.00001", 0.00043],
+    ["COTI", 0.00595, "0.000001", 0.0057],
+    ["COTI on a coarse step", 0.00595, "0.0001", 0.0057],
+    ["LMTS", 0.013, "0.00001", 0.0125],
+    ["LMTS on a coarse step", 0.013, "0.0001", 0.0125],
+  ])("keeps 2 price steps between stop and limit for %s", (_name, price, tick, stop) => {
+    for (const preset of ["swing", "tight"]) {
+      const { body, unavailable } = ticket(penny("AMP", price, tick, stop), { preset });
+      if (unavailable) { expect(preset).toBe("tight"); continue; } // a coarse step can make both stops the same
+      const gap = new Decimal(body.stop_price).minus(body.limit_price);
+      expect(gap.gte(new Decimal(tick).times(2))).toBe(true);
+      for (const value of [body.stop_price, body.limit_price]) {
+        expect(value).toMatch(/^\d+(\.\d+)?$/); // never 4.5e-7
+        expect(new Decimal(value).mod(tick).isZero()).toBe(true);
+      }
+    }
+  });
+
+  it("says so when the price step leaves no room for a limit", () => {
+    expect(ticket(penny("AMP", 0.00045, "0.0002", 0.0004)).unavailable).toMatch(/leaves no room/);
+  });
+
+  it("widens the limit buffer for thinly traded coins", () => {
+    expect(ticket(qnt()).body).toEqual({ symbol: "QNT", intent: "protect", base_size: "15.19", stop_price: "108.5", limit_price: "108.06" });
+    expect(ticket(qnt({ volume_24h_usd: 100_000 }))).toMatchObject({ bufferPct: 1.5, body: { limit_price: "106.87" } });
+  });
+
+  it.each([
+    [25, "3.797"], [50, "7.595"], [100, "15.19"],
+  ])("rounds a %i%% trim down to the size step", (slicePct, base_size) => {
+    expect(ticket(qnt(), { intent: "trim", slicePct }).body).toEqual({ symbol: "QNT", intent: "trim", base_size, limit_price: "130" });
+  });
+
+  it.each([
+    ["a stale price", { price_feed_stale: true }, {}, /Waiting for a live price/],
+    ["a stop price has passed", { price_usd: 108 }, {}, /already under this stop/],
+    ["a target price has reached", { price_usd: 131 }, { intent: "trim" }, /would sell at once/],
+    ["a slice under one size step", { base_increment: "100" }, {}, /smaller than Coinbase can sell/],
+    ["no levels", { risk_levels: {} }, {}, /No stop level yet/],
+  ])("makes no order for %s", (_name, holding, choice, reason) => {
+    const result = ticket(qnt(holding), choice);
+    expect(result.unavailable).toMatch(reason);
+    expect(result.body).toBeUndefined();
+  });
+});
+
+describe("the client", () => {
+  const ids = { preview_id: "p", client_order_id: "c" };
+
+  it.each([
+    ["an accepted order", () => placed(), false, "placed"],
+    ["a refusal", () => refuse(422, "venue_rejected", "No"), false, "refused"],
+    ["an expired preview", () => refuse(410, "preview_expired", "Expired"), true, "refused"],
+    ["the server's own unknown", () => answer(502, { status: "unknown", code: "order_outcome_unknown", error: "?" }), false, "unknown"],
+    ["a submit already running", () => refuse(409, "submit_in_progress", "Busy"), false, "unknown"],
+    ["a crash page", () => html(500), false, "unknown"],
+    ["a proxy error", () => answer(502, { ok: false, error: "backend_unreachable" }), false, "unknown"],
+    ["a success without an order id", () => placed({ order_id: null }), false, "unknown"],
+    ["no connection", () => { throw new TypeError("Failed to fetch"); }, false, "unknown"],
+    ["signed out before sending", () => refuse(401, "unauthorized", "Sign in"), false, "refused"],
+    ["signed out while checking a lost order", () => refuse(401, "unauthorized", "Sign in"), true, "unknown"],
+    ["a restarted server while checking a lost order", () => refuse(404, "preview_not_found", "Gone"), true, "unknown"],
+  ])("reads %s", async (_name, reply, retry, outcome) => {
+    onSubmit = reply;
+    await expect(submitOrder(ids, { retry })).resolves.toMatchObject({ outcome });
+    expect(sent(SUBMIT)).toEqual([ids]);
+  });
+
+  it("gives up on a server that never answers, without calling it a refusal", async () => {
+    vi.useFakeTimers();
+    onSubmit = (_body, { signal }) => new Promise((_, reject) => { signal.addEventListener("abort", () => reject(new Error("aborted"))); });
+    const result = submitOrder(ids);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(result).resolves.toMatchObject({ outcome: "unknown" });
+  });
+
+  it("never treats a broken preview answer as a preview", async () => {
+    onPreview = () => answer(200, { status: "previewed" });
+    await expect(previewOrder({})).rejects.toMatchObject({ code: "unreadable" });
+    onPreview = () => { throw new TypeError("Failed to fetch"); };
+    await expect(previewOrder({})).rejects.toMatchObject({ code: "unreachable", message: expect.stringMatching(/No order was sent/) });
+  });
+});
+
+describe("OrderPreviewModal", () => {
+  it("shows nothing without a holding", () => {
+    open(null);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("previews a full swing stop with Coinbase's fee, buffer and net", async () => {
+    open();
+    await ready();
+    expect(sent(PREVIEW)).toEqual([{ symbol: "QNT", intent: "protect", base_size: "15.19", stop_price: "108.5", limit_price: "108.06" }]);
+    expect(screen.getByRole("dialog", { name: "Sell QNT on Coinbase" })).toBeInTheDocument();
+    expect(screen.getByText("Coinbase preview")).toBeInTheDocument();
+    expect(row("Sell")).toHaveTextContent("15.19 QNT on QNT-USDC");
+    expect(row("Stop")).toHaveTextContent("$108.50");
+    expect(row("Limit")).toHaveTextContent("$108.06");
+    expect(row("Slippage buffer")).toHaveTextContent("0.41% · up to $6.68");
+    expect(row("Coinbase fee")).toHaveTextContent("$6.57 (0.40%)");
+    expect(row("You keep at the limit")).toHaveTextContent("$1,634.86");
+    expect(sent(SUBMIT)).toEqual([]);
+  });
+
+  it("re-previews for the tight preset, a trim and each share", async () => {
+    open();
+    await ready();
+    fireEvent.click(button("Tight Lock-Gains"));
+    await waitFor(() => expect(sent(PREVIEW)).toHaveLength(2));
+    expect(sent(PREVIEW)[1]).toMatchObject({ intent: "protect", stop_price: "110.97", limit_price: "110.52" });
+
+    fireEvent.click(button("Trim / Limit Sell"));
+    await waitFor(() => expect(sent(PREVIEW)).toHaveLength(3));
+    expect(screen.queryByRole("group", { name: "Stop preset" })).toBeNull();
+    fireEvent.click(button("50%"));
+    fireEvent.click(button("100%"));
+    await waitFor(() => expect(sent(PREVIEW)).toHaveLength(5));
+    expect(sent(PREVIEW).slice(2)).toEqual(["3.797", "7.595", "15.19"].map((base_size) => ({ symbol: "QNT", intent: "trim", base_size, limit_price: "130" })));
+    await ready();
+    expect(row("Slippage buffer")).toHaveTextContent("can't sell below the limit");
+    expect(button("100%")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows every digit of a sub-penny price", async () => {
+    open(qnt({ symbol: "AMP", quantity: 250000, available_quantity: 250000, price_usd: 0.00045, market_value_usd: 112.5, price_increment: "0.0000001",
+      base_increment: "1", risk_levels: { stop: 0.0004301, support_low: 0.00043, support_high: 0.00044, trim: 0.0005, hourly_atr: 0.000004 } }));
+    await ready();
+    expect(row("Stop")).toHaveTextContent("$0.0004301");
+    expect(row("Limit")).toHaveTextContent("$0.0004283");
+    expect(row("Sell")).toHaveTextContent("250,000 AMP");
+  });
+
+  it("ignores a preview that arrives after the choice changed", async () => {
+    let answerFirst;
+    onPreview = (body) => (body.intent === "protect" ? new Promise((resolve) => { answerFirst = () => resolve(previewed(body)); }) : previewed(body));
+    open();
+    await waitFor(() => expect(answerFirst).toBeTypeOf("function"));
+    fireEvent.click(button("Trim / Limit Sell"));
+    await ready();
+    await act(async () => { answerFirst(); });
+    expect(row("Limit")).toHaveTextContent("$130.00");
+    fireEvent.click(confirmButton());
+    await screen.findByText("Order placed on Coinbase");
+    expect(sent(SUBMIT)).toEqual([{ preview_id: "preview-1", client_order_id: "client-1" }]);
+  });
+
+  it("does not move the order when the live price does, until Refresh", async () => {
+    const view = open();
+    await ready();
+    view.rerender(<OrderPreviewModal holding={qnt({ price_usd: 116, risk_levels: { ...qnt().risk_levels, stop: 109.5 } })} onClose={() => {}} />);
+    expect(row("Stop")).toHaveTextContent("$108.50");
+    expect(sent(PREVIEW)).toHaveLength(1);
+    fireEvent.click(button("Refresh Preview"));
+    await waitFor(() => expect(row("Stop")).toHaveTextContent("$109.50"));
+    expect(sent(PREVIEW)).toHaveLength(2);
+  });
+
+  it("counts down 30 seconds, then needs a new preview", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    open();
+    await ready();
+    expect(screen.getByRole("timer")).toHaveTextContent(/expires in (30|29)s/);
+    act(() => { vi.advanceTimersByTime(20_000); });
+    expect(screen.getByRole("timer")).toHaveTextContent(/expires in (10|9)s/);
+    expect(confirmButton()).toBeEnabled();
+    act(() => { vi.advanceTimersByTime(10_000); });
+    expect(screen.getByText("Preview expired. Refresh it to continue.")).toBeInTheDocument();
+    expect(confirmButton()).toBeDisabled();
+    fireEvent.click(button("Refresh Preview"));
+    await ready();
+    expect(confirmButton()).toBeEnabled();
+    fireEvent.click(confirmButton());
+    await screen.findByText("Order placed on Coinbase");
+    expect(sent(SUBMIT)).toEqual([{ preview_id: "preview-2", client_order_id: "client-2" }]);
+  });
+
+  it("is read-only with estimates while live orders are off", async () => {
+    onPreview = () => refuse(403, "live_orders_disabled", "Live orders are turned off on this server.");
+    open();
+    expect(await screen.findByText("Read-only preview")).toBeInTheDocument();
+    expect(screen.getByText("Estimate")).toBeInTheDocument();
+    expect(row("Estimated fee")).toHaveTextContent("$9.85 (0.60%)");
+    expect(row("You keep at the limit")).toHaveTextContent("$1,631.58");
+    expect(confirmButton()).toBeDisabled();
+    expect(screen.queryByRole("timer")).toBeNull();
+    fireEvent.click(button("Tight Lock-Gains"));
+    await waitFor(() => expect(row("Stop")).toHaveTextContent("$110.97"));
+    expect(screen.getByText("Read-only preview")).toBeInTheDocument();
+  });
+
+  it("explains a locked balance and offers the free part", async () => {
+    onPreview = (body) => (new Decimal(body.base_size).gt("5.19")
+      ? refuse(422, "balance_locked", "5.19 of your 15.19 QNT is free to sell.", { available_size: "5.19", balance: lockedBalance })
+      : previewed(body, { balance: lockedBalance }));
+    open(partlyLocked());
+    const notice = await screen.findByRole("alert", { name: "Locked balance" });
+    expect(notice).toHaveTextContent("5.19 of 15.19 QNT is free to sell");
+    expect(within(notice).getByRole("listitem")).toHaveTextContent("10 QNT · QNT-USDC · stop $105.00 · limit $104.00");
+    await waitFor(() => expect(button("Refresh Preview")).toBeEnabled());
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(confirmButton()).toBeDisabled();
+
+    fireEvent.click(button("Use the free 5.19 QNT"));
+    await ready();
+    expect(sent(PREVIEW).at(-1)).toMatchObject({ base_size: "5.19", stop_price: "108.5" });
+    expect(confirmButton()).toBeEnabled();
+    expect(screen.getByRole("region", { name: "Locked balance" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Use the free/ })).toBeNull();
+  });
+
+  it("names a stranded stop that holds the whole position", async () => {
+    const balance = { total: "900", free: "0", locked: "900", orders_known: true,
+      open_sells: [{ order_id: "s", product_id: "LMTS-USDC", size: "900", stop_price: "0.0135", limit_price: "0.0134", stranded: true }] };
+    onPreview = () => refuse(422, "balance_locked", "0 is free", { available_size: "0", balance });
+    open(qnt());
+    const notice = await screen.findByRole("alert", { name: "Locked balance" });
+    expect(notice).toHaveTextContent("All 900 QNT is locked");
+    expect(notice).toHaveTextContent("Cancel an open order there to free it.");
+    expect(notice).toHaveTextContent("stop reached but not filled, so it no longer protects you");
+    expect(screen.queryByRole("button", { name: /^Use the free/ })).toBeNull();
+  });
+
+  it("puts Coinbase's warnings in plain words", async () => {
+    onPreview = (body) => previewed(body, { warnings: ["WIDE_SPREAD", "SMALL_ORDER"], adjustments: ["LIMIT_LOWERED_TO_KEEP_GAP"] });
+    open();
+    await ready();
+    expect(screen.getByText(/gap between buyers and sellers is wide/)).toBeInTheDocument();
+    expect(screen.getByText("Coinbase says: small order")).toBeInTheDocument();
+    expect(screen.getByText(/lowered to stay 2 price steps/)).toBeInTheDocument();
+  });
+
+  it("sends one order for a double click, and cannot be closed while sending", async () => {
+    let finish;
+    onSubmit = () => new Promise((resolve) => { finish = () => resolve(placed()); });
+    const onClose = vi.fn();
+    const onPlaced = vi.fn();
+    open(qnt(), { onClose, onPlaced });
+    await ready();
+    const confirm = confirmButton();
+    // Both clicks inside one batch: the button has not been disabled yet.
+    act(() => { confirm.click(); confirm.click(); });
+    expect(button("Placing…")).toBeDisabled();
+    expect(button("Refresh Preview")).toBeDisabled();
+    expect(button("50%")).toBeDisabled();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => { finish(); });
+    expect(await screen.findByText("Order placed on Coinbase")).toBeInTheDocument();
+    expect(screen.getByText("venue-order-9")).toBeInTheDocument();
+    expect(sent(SUBMIT)).toEqual([{ preview_id: "preview-1", client_order_id: "client-1" }]);
+    expect(onPlaced).toHaveBeenCalledTimes(1);
+    expect(onPlaced).toHaveBeenCalledWith(expect.objectContaining({ order_id: "venue-order-9" }));
+    fireEvent.click(button("Done"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks a lost order with the same ids, never with a new preview", async () => {
+    const replies = [html(504), refuse(401, "unauthorized", "Authentication required."), placed({ reconciled: true, venue_status: "OPEN" })];
+    onSubmit = () => replies.shift();
+    open();
+    await ready();
+    fireEvent.click(confirmButton());
+    expect(await screen.findByText("Coinbase has not confirmed this order")).toBeInTheDocument();
+    expect(screen.getByText("client-1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Refresh Preview" })).toBeNull();
+    expect(button("Trim / Limit Sell")).toBeDisabled();
+
+    fireEvent.click(button("Check again"));
+    expect(await screen.findByText("Authentication required.")).toBeInTheDocument();
+    fireEvent.click(button("Check again"));
+    expect(await screen.findByText("Order placed on Coinbase")).toBeInTheDocument();
+    expect(row("Status")).toHaveTextContent("open");
+    expect(sent(SUBMIT)).toEqual(Array(3).fill({ preview_id: "preview-1", client_order_id: "client-1" }));
+    expect(sent(PREVIEW)).toHaveLength(1);
+  });
+
+  it("stops offering a check once the server has forgotten the order", async () => {
+    const replies = [html(502), refuse(404, "preview_not_found", "Preview the order again.")];
+    onSubmit = () => replies.shift();
+    open();
+    await ready();
+    fireEvent.click(confirmButton());
+    fireEvent.click(await screen.findByRole("button", { name: "Check again" }));
+    expect(await screen.findByText(/server no longer remembers it/)).toBeInTheDocument();
+    expect(screen.queryByText("Preview the order again.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  });
+
+  it("shows a refusal and needs a new preview before another try", async () => {
+    onSubmit = () => refuse(410, "preview_expired", "This preview has expired. Preview the order again.");
+    open();
+    await ready();
+    fireEvent.click(confirmButton());
+    expect(await screen.findByRole("alert")).toHaveTextContent("This preview has expired");
+    expect(confirmButton()).toBeDisabled();
+    fireEvent.click(button("Refresh Preview"));
+    await ready();
+    expect(confirmButton()).toBeEnabled();
+  });
+
+  it("reports an earlier order that did reach Coinbase", async () => {
+    onPreview = () => refuse(409, "earlier_order_placed", "Your earlier QNT order did reach Coinbase.", { order: { order_id: "earlier-7" } });
+    open();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("did reach Coinbase");
+    expect(alert).toHaveTextContent("earlier-7");
+    expect(confirmButton()).toBeDisabled();
+  });
+
+  it("closes on Escape and on the backdrop, and gives focus back", async () => {
+    const opener = document.body.appendChild(document.createElement("button"));
+    opener.focus();
+    const onClose = vi.fn();
+    const view = open(qnt(), { onClose });
+    await ready();
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(confirmButton()).toHaveFocus();
+    fireEvent.keyDown(confirmButton(), { key: "Tab" });
+    expect(button("Close order preview")).toHaveFocus();
+    fireEvent.mouseDown(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    fireEvent.mouseDown(dialog.parentElement);
+    expect(onClose).toHaveBeenCalledTimes(2);
+    view.unmount();
+    expect(opener).toHaveFocus();
+    opener.remove();
+  });
+});

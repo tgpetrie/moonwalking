@@ -109,5 +109,5 @@ listing histories are not labeled multi-year.
 
 1. Extend paper simulations with fees, partial fills and portfolio-aware risk inputs.
 2. Grade paper outcomes and expose calibrated ranges only when samples are adequate.
-3. Add the in-app confirmation screen for the order preview and submit routes.
+3. Open the order screen (`frontend/src/mvp/OrderPreviewModal.jsx`) from the Portfolio page. It is built and tested but no page shows it yet.
 4. Consider capped auto-trading only in a separate funded portfolio with a kill switch and complete audit trail.
