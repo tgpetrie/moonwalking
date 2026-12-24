@@ -1,6 +1,6 @@
 import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { buildOrderTicket, loadOrderRules, previewOrder, rowBalance, snapSize, submitOrder } from "./coinbaseOrdersClient.js";
+import { buildOrderTicket, freeSize, loadOrderRules, previewOrder, rowBalance, snapSize, submitOrder } from "./coinbaseOrdersClient.js";
 import { decimal } from "./portfolioPlan.js";
 import "../styles/order-preview.css";
 
@@ -34,11 +34,17 @@ const share = (value) => `${Number(value).toFixed(2)}%`;
 // Phases: loading, idle (no order to preview), ready, readonly, blocked,
 // sending, unknown, placed. The last three hold one order and lock the choices.
 const LOCKED = new Set(["sending", "unknown", "placed"]);
+// A stop usually covers the whole position; a trim usually takes a slice.
+const USUAL_SHARE = { protect: 100, trim: 25 };
+
+const blocked = (error) => ({ kind: "blocked", error, deadline: Date.now() + 30_000 });
+/** The live bid in the last answer, preview or refusal, until it is too old to price an order from. */
+const freshBid = ({ error, preview, deadline }) => (Date.now() < deadline ? (error?.payload ?? preview)?.best_bid : null);
 
 function draw(state) {
   if (state.rules === undefined) return state;
   const { shares, ...choice } = state.choice;
-  const ticket = buildOrderTicket({ ...choice, slicePct: shares[choice.intent], holding: state.holding, rules: state.rules });
+  const ticket = buildOrderTicket({ ...choice, slicePct: shares[choice.intent], holding: state.holding, rules: state.rules, bid: state.bid });
   return { ...state, ticket, phase: { kind: ticket.unavailable ? "idle" : "loading" } };
 }
 
@@ -48,7 +54,7 @@ function reducer(state, action) {
       return draw({ ...state, rules: action.rules });
     case "choose": // also "refresh", with nothing changed
       return LOCKED.has(state.phase.kind) ? state
-        : draw({ ...state, holding: action.holding, choice: { ...state.choice, ...action.choice } });
+        : draw({ ...state, holding: action.holding, bid: action.bid, choice: { ...state.choice, ...action.choice } });
     case "phase": // answers for a ticket that is no longer shown are dropped
       return action.ticket !== state.ticket ? state
         : { ...state, phase: action.phase, readOnly: action.readOnly ?? state.readOnly };
@@ -195,8 +201,9 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
   latest.current = holding;
   const [state, dispatch] = useReducer(reducer, null, () => ({
     holding, rules: undefined, ticket: null, readOnly: false, phase: { kind: "loading" },
-    // A stop usually covers the whole position; a trim usually takes a slice.
-    choice: { intent: initialIntent, preset: initialPreset, shares: { protect: 100, trim: 25 }, size: null },
+    choice: {
+      intent: initialIntent, preset: initialPreset, shares: USUAL_SHARE, size: freeSize(holding, USUAL_SHARE[initialIntent]),
+    },
   }));
   const { choice, ticket, phase, readOnly, rules } = state;
 
@@ -212,7 +219,7 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
     previewOrder(ticket.body, { signal: controller.signal }).then(
       (preview) => ({ readOnly: false, phase: { kind: "ready", preview, deadline: Date.now() + preview.expires_in_seconds * 1000 } }),
       (error) => (error.code === "live_orders_disabled"
-        ? { readOnly: true, phase: { kind: "readonly" } } : { phase: { kind: "blocked", error } }),
+        ? { readOnly: true, phase: { kind: "readonly" } } : { phase: blocked(error) }),
     ).then((answer) => { if (!controller.signal.aborted) dispatch({ type: "phase", ticket, ...answer }); });
     return () => controller.abort();
   }, [ticket]);
@@ -224,7 +231,7 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
   const close = () => { if (phase.kind !== "sending") onClose?.(); };
   useDialogKeys(panel, close);
 
-  const choose = (change = {}) => dispatch({ type: "choose", choice: change, holding: latest.current });
+  const choose = (change = {}) => dispatch({ type: "choose", choice: change, holding: latest.current, bid: freshBid(phase) });
   const setShare = (value) => choose({ shares: { ...choice.shares, [choice.intent]: value }, size: null });
 
   async function send({ retry }) {
@@ -237,7 +244,7 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
     sending.current = false;
     if (result.outcome === "refused") {
       const off = result.code === "live_orders_disabled";
-      dispatch({ type: "phase", ticket, readOnly: off || undefined, phase: off ? { kind: "readonly" } : { kind: "blocked", error: result } });
+      dispatch({ type: "phase", ticket, readOnly: off || undefined, phase: off ? { kind: "readonly" } : blocked(result) });
     } else {
       dispatch({ type: "phase", ticket, phase: { kind: result.outcome, preview, result } });
       if (result.outcome === "placed") onPlaced?.(result.payload);
@@ -249,7 +256,7 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
   const balance = preview?.balance ?? phase.error?.payload?.balance ?? rowBalance(state.holding);
   // Only an amount the order asks for and the balance can't give is a problem.
   const short = Boolean(ticket?.body && balance && decimal(ticket.body.base_size).gt(balance.free));
-  const freeSize = short && !locked ? snapSize(balance.free, rules?.base_increment) : null;
+  const instead = short && !locked ? snapSize(balance.free, rules?.base_increment) : null;
   const hasLock = Boolean(decimal(balance?.locked)?.gt(0));
   const protect = choice.intent === "protect";
   const buffer = terms?.limit_buffer;
@@ -265,7 +272,8 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
 
         {phase.kind === "placed" ? <PlacedOrder result={phase.result} /> : <>
           <div className="order-preview__choices">
-            <Picker label="Order type" options={INTENTS} value={choice.intent} disabled={locked} onChange={(intent) => choose({ intent, size: null })} />
+            <Picker label="Order type" options={INTENTS} value={choice.intent} disabled={locked}
+              onChange={(intent) => choose({ intent, size: freeSize(latest.current, choice.shares[intent]) })} />
             {protect ? <Picker label="Stop preset" options={PRESETS} value={choice.preset} disabled={locked} onChange={(preset) => choose({ preset })} /> : null}
             <Picker label="Share of position" options={SHARES} value={choice.size ? null : choice.shares[choice.intent]} disabled={locked} onChange={setShare} />
           </div>
@@ -278,7 +286,7 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
           ) : null}
           {phase.kind === "unknown" ? <UnknownOrder phase={phase} /> : hasLock ? <LockedNotice balance={balance} symbol={symbol} short={short} /> : null}
           {phase.kind === "blocked" && !(hasLock && phase.error.code === "balance_locked") ? <BlockedOrder error={phase.error} /> : null}
-          {freeSize ? <button type="button" className="mw-button mw-button--ghost mw-button--sm" onClick={() => choose({ size: freeSize.toFixed() })}>Use the free {exact(freeSize)} {symbol}</button> : null}
+          {instead ? <button type="button" className="mw-button mw-button--ghost mw-button--sm" onClick={() => choose({ size: instead.toFixed() })}>Use the free {exact(instead)} {symbol}</button> : null}
           {ticket?.unavailable ? <p className="order-preview__message" role="status">{ticket.unavailable}</p> : null}
 
           {terms ? (
@@ -332,11 +340,10 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
 /**
  * Previews one sell order with Coinbase and places it only on Confirm.
  *
- *   {orderFor && <OrderPreviewModal holding={positions.get(orderFor)}
- *     onClose={() => setOrderFor(null)} onPlaced={() => load({ force: true })} />}
- *
  * Pass the page's live row, looked up on each render, not a copy saved on
  * click: Refresh Preview works out new levels from whatever row is here then.
+ * Keep it mounted until `onClose`, even if the coin or its sheet goes away: it
+ * may be holding the answer about a real order.
  */
 export default function OrderPreviewModal({ holding, initialIntent = "protect", initialPreset = "swing", onClose, onPlaced }) {
   // A coin that sells out leaves the page's list. The answer about its order

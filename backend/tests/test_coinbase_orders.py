@@ -264,6 +264,12 @@ def _no_owner(desk, monkeypatch):
     monkeypatch.delenv("ACCOUNT_OWNER_EMAIL")
 
 
+def _never_set_up(desk, monkeypatch):
+    """A server with orders off, where nobody added the owner setting yet."""
+    _no_flag(desk, monkeypatch)
+    _no_owner(desk, monkeypatch)
+
+
 def _other_key_owner(desk, monkeypatch):
     monkeypatch.setenv("COINBASE_PORTFOLIO_OWNER_EMAIL", "other@example.test")
 
@@ -278,6 +284,7 @@ def _other_key_owner(desk, monkeypatch):
         (_no_flag, 403, "live_orders_disabled"),
         (_flag("false"), 403, "live_orders_disabled"),
         (_flag("1"), 403, "live_orders_disabled"),
+        (_never_set_up, 403, "live_orders_disabled"),
     ],
 )
 def test_preview_and_submit_need_the_owner_and_the_flag(

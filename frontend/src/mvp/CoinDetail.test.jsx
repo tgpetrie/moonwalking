@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CoinDetailProvider, CoinOpen, normalizeCoinSymbol } from "./CoinDetail.jsx";
+import "../components/SentimentPopupAdvanced.jsx"; // The app loads it on demand. Loaded here, no test waits for it.
 
 vi.mock("../context/DataContext.jsx", () => ({ DataProvider: ({ children }) => children }));
 vi.mock("../context/WatchlistContext.jsx", () => ({ WatchlistProvider: ({ children }) => children }));

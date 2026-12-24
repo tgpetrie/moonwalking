@@ -65,6 +65,9 @@
   display: inline-block; margin-right: 4px; padding: 1px 6px; border: 1px solid currentColor; border-radius: var(--r-2);
   color: var(--tone); font-size: 11px; font-weight: 800; line-height: 1.45; white-space: nowrap;
 }
+/* The order button sits beside the text, so an ordinary row keeps its height. */
+.triage .triage-read:has(> .triage-preview) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; justify-items: start; }
+.triage-read > .triage-preview { grid-area: 1 / 2 / span 4; min-height: 32px; white-space: nowrap; }
 
 /* Stop, support, price and trim on one line */
 .triage-track { position: relative; display: block; height: 16px; }
@@ -102,6 +105,7 @@
   .triage .triage-value { grid-area: 1 / 3; text-align: right; }
   .triage-more { grid-area: 1 / 4; }
   .triage .triage-read { grid-area: 2 / 2 / auto / -1; }
+  .triage-read > .triage-preview { min-height: 40px; padding-inline: 12px; }
   .triage .triage-range { grid-area: 3 / 2 / auto / -1; padding-right: 16px; }
   .triage thead th:not(.triage-pick) {
     position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
@@ -110,6 +114,10 @@
   .triage-pick label:has(span) { justify-content: flex-start; padding-left: 10px; }
   .triage-pick label span { display: inline; font-size: 12px; }
   .triage-details > td { padding-left: 12px; }
+}
+@container (max-width: 560px) {
+  .triage .triage-read:has(> .triage-preview) { grid-template-columns: minmax(0, 1fr); }
+  .triage-read > .triage-preview { grid-area: auto; margin-top: 6px; }
 }
 @container (max-width: 420px) {
   .triage-pills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }

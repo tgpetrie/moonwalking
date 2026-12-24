@@ -13,6 +13,8 @@ const SUBMIT_TIMEOUT_MS = 60_000;
 const RULES_TIMEOUT_MS = 4_000;
 // Same rule as MIN_STOP_LIMIT_TICKS in backend/coinbase_orders.py.
 export const MIN_STOP_LIMIT_TICKS = 2;
+// How far above the live price a trim rests once price has reached its target.
+export const REACHED_TRIM_PCT = 0.1;
 // These are answered before the server looks at the order, so after a lost
 // answer they say nothing about whether it was placed.
 const SAYS_NOTHING = new Set([400, 401, 403, 404]);
@@ -130,26 +132,48 @@ const BASIS = ({ level, preset }) => {
   return level.defended ? "Swing stop: 48h, 2.5x hourly ATR" : "Your swing stop level";
 };
 
+/** What is free, when an open order already holds coins this share would need. Otherwise null. */
+export function freeSize(holding, slicePct) {
+  const balance = rowBalance(holding);
+  const free = decimal(balance?.free);
+  return free?.gt(0) && decimal(balance.total).times(slicePct).div(100).gt(free) ? free.toFixed() : null;
+}
+
+/**
+ * Where a trim's limit rests. The server refuses one that would sell at once,
+ * so past the target it sits just above the live price. `bid` is the live bid
+ * from the server's last answer, which can be newer than the page's price.
+ */
+function trimLimit(target, { price, bid, tick }) {
+  const live = Decimal.max(price, decimal(bid) ?? 0);
+  if (live.lt(target)) return { limit: decimal(target), basis: "Your trim target" };
+  const above = live.times(1 + REACHED_TRIM_PCT / 100);
+  return {
+    limit: quantize(above, tick, Decimal.ROUND_UP) ?? above.toSignificantDigits(8, Decimal.ROUND_UP),
+    basis: "Trim target reached, so this rests just above the live price",
+  };
+}
+
 /**
  * The sell order for a choice made in the modal, from the playbook's levels.
  * `size` replaces the share when the owner picks an exact amount. Returns
  * `{ unavailable }` when there is no order to preview.
  */
-export function buildOrderTicket({ holding, rules, intent, preset, slicePct, size = null }) {
+export function buildOrderTicket({ holding, rules, intent, preset, slicePct, size = null, bid = null }) {
   const playbook = buildPlaybook({ holding, slicePct: 100, rules: rules || {} });
   const level = intent === "trim" ? playbook.trim : preset === "tight" ? playbook.lock : playbook.protect;
   if (playbook.price === null) return { unavailable: "There is no live price for this coin right now. Refresh to try again." };
   if (level.unavailable) return { unavailable: level.unavailable };
-  if (level.reached) return { unavailable: "Price has already reached this target, so a limit here would sell at once." };
   if (level.breached) return { unavailable: "Price is already under this stop. Review your exit." };
 
   const quantity = decimal(holding.quantity);
   const amount = snapSize(size ?? quantity?.times(slicePct).div(100), rules?.base_increment);
   if (!amount) return { unavailable: quantity ? "This slice is smaller than Coinbase can sell." : "No quantity on record for this coin." };
 
-  const stop = intent === "trim" ? null : decimal(level.trigger);
-  let limit = decimal(intent === "trim" ? level.target : level.limit);
   const tick = decimal(rules?.price_increment);
+  const trim = intent === "trim" ? trimLimit(level.target, { price: playbook.price, bid, tick }) : null;
+  const stop = trim ? null : decimal(level.trigger);
+  let limit = trim?.limit ?? decimal(level.limit);
   if (stop && tick) limit = Decimal.min(limit, stop.minus(tick.times(MIN_STOP_LIMIT_TICKS)));
   if (!limit?.gt(0)) return { unavailable: "Coinbase's price step for this coin leaves no room for a limit under this stop." };
 
@@ -161,7 +185,7 @@ export function buildOrderTicket({ holding, rules, intent, preset, slicePct, siz
       symbol: holding.symbol, intent, base_size: amount.toFixed(), limit_price: limit.toFixed(),
       ...(stop ? { stop_price: stop.toFixed() } : {}),
     },
-    basis: intent === "trim" ? "Your trim target" : BASIS({ level, preset }),
+    basis: trim?.basis ?? BASIS({ level, preset }),
     bufferPct: level.bufferPct ?? null,
     // The server's field names, so the modal reads an estimate and a preview alike.
     estimate: {
