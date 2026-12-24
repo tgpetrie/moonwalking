@@ -15,6 +15,13 @@ if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
 
+@pytest.fixture(autouse=True)
+def _live_orders_off(monkeypatch):
+    """No test inherits live-order settings from the developer's environment."""
+    monkeypatch.delenv("ENABLE_LIVE_COINBASE_ORDERS", raising=False)
+    monkeypatch.delenv("ACCOUNT_OWNER_EMAIL", raising=False)
+
+
 @pytest.fixture
 def macro_scan_state(monkeypatch):
     import app as backend_app

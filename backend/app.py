@@ -121,6 +121,7 @@ except ImportError as e:
 
 from watchlist import watchlist_bp, watchlist_db
 from portfolio_mode import portfolio_bp
+import coinbase_orders
 
 try:
     from position_intel import enrich_portfolio
@@ -1004,6 +1005,13 @@ try:
 except Exception:
     logging.exception(
         "Skipping Portfolio Mode blueprint registration during test or mocked environment"
+    )
+
+try:
+    app.register_blueprint(coinbase_orders.orders_bp)
+except Exception:
+    logging.exception(
+        "Skipping order blueprint registration during test or mocked environment"
     )
 
 # User-scoped alert rules / recommendations / history. Separate blueprint so
@@ -18365,6 +18373,35 @@ def _live_price_map():
         else:
             out.setdefault(symbol, price)
     return out
+
+
+def _order_live_price(symbol):
+    """Whether the live feed has a trusted price for ``symbol`` right now.
+
+    Uses the holdings watch's own rule: a price older than 60 s is stale and a
+    pair that is not online is halted. UNTRACKED means the feed itself is
+    fresh but does not carry this coin.
+    """
+    import holdings_watch
+    from portfolio_risk import timestamp
+
+    now = time.time()
+    as_of = timestamp(last_current_prices.get("timestamp"))
+    prices = _live_price_map()
+    entries, live = holdings_watch.feed.merge([{"symbol": symbol}], prices, as_of, now)
+    if entries[0]["product_status"] not in (None, "", "online"):
+        return {"state": "PAIR_HALTED"}
+    price = live.get(symbol)
+    if price and math.isfinite(price) and price > 0:
+        return {"state": "LIVE", "price": price}
+    if symbol not in prices and as_of and 0 <= now - as_of <= 60:
+        return {"state": "UNTRACKED"}
+    return {"state": "STALE_FEED"}
+
+
+coinbase_orders.configure(
+    live_price=_order_live_price, forget_intel=_forget_portfolio_intel
+)
 
 
 def _holdings_brief_rows():
