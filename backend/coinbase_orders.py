@@ -200,6 +200,12 @@ def _require_order_access() -> dict[str, Any]:
     user = get_authenticated_user()
     if not user:
         raise OrderError("unauthorized", "Authentication required.", 401)
+    # Said first: a server that never set up orders has no owner setting either,
+    # and its real owner must see "off", not "private to the account owner".
+    if not portfolio.live_orders_enabled():
+        raise OrderError(
+            "live_orders_disabled", "Live orders are turned off on this server.", 403
+        )
     owner = _email(os.environ.get("ACCOUNT_OWNER_EMAIL"))
     # The API key belongs to the portfolio owner, so both settings must agree.
     if (
@@ -209,10 +215,6 @@ def _require_order_access() -> dict[str, Any]:
     ):
         raise OrderError(
             "orders_owner_only", "Orders are private to the account owner.", 403
-        )
-    if not portfolio.live_orders_enabled():
-        raise OrderError(
-            "live_orders_disabled", "Live orders are turned off on this server.", 403
         )
     return user
 
