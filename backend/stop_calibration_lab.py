@@ -13,7 +13,8 @@ in force during a candle uses only earlier candles and hours that had closed.
 Two stages. Hourly candles tune the trail walk-forward. Minute candles, all of them
 later, then check the choice, compare the policies and price the limit buffer.
 Every rule and constant was fixed before any outcome was computed. The ``queue``
-fills and some report columns were added after the first full run; no rule changed.
+fills and some report columns were added after the first full run, and the drift
+control was corrected to judge a sale at its own moment. No rule changed.
 """
 
 from __future__ import annotations
@@ -291,7 +292,8 @@ class Positions:
             BASE_SLIPPAGE, impact * np.sqrt(ORDER_USD / self.volume_24h)
         )
         self.top = self.high[:, : self.horizon].max(axis=1)
-        self.path = self.close[:, per_hour - 1 :: per_hour] / first
+        # The price at the entry and at the end of each hour, over the entry.
+        self.path = np.hstack([first, self.close[:, per_hour - 1 :: per_hour]]) / first
 
 
 # --- stop rules ------------------------------------------------------------
@@ -432,7 +434,7 @@ def sell(p, bar, stop, fill):
 
 FIELDS = (
     "gross",  # sale over entry, slippage in, fees out
-    "hold",  # hours held, 1 to 168
+    "hold",  # hours from the entry to the sale, at most 168
     "giveback",  # dollars from the high while held to the sale
     "fired",
     "regained",  # traded above that high again within 24h of the stop firing
@@ -452,6 +454,8 @@ def replay(p, policy, fills):
     rows = np.arange(len(bar))
     level = np.where(fired, stop[rows, bar], np.nan)
     peak = np.where(fired, p.peak[rows, bar], p.top)
+    # Sold at the candle's open, or at some moment inside it.
+    inside = np.where(p.open[rows, bar] <= stop[rows, bar], 0.0, 0.5)
     after = bar[:, None] + 1 + np.arange(p.rebound)
     best_after = np.take_along_axis(p.high, after, axis=1).max(axis=1)
     distance = np.where(stop[:, 0] > 0, 1 - stop[:, 0] / p.entry, np.nan)
@@ -462,10 +466,11 @@ def replay(p, policy, fills):
         price = np.where(fired, price, p.close[:, -1] * (1 - slippage))
         at = np.where(fired, at, p.horizon)
         waited = np.where(at < p.horizon, (at - bar) * p.step / 60, np.inf)
+        moment = (at + np.where(at == bar, inside, 0.5)) * p.step / HOUR
         out[name] = np.vstack(
             [
                 price / p.entry - 1,
-                np.minimum(at * p.step // HOUR + 1, HORIZON_H),
+                np.minimum(moment, HORIZON_H),
                 ORDER_USD * (peak - price) / p.entry,
                 fired,
                 fired & (best_after >= peak),
@@ -532,7 +537,7 @@ def outcomes(p, fills=None):
         "volume": p.volume_24h,
         "run": p.top / p.entry - 1,
         "trails": np.isfinite(p.slow[:, 0]),  # 48 clean hours behind the first stop
-        # What selling at the end of each hour would have returned.
+        # What selling at once, or at the end of each hour, would have returned.
         "path": (p.path * (1 - p.slippage[:, None]) - 1).astype(np.float32),
         "rows": replay_all(p, fills),
     }
@@ -624,11 +629,17 @@ class Stage:
         return self.rows[key][FIELDS.index(name)]
 
     def totals(self, key, mask):
-        """Per-block count, summed return and holding-time histogram."""
-        block, hold = self.block[mask], self.field(key, "hold")[mask].astype(int)
+        """Per-block count, summed return and holding times.
+
+        A sale between two hour ends counts partly towards each, so that it is
+        compared with the market at its own moment and not up to an hour later.
+        """
+        block, hold = self.block[mask], self.field(key, "hold")[mask].astype(float)
         gross = np.minimum(self.field(key, "gross")[mask], CLIP)
-        held = np.zeros((self.blocks, HORIZON_H))
-        np.add.at(held, (block, hold - 1), 1)
+        hour = hold.astype(int)
+        held = np.zeros((self.blocks, HORIZON_H + 1))
+        np.add.at(held, (block, hour), hour + 1 - hold)
+        np.add.at(held, (block, np.minimum(hour + 1, HORIZON_H)), hold - hour)
         return (
             np.bincount(block, minlength=self.blocks).astype(float),
             np.bincount(block, weights=gross, minlength=self.blocks),

@@ -1,7 +1,8 @@
 # Stop, limit buffer and profit ratchet: calibration, 2026-12-24
 
 **Keep the live stop as it is. The only setting worth changing is the limit
-buffer, for two book sizes, and that buys certainty of getting out, not profit.**
+buffer, for two book sizes. That makes a stop more likely to sell; it does not add
+profit.**
 
 No trail width and no profit ratchet beat the live rule on data it was not tuned
 on. This is a study: nothing in the app was changed.
@@ -49,11 +50,11 @@ money. Compare the rows with each other. The levels say nothing about chosen ent
 | Policy | First stop | Stopped out | Median hold | Net, 0.30% fee | Net, 0.60% fee | Capture, 0.30% | Capture, 0.60% | Whipsaw | Median rebound | Giveback, 1 in 20 | Worst giveback | Unsold after 1h |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1. Deep floor, 18-22% under | 18.0% | 36% | 168h | -$72 | -$82 | 1% | -2% | 5% | 6.2% | $573 | $4,093 | 3.9% |
-| 2. Tight, 1.0 x 14h ATR | 1.3% | 100% | 3h | -$19 | -$29 | -3% | -6% | 73% | 2.6% | $78 | $899 | 8.5% |
-| 3. Current, 2.5 x 48h ATR + cap | 3.3% | 100% | 12h | -$24 | -$35 | -1% | -4% | 40% | 2.8% | $139 | $1,836 | 7.1% |
+| 2. Tight, 1.0 x 14h ATR | 1.3% | 100% | 2h | -$19 | -$29 | -3% | -6% | 73% | 2.6% | $78 | $899 | 8.5% |
+| 3. Current, 2.5 x 48h ATR + cap | 3.3% | 100% | 11h | -$24 | -$35 | -1% | -4% | 40% | 2.8% | $139 | $1,836 | 7.1% |
 | 4. Profit ratchet on 3 | 3.3% | 100% | 11h | -$24 | -$34 | -1% | -4% | 44% | 2.8% | $133 | $1,809 | 7.4% |
 | 5. Tiered limit buffer on 3 | 3.3% | 100% | 11h | -$30 | -$40 | -3% | -6% | 40% | 2.8% | $156 | $1,836 | 1.5% |
-| 4 and 5 together | 3.3% | 100% | 11h | -$29 | -$40 | -3% | -5% | 44% | 2.8% | $148 | $1,809 | 1.6% |
+| 4 and 5 together | 3.3% | 100% | 10h | -$29 | -$40 | -3% | -5% | 44% | 2.8% | $148 | $1,809 | 1.6% |
 | No stop, sold after 7 days | - | 0% | 168h | -$74 | -$85 | -0% | -3% | - | - | $763 | $43,354 | - |
 <!-- /lab:policies -->
 
@@ -74,9 +75,9 @@ What it shows:
 2. **The tight stop** is whipsawed 73% of the time. It lost $5 less than the live
    rule only because it leaves a falling market sooner; its exits are not better
    timed (see [below](#skill-or-just-being-out-of-a-falling-market)).
-3. **The live rule** sits between them. Half its positions were sold within 12 hours.
-   Fees are about $21 of its $35 loss at 0.60% a side, so each stop-out followed by a
-   re-entry costs that much before price moves at all.
+3. **The live rule** sits between them. Half its positions were sold within about 11
+   hours. Fees are about $21 of its $35 loss at 0.60% a side, so each stop-out
+   followed by a re-entry costs that much before price moves at all.
 4. **The profit ratchet** added $0.30 per position, which is noise.
 5. **Tiered buffers** cut stops left unsold after an hour from 7.1% to 1.5%, and
    cost $5.81 per position on average.
@@ -228,9 +229,9 @@ minute candles. Gains are timing value, explained in
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Liquid, over $1M a day | Trail width | 5.0x, 1.0x, 1.0x, 5.0x | 5.0x | +0.06% (-0.24% to +0.43%) | -0.14% (-0.40% to +0.13%) | Keep live setting |
 | Liquid, over $1M a day | Ratchet | 1.5x to 1.2x in all 4 | 1.5x to 1.2x | +0.00% (-0.02% to +0.02%) | +0.02% (-0.00% to +0.05%) | Keep live setting |
-| Mid, $250K to $1M | Trail width | 1.0x in all 4 | 1.0x | +0.05% (-0.02% to +0.12%) | -0.01% (-0.22% to +0.15%) | Keep live setting |
+| Mid, $250K to $1M | Trail width | 1.0x in all 4 | 1.0x | +0.05% (-0.02% to +0.12%) | -0.01% (-0.23% to +0.15%) | Keep live setting |
 | Mid, $250K to $1M | Ratchet | 1.5x to 1.2x in all 4 | 1.5x to 1.2x | +0.01% (-0.01% to +0.03%) | +0.04% (-0.02% to +0.10%) | Keep live setting |
-| Thin, under $250K | Trail width | 2.5x, 1.5x, 5.0x, 5.0x | 5.0x | -0.05% (-0.20% to +0.10%) | -0.10% (-0.18% to -0.01%) | Keep live setting |
+| Thin, under $250K | Trail width | 2.5x, 1.5x, 5.0x, 5.0x | 5.0x | -0.05% (-0.20% to +0.10%) | -0.10% (-0.18% to -0.02%) | Keep live setting |
 | Thin, under $250K | Ratchet | 1.5x to 1.2x in all 4 | 1.5x to 1.2x | +0.06% (+0.01% to +0.10%) | -0.01% (-0.05% to +0.03%) | Keep live setting |
 <!-- /lab:decisions -->
 
@@ -239,13 +240,13 @@ Timing value of each width:
 <!-- lab:widths -->
 | Trail, x 48h ATR | liquid, tuning year | liquid, check | mid, tuning year | mid, check | thin, tuning year | thin, check |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1.0x | +0.01% | -0.05% | +0.05% | +0.09% | +0.05% | -0.12% |
-| 1.5x | +0.01% | -0.03% | +0.02% | +0.11% | +0.10% | -0.13% |
-| 2.0x | +0.01% | -0.07% | +0.00% | +0.08% | +0.13% | -0.13% |
-| 2.5x | +0.00% | -0.03% | -0.00% | +0.10% | +0.14% | -0.11% |
-| 3.0x | +0.00% | -0.05% | -0.02% | +0.11% | +0.14% | -0.12% |
-| 4.0x | +0.10% | -0.04% | +0.02% | +0.11% | +0.16% | -0.12% |
-| 5.0x | +0.14% | -0.16% | +0.04% | -0.00% | +0.17% | -0.21% |
+| 1.0x | +0.00% | -0.07% | +0.04% | +0.07% | +0.05% | -0.12% |
+| 1.5x | -0.00% | -0.05% | +0.01% | +0.09% | +0.10% | -0.13% |
+| 2.0x | -0.00% | -0.09% | -0.00% | +0.07% | +0.13% | -0.14% |
+| 2.5x | -0.01% | -0.04% | -0.01% | +0.08% | +0.14% | -0.12% |
+| 3.0x | -0.01% | -0.07% | -0.03% | +0.10% | +0.14% | -0.13% |
+| 4.0x | +0.09% | -0.05% | +0.01% | +0.09% | +0.16% | -0.13% |
+| 5.0x | +0.13% | -0.18% | +0.03% | -0.02% | +0.17% | -0.22% |
 <!-- /lab:widths -->
 
 - **Width hardly matters between 1x and 4x.** In the check those widths stay within
@@ -295,13 +296,13 @@ interval.
 <!-- lab:timing -->
 | Stop rule | tuning year | check |
 | --- | ---: | ---: |
-| 1. Deep floor, 18-22% under | -0.12%, gap -0.22% (-0.56% to +0.07%) | -0.35%, gap -0.31% (-0.86% to +0.18%) |
-| 2. Tight, 1.0 x 14h ATR | +0.01%, gap -0.09% (-0.18% to +0.00%) | -0.04%, gap +0.00% (-0.09% to +0.10%) |
-| 3. Current, 2.5 x 48h ATR + cap | +0.10% | -0.04% |
-| 4. Profit ratchet on 3 | +0.15%, gap +0.05% (+0.03% to +0.07%) | -0.03%, gap +0.01% (-0.02% to +0.04%) |
+| 1. Deep floor, 18-22% under | -0.12%, gap -0.22% (-0.56% to +0.07%) | -0.36%, gap -0.30% (-0.85% to +0.19%) |
+| 2. Tight, 1.0 x 14h ATR | +0.00%, gap -0.09% (-0.18% to +0.00%) | -0.05%, gap +0.00% (-0.09% to +0.10%) |
+| 3. Current, 2.5 x 48h ATR + cap | +0.10% | -0.05% |
+| 4. Profit ratchet on 3 | +0.15%, gap +0.05% (+0.03% to +0.07%) | -0.04%, gap +0.01% (-0.02% to +0.04%) |
 <!-- /lab:timing -->
 
-The live rule's timing was worth +0.10% in the tuning year and -0.04% in the check.
+The live rule's timing was worth +0.10% in the tuning year and -0.05% in the check.
 Stops limit what one trade can lose. Here they did not reliably add return.
 
 ## Thin books
@@ -367,6 +368,12 @@ to do. They were built for that, so they are not evidence that a rule pays.
 - **Fixed first.** The rules, costs and decision rule were committed in `896e580e`
   before any result on real prices was computed. Added later: the stricter fill
   model and some table columns. No rule or setting was changed.
+- **Corrected after review.** Timing value first compared each sale with the market
+  at the end of that hour, half an hour too late on average. In a falling market that
+  flattered every stop a little. It now uses the moment of the sale. Timing values
+  fell by about 0.01 points, 0.022 at most. The gains in the decision table moved by
+  less than 0.005, and no pick or verdict changed. The earlier figures are in commit
+  `84f03188`.
 - **Two stages.** A year of hourly candles tunes the settings walk-forward: four
   test folds, each tuned only on earlier data, with a two-week gap. The minute
   candles all come later and are used for the check, the policy table and the
@@ -399,6 +406,8 @@ Checks:
 - The tests compare the lab's stop with the live code step by step. As a one-off, 46
   trades on 8 coins were also replayed minute by minute through the live functions
   on real candles. Returns agreed to about 0.001%.
+- Also as a one-off, the timing values of policies 1 to 4 in the check were scored
+  minute by minute, without the lab's hourly steps. They agreed to 0.001 points.
 - Hours rebuilt from minute candles match the archive's hourly candles exactly only
   49% of the time. Coinbase's hourly candle sometimes includes the next hour's first
   trade. The effect on the 48h ATR is 0.3% at the median and 2.2% at the 95th

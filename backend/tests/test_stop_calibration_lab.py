@@ -461,6 +461,7 @@ def test_giveback_whipsaw_and_rebound_by_hand(back_to, regained):
     assert (got["fired"], got["regained"]) == (1, regained)
     assert got["rebound"] == pytest.approx(back_to / 105 - 1, rel=1e-5)
     assert got["delay"] == 0
+    assert got["hold"] == pytest.approx(2.5 / 60)  # inside the third minute
     assert got["distance"] == pytest.approx(0.05)
 
 
@@ -473,21 +474,49 @@ def test_the_48h_atr_is_counted_at_the_start_only():
 
 def test_drift_earns_no_timing_value():
     """Leaving a steady market early or late is worth nothing in itself."""
-    hours = np.arange(1, 169)
-    path = np.tile(-0.001 * hours, (40, 1))
-    hold = np.tile([5, 20, 90, 168], 10)
+    path = np.tile(-0.001 * np.arange(169), (40, 1))
+    hold = np.tile([5, 20.25, 90.5, 168], 10)
     stage = _stage(-0.001 * hold, hold, path, np.arange(40) % 28)
     totals, paths = stage.totals("x|live", np.ones(40, bool)), stage.paths(slice(None))
     value = lab.timing_value(np.ones((1, stage.blocks)), totals, paths)
     assert value[0] == pytest.approx(0, abs=1e-12)
 
 
+@pytest.mark.parametrize("step", [60, HOUR], ids=["minutes", "hours"])
+@pytest.mark.parametrize("at_open", [False, True], ids=["inside a candle", "at open"])
+def test_a_sale_is_judged_by_the_market_at_its_own_moment(step, at_open):
+    """In a perfectly steady fall no stop can be well timed, whenever it sells."""
+    size = (lab.WARMUP_H + 9 * 24) * HOUR // step
+    price = 100 * 0.999 ** (np.arange(size + 1) * step / HOUR)
+    open_, close = price[:-1], price[1:]
+    ts = lab.FIXTURE_START + np.arange(size) * step
+    tape = lab.grid(np.column_stack([ts, open_, open_, close, close, open_]), step)
+    hourly = tape if step == HOUR else lab.grid(lab.hour_rows(tape), HOUR)
+    bars = np.full(60, lab.WARMUP_H * HOUR // step)
+    p = lab.Positions(tape, lab.hour_state(hourly), bars)
+    p.slippage[:] = 0
+    if at_open:  # out of reach for five hours, then right at the high
+        p.fast = np.where(np.arange(p.horizon) < 5 * HOUR // step, 50.0, 0.0)[None, :]
+    else:  # sixty stops, hit a minute apart in the sixth hour
+        due = 5 + (np.arange(60) + 0.5) / 60
+        p.fast = (p.entry * (1 - 0.999**due))[:, None]
+    fill = {"x": lab.Fill(buffer=1.0, wick=0.0)}
+    sold = dict(zip(lab.FIELDS, lab.replay(p, lab.POLICIES["tight"], fill)["x"]))
+    assert sold["fired"].all() and sold["gross"].mean() < -0.0049
+    stage = _stage(sold["gross"], sold["hold"], p.path - 1, np.zeros(60))
+    every = np.ones(60, dtype=bool)
+    totals, paths = stage.totals("x|live", every), stage.paths(every)
+    value = lab.timing_value(np.ones((1, stage.blocks)), totals, paths)
+    assert value[0] == pytest.approx(0, abs=1e-6)
+
+
 def test_selling_at_each_high_has_timing_value():
     state = np.random.RandomState(5)
     path = np.cumsum(state.normal(0, 0.01, (200, 168)), axis=1)
-    hold = path.argmax(axis=1) + 1
+    path = np.hstack([np.zeros((200, 1)), path])
+    hold = path.argmax(axis=1)
     stage = _stage(path.max(axis=1), hold, path, np.arange(200) % 56)
-    base = _stage(path[:, 83], np.full(200, 84), path, np.arange(200) % 56)
+    base = _stage(path[:, 84], np.full(200, 84), path, np.arange(200) % 56)
     every = np.ones(200, bool)
     paths = stage.paths(every)
     row = lab.timing_gap(
@@ -513,7 +542,7 @@ def _tuning_stage(gains):
         "volume": np.full(len(ts), 5e6),
         "run": np.zeros(len(ts)),
         "trails": np.ones(len(ts), dtype=bool),
-        "path": np.zeros((len(ts), 168)),
+        "path": np.zeros((len(ts), 169)),
         "rows": rows,
     }
     return lab.Stage([("X-USD", part)], 0, lab.TUNE_BLOCK, blocks)
