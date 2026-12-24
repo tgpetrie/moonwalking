@@ -57,6 +57,16 @@ still requires a View-only key.
 
 Both steps refuse stale or halted prices and books that cannot take the order.
 
+On the Portfolio page, `Preview on Coinbase` appears on a holding's row and in
+its Position Playbook when the label is `Set stop`, `No CB stop`, `Partial stop`
+or `Trim` (`orderAction` in `frontend/src/mvp/postureResolver.js`). It opens the
+order screen (`frontend/src/mvp/OrderPreviewModal.jsx`) filled in from that
+coin's own levels: a stop-limit for everything that is free to sell, or a trim
+of 25% (less if less is free). Once price is past the trim target, the limit
+rests 0.1% above the live price, because a limit at the target would sell at
+once. While live orders are off, the screen shows BHABIT's own estimates and
+cannot place anything.
+
 - **Rounding:** size rounds down. A trim's limit rounds up. A stop rounds up,
   unless that would reach the bid, then down. The stop's limit rounds down and
   stays at least 2 ticks under the stop. `adjustments` says when it was moved.
@@ -109,5 +119,4 @@ listing histories are not labeled multi-year.
 
 1. Extend paper simulations with fees, partial fills and portfolio-aware risk inputs.
 2. Grade paper outcomes and expose calibrated ranges only when samples are adequate.
-3. Open the order screen (`frontend/src/mvp/OrderPreviewModal.jsx`) from the Portfolio page. It is built and tested but no page shows it yet.
-4. Consider capped auto-trading only in a separate funded portfolio with a kill switch and complete audit trail.
+3. Consider capped auto-trading only in a separate funded portfolio with a kill switch and complete audit trail.

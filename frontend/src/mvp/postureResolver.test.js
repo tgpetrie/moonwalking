@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { levelPrice, marketTrend, postureFacts, resolvePosture, sortByPosture } from "./postureResolver.js";
+import { levelPrice, marketTrend, orderAction, postureFacts, resolvePosture, sortByPosture } from "./postureResolver.js";
 
 // Stop 90, support 95-98, trim 120. Mid-range at 108.
 const coin = (overrides = {}) => ({
@@ -197,5 +197,40 @@ describe("facts and formatting", () => {
     expect(levelPrice(0.00044658)).toBe("$0.00044658");
     expect(levelPrice(4281.5)).toBe("$4,281.50");
     expect(levelPrice(null)).toBe("—");
+  });
+});
+
+describe("orderAction", () => {
+  const stop = (covered_pct_of_holding) => ({ side: "SELL", order_type: "stop_limit", stop_price: 89.5, limit_price: 89, covered_pct_of_holding, protects_downside: true });
+  const row = (overrides) => read({ orders_known: true, open_orders: [], ...overrides });
+  const unverified = { cost_basis: { status: "partial", average_price: 80 } };
+
+  it.each([
+    ["Set stop", "Set stop", "protect", { price_usd: 90.4, market_value_usd: 904 }, /^Unprotected: 0\.4% above the stop level/],
+    ["Hold", "No CB stop", "protect", {}, /^Unprotected · Rec stop \$90\.00/],
+    ["Partial stop (60%)", "Partial stop (60%)", "protect", { open_orders: [stop(60)] }, /^6 \/ 10 covered/],
+    ["Trim", "Trim", "trim", { price_usd: 120, market_value_usd: 1200 }, /^At the trim target/],
+    // These lead with something else, but still carry the missing-stop warning.
+    ["Review", "No CB stop", "protect", { price_usd: 120, market_value_usd: 1200, ...unverified }, /^Unprotected · Rec stop/],
+    ["Accumulate", "No CB stop", "protect", { price_usd: 96, market_value_usd: 960 }, /^Unprotected · Rec stop/],
+  ])("answers a %s row's %s with a %s order", (posture, label, intent, overrides, reason) => {
+    const result = row(overrides);
+    expect(result.label).toBe(posture);
+    expect(orderAction(result)).toEqual({ intent, label, reason: expect.stringMatching(reason) });
+  });
+
+  it.each([
+    ["Stop armed", { open_orders: [stop(100)] }],
+    ["Check stop", { open_orders: [{ ...stop(100), stop_triggered: true, protects_downside: false }] }],
+    ["Review", { price_usd: 120, open_orders: [stop(100)], ...unverified }],
+    ["Hold", { quantity: 2, market_value_usd: 216 }], // too small to nag about
+    ["Hold", { orders_known: false }], // unread orders are not a missing stop
+    ["Hold", { symbol: "USDT", price_usd: 1 }],
+    ["Check data", { price_feed_stale: true }],
+    ["Dust", { market_value_usd: 0.5 }],
+  ])("offers no order for %s", (label, overrides) => {
+    const result = row(overrides);
+    expect(result.label).toBe(label);
+    expect(orderAction(result)).toBeNull();
   });
 });

@@ -13,6 +13,11 @@
 .position-playbook__lead { display: grid; gap: 4px; padding: 14px; border: 1px solid var(--mw-line); border-radius: var(--r-3); background: var(--glass); }
 .position-playbook__lead strong { font-size: 17px; }
 .position-playbook__lead span, .position-playbook > details { color: var(--mw-muted); font-size: 13px; line-height: 1.45; }
+.position-playbook__action { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--mw-line); }
+.position-playbook__action > span { flex: 1 1 220px; }
+.position-playbook__action b { margin-right: 4px; color: var(--mw-text); }
+/* The same button as in the holdings row: gold outline, no capitals. */
+.position-playbook__action .mw-button { border-color: currentColor; color: var(--mw-signal); font-family: inherit; font-size: 14px; letter-spacing: 0.02em; text-transform: none; }
 .position-playbook__levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px 16px; }
 .position-playbook__levels dt { color: var(--mw-muted); font-size: 12px; }
 .position-playbook__levels dd { margin-top: 3px; font-weight: 700; font-variant-numeric: tabular-nums; }
