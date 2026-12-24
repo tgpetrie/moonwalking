@@ -2294,10 +2294,14 @@ def _update_3m_trend(sym: str, gain_val):
 @app.route("/api/health")
 def api_health():
     """Lightweight health alias (faster than full server-info)."""
+    from server_health import disk_free_gb
+
     payload = {
+        # Stays ok on a low disk, so that alone never fails a deploy check.
         "status": "ok",
         "uptime_seconds": round(time.time() - startup_time, 2),
         "errors_5xx": _ERROR_STATS["5xx"],
+        "disk_free_gb": disk_free_gb(),
     }
     return jsonify(HealthResponse(**payload).model_dump())
 
@@ -18872,6 +18876,38 @@ def _start_holdings_buttons():
 atexit.register(_HOLDINGS_BRIEF_STOP.set)
 
 
+# Low-disk warning: on its own thread, with or without the holdings alerts.
+_DISK_WATCH_THREAD = None
+_DISK_WATCH_LOCK = threading.Lock()
+_DISK_WATCH_STOP = threading.Event()
+
+
+def _maybe_start_disk_watch():
+    global _DISK_WATCH_THREAD
+    if os.environ.get("MW_DISK_WATCH_ENABLED", "1") != "1":
+        return
+    with _DISK_WATCH_LOCK:
+        if _DISK_WATCH_THREAD is not None and _DISK_WATCH_THREAD.is_alive():
+            return
+        try:
+            import holdings_brief
+            import server_health
+
+            t = threading.Thread(
+                target=server_health.DiskWatch(holdings_brief.get_store()).loop,
+                args=(_DISK_WATCH_STOP,),
+                name="mw-disk-watch",
+                daemon=True,
+            )
+            t.start()
+            _DISK_WATCH_THREAD = t
+        except Exception as e:
+            logging.warning(f"Failed to start disk watch: {e}")
+
+
+atexit.register(_DISK_WATCH_STOP.set)
+
+
 # News, macro and buzz alerts: separate from the holdings watch, same bot.
 _NEWS_WATCH_THREAD = None
 _NEWS_WATCH_LOCK = threading.Lock()
@@ -18992,6 +19028,7 @@ def _mw_ensure_background_started():
     _maybe_start_alert_rules_scanner()
     _maybe_start_owner_portfolio_refresher()
     _maybe_start_holdings_brief()
+    _maybe_start_disk_watch()
     _maybe_start_news_watch()
     _maybe_start_paper_loop_feed()
 
