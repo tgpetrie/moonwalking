@@ -599,9 +599,7 @@ def test_balance_and_median_match_a_hand_computed_answer(tmp_path):
     assert len(matched) > 2
     signal = [r["signal_move_pct"] for r in matched]
     basket = [r["basket_mean_move_pct"] for r in matched]
-    pooled = (
-        (statistics.variance(signal) + statistics.variance(basket)) / 2
-    ) ** 0.5
+    pooled = ((statistics.variance(signal) + statistics.variance(basket)) / 2) ** 0.5
     expected = (statistics.mean(signal) - statistics.mean(basket)) / pooled
 
     cell = store.report()["rungs"]["omitted"]["1h"]
@@ -631,7 +629,9 @@ def test_report_memory_does_not_grow_with_the_table(tmp_path):
     store = _store(tmp_path, "big.sqlite")
     store.record(_universe(), 1_700_000_000, [_event("C0")])
     conn = _sqlite(store.db_path)
-    columns = [r["name"] for r in conn.execute("PRAGMA table_info(dry_run_observations)")]
+    columns = [
+        r["name"] for r in conn.execute("PRAGMA table_info(dry_run_observations)")
+    ]
     rest = ", ".join(c for c in columns if c != "signal_id")
     conn.execute(
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000) "

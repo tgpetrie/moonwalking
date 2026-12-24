@@ -620,9 +620,7 @@ class ControlDryRunStore:
             f"SUM(CASE WHEN {ok} THEN {c} END) AS {name}_c, "
             f"SUM(CASE WHEN {ok} THEN {c} * {c} END) AS {name}_c2"
             for name, (s, c) in _BALANCE_COLUMNS.items()
-            for ok in [
-                f"basket_met_minimum AND {s} IS NOT NULL AND {c} IS NOT NULL"
-            ]
+            for ok in [f"basket_met_minimum AND {s} IS NOT NULL AND {c} IS NOT NULL"]
         )
         version = (DRY_RUN_CONFIG_VERSION,)
         conn = self._connect()
