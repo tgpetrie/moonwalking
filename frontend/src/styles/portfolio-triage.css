@@ -46,6 +46,10 @@
 .triage-asset > div > div { min-width: 0; font-weight: 700; }
 .triage .desk-coin { width: 26px; height: 26px; }
 .triage-value { font-variant-numeric: tabular-nums; }
+.triage-transition {
+  display: inline-block; margin-top: 3px; padding: 1px 6px; border-radius: var(--r-2);
+  background: var(--wash); color: var(--mw-muted); font-size: 11px; font-variant-numeric: tabular-nums;
+}
 .triage-read > div { line-height: 1.35; }
 .triage-posture {
   display: inline-block; margin-right: 4px; padding: 1px 7px; border: 1px solid var(--tone); border-radius: 999px;
