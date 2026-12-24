@@ -14,8 +14,9 @@ Two stages. Hourly candles tune the trail walk-forward. Minute candles, all of t
 later, then check the choice, compare the policies and price the limit buffer.
 Every rule and constant was fixed before any outcome was computed. The ``queue``
 fills and some report columns were added after the first full run. Review then found
-two mistakes: the drift control judged a sale up to an hour late, and an armed ratchet
-let go once its spike was six hours old. Both are corrected. No constant changed.
+three mistakes: the drift control judged a sale up to an hour late, an armed ratchet
+let go once its spike was six hours old, and support looked back 49 hours, not 49
+candles. All three are corrected. No constant changed.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ BIG_RUN = 0.05  # capture is measured where the 7 days offered at least this
 
 # The stop rules. holding_defense.py and sell_side_intelligence.py are the source
 # of the live numbers; test_stop_calibration_lab.py checks they still agree.
-SUPPORT_H = 49
+SUPPORT_CANDLES = 49  # completed ones; the app asks for 50 and one is still forming
 CAP_PCT, CAP_USD = 0.08, 120.0
 FAST_SHARE = 0.8  # the 14h ATR gets 2.0 when the 48h ATR gets 2.5
 SEED_SHARE = 1.2  # and 3.0 for the first stop when 48 clean hours are missing
@@ -213,13 +214,18 @@ def hour_state(hours):
     slow = _windows(ranges, 48, np.mean)
     span = np.full(len(rows), np.inf)
     span[48:] = rows[48:] - rows[:-48]
-    now = np.searchsorted(rows, np.arange(len(hours.close)), side="right") - 1
+    # Like the app: the newest candles there are, however far back they reach.
+    lowest = _windows(low, SUPPORT_CANDLES, np.min)
+    lowest = np.where(np.isnan(lowest), np.minimum.accumulate(low), lowest)
+    slots = np.arange(len(hours.close))
+    now = np.searchsorted(rows, slots, side="right") - 1
     return Hours(
         start=hours.start,
         fast=fast[now],
         slow=np.where(hours.traded & (span[now] == 48), slow[now], np.nan),
         patient=np.where(span[now] <= 96, slow[now], np.nan),
-        support=_windows(np.where(hours.traded, hours.low, np.inf), SUPPORT_H, np.min),
+        # Missing for a tape's first two days, so no position opens there.
+        support=np.where(slots >= SUPPORT_CANDLES - 1, lowest[now], np.nan),
         recent_low=_windows(hours.low, SPIKE_H, np.min),
         dollars=_windows(hours.volume * hours.close, 24, np.sum),
     )

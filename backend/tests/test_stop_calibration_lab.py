@@ -82,11 +82,13 @@ def test_hours_rebuilt_from_minutes():
 def test_hour_state_matches_the_live_levels(silent):
     rows = walk(400, HOUR, seed=4, silent=silent)
     state = lab.hour_state(lab.grid(rows, HOUR, lab.FIXTURE_START + 400 * HOUR))
+    assert np.isnan(state.support[:48]).all()  # too early to open a position
     clean = 0
     for hour in range(60, 400):
         now = lab.FIXTURE_START + (hour + 1) * HOUR
-        # The live route sees the completed candles of the last 49 hours.
-        seen = rows[(rows[:, 0] < now) & (rows[:, 0] >= now - lab.SUPPORT_H * HOUR)]
+        # The app asks for its newest 50 candles, one of them still forming. An hour
+        # without a trade has none, so on a thin coin they reach back further.
+        seen = rows[rows[:, 0] < now][-49:]
         candles = seen[:, [0, 3, 2, 1, 4, 5]].tolist()
         live = compute_levels(candles, None, as_of=now)
         assert state.fast[hour] == pytest.approx(live["atr"], rel=1e-6)
