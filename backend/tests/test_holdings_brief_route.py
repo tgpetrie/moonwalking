@@ -211,6 +211,26 @@ def test_cycle_never_raises(monkeypatch):
     assert backend_app._holdings_brief_cycle(now=1.0) == {"error": "RuntimeError"}
 
 
+@pytest.mark.parametrize("quote_age,expected", [(5, {"ZEC": 730.66}), (65, {})])
+def test_cycle_supplies_fresh_delivery_spot(monkeypatch, quote_age, expected):
+    import holding_feed
+
+    quotes = {"timestamp": time.time() - quote_age, "data": {"ZEC-USD": 730.66}}
+    monkeypatch.setattr(backend_app, "last_current_prices", quotes)
+    monkeypatch.setattr(holding_feed, "quotes", {})
+    data = {
+        "rows": [{"symbol": "ZEC", "price_usd": 727.92}],
+        "total_usd": 10000,
+        "watchlist": [],
+    }
+    monkeypatch.setattr(backend_app, "_holdings_brief_rows", lambda: (data, None))
+    monkeypatch.setattr(backend_app, "_gather_levels_for_symbols", Mock())
+    cycle = Mock(return_value={"delivery": "none"})
+    monkeypatch.setattr(holdings_brief, "run_cycle", cycle)
+    backend_app._holdings_brief_cycle()
+    assert cycle.call_args.kwargs["live_prices"] == expected
+
+
 def test_watch_tick_never_raises(monkeypatch):
     import holdings_brief
 

@@ -652,7 +652,7 @@ export default function PortfolioModePage({ owner }) {
       ...revalue(holding, livePrice),
       volume_24h_usd: holding.volume_24h_usd ?? quote?.volume_24h_usd,
       volume_24h: holding.volume_24h ?? quote?.volume_24h,
-      briefEntry: row, tier: row?.tier ?? holding.tier,
+      briefEntry: row, briefStale: brief?.freshness?.brief_stale, tier: row?.tier ?? holding.tier,
       ...(plan && { armed_plan: plan }),
       levels_stale_as_of: row?.available && row?.stale ? row.as_of ?? null : undefined,
       risk_levels: row?.available ? {

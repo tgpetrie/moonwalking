@@ -199,6 +199,58 @@ def test_only_stop_moves_on_big_positions_are_sent(store):
     assert store.brief_sent_since(0) == 1
 
 
+@pytest.mark.parametrize(
+    "prior,stop,spot,sent",
+    [
+        (569.0807, 575.0986, 730.66, False),  # recorded ZEC move
+        (86.9, 88, 100, True),  # exactly 12% below spot
+        (86.9, 87.999, 100, False),  # just over, even though display rounds
+        (85, 86.7, 100, True),  # 2% rise still matters
+        (86, 85, 100, True),  # widening risk
+        (86, 87, None, False),  # no fresh per-symbol quote
+    ],
+)
+def test_delivery_uses_live_gap_and_keeps_every_move(store, prior, stop, spot, sent):
+    sender = FakeSender()
+    for n, trigger in enumerate((prior, stop), 1):
+        result = hb.run_cycle(
+            store=store,
+            rows=[_row("ZEC", 727.92, trigger, 844.44)],
+            total_usd=10_000,
+            sender=sender,
+            now=n,
+            live_prices={"ZEC": spot} if spot else {},
+        )
+    assert result["delivery"] == ("sent" if sent else "page_only")
+    assert store.latest()["changes"][-1]["kind"] == "stop_moved"
+    assert store.brief_sent_since(0) == int(sent)
+    if sent:
+        assert f"Spot ${spot:.2f}" in sender.sent[0]
+        assert (
+            f"${spot - stop:.2f} ({(spot - stop) / spot:.2%}) below spot"
+            in sender.sent[0]
+        )
+
+
+def test_zec_snapshot_replays_into_playbook_reference():
+    from sell_side_intelligence import build_sell_plan
+
+    price = 730.66
+    plan = build_sell_plan(
+        product_id="ZEC-USD",
+        current_price=price,
+        levels={"support": 587.30, "atr": 12.20142857},
+    )
+    (entry,) = hb.entries_from_rows(
+        [{"symbol": "ZEC", "price_usd": price, "quantity": 2, "plan": plan}],
+        total_usd=10000,
+    )
+    assert entry["tier"] == "large"
+    assert entry["stop_trigger"] == 575.0986
+    assert entry["plan_spot"] == price
+    assert entry["volatility_reference_price"] == 718.4586
+
+
 def test_small_positions_never_send_from_the_brief(store):
     sender = FakeSender()
     hb.run_cycle(

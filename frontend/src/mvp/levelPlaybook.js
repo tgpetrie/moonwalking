@@ -7,6 +7,7 @@ import { postureFacts } from "./postureResolver.js";
 
 export const DEFAULT_ASSUMPTIONS = { feePct: 0.6, slippagePct: 0.1 };
 export const STOP_LIMIT_GAP_PCT = 0.35;
+const MAX_PROTECT_DISTANCE = 0.12;
 
 const positive = (value) => {
   const parsed = Number(value);
@@ -56,13 +57,30 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
   })();
 
   const protect = (() => {
-    const level = facts.stop ?? facts.derivedStop;
-    if (level === null) return { unavailable: "No stop level yet: support or ATR is missing." };
+    const structural = facts.stop ?? facts.derivedStop;
+    if (structural === null) return { unavailable: "No stop level yet: support or ATR is missing." };
+    const entry = holding?.briefEntry;
+    const material = ["large", "medium"].includes(holding?.tier ?? entry?.tier);
+    const reference = positive(entry?.volatility_reference_price);
+    const planSpot = positive(entry?.plan_spot);
+    const wide = (spot) => spot !== null && structural < spot * (1 - MAX_PROTECT_DISTANCE);
+    // Keep the published reference fixed between briefs, including when price
+    // crosses it. A stop already reached still needs the breach message.
+    const useReference = material && (price === null || structural < price)
+      && (wide(price) || (wide(planSpot) && entry?.active_mode !== "v2"));
+    const validReference = reference > structural && reference < planSpot
+      && !entry?.stale && !holding.briefStale
+      && reference >= Math.max(planSpot, price ?? 0) * (1 - MAX_PROTECT_DISTANCE);
+    if (useReference && !validReference) {
+      return { structural, unavailable: "Waiting for a closer protection level." };
+    }
+    const level = useReference ? reference : structural;
     const trigger = round(level, tick, Decimal.ROUND_HALF_UP);
-    const onFile = facts.stop === null ? null : positive(holding?.briefEntry?.stop_limit);
+    const onFile = useReference || facts.stop === null ? null : positive(entry?.stop_limit);
     const limitFromFeed = onFile !== null && onFile < level;
     const limit = round(limitFromFeed ? onFile : level * (1 - STOP_LIMIT_GAP_PCT / 100), tick, Decimal.ROUND_DOWN);
-    const result = { trigger, limit, limitFromFeed, estimated: facts.stop === null, distancePct: distance(price, level) };
+    const result = { trigger, limit, limitFromFeed, estimated: facts.stop === null, distancePct: distance(price, level),
+      structural: useReference ? structural : null };
     if (!(slice > 0)) return { ...result, unavailable: tooSmall };
     const breached = price !== null && price <= level;
     const share = (units * slicePct) / 100;

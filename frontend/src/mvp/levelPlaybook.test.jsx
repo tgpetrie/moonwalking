@@ -43,6 +43,45 @@ describe("buildPlaybook", () => {
     expect(protect.limit).toBeLessThan(protect.trigger);
   });
 
+  const zec = {
+    symbol: "ZEC", quantity: 2, price_usd: 730.66, tier: "large",
+    risk_levels: { stop: 575.0986, trim: 844.44 },
+    briefEntry: { plan_spot: 730.66, volatility_reference_price: 718.4586, stop_limit: 573.8784 },
+  };
+  const zecRules = { price_increment: "0.01", base_increment: "0.000001" };
+
+  it("separates protection from the structural stop and prices the paper plan from protection", () => {
+    const book = buildPlaybook({ holding: zec, rules: zecRules });
+    expect(book.protect).toMatchObject({ structural: 575.0986, trigger: 718.46, limitFromFeed: false, limit: 715.94 });
+    expect(book.protect.atRisk).toBeCloseTo(2 * 0.25 * (730.66 - 718.46), 2);
+    expect(paperPlanFrom(book, { slicePct: 25, assumptions: {} }).stop_trigger_price).toBe(718.46);
+    const crossed = buildPlaybook({ holding: { ...zec, price_usd: 710 }, rules: zecRules });
+    expect(crossed.protect).toMatchObject({ trigger: 718.46, breached: true });
+    expect(paperPlanFrom(crossed, { slicePct: 25, assumptions: {} })).toBeNull();
+  });
+
+  it("keeps small positions and closer active stops on their own plan", () => {
+    expect(buildPlaybook({ holding: { ...zec, tier: "small" } }).protect.trigger).toBe(575.0986);
+    const active = { ...zec, risk_levels: { stop: 720 }, briefEntry: { ...zec.briefEntry, active_mode: "v2", stop_limit: 718 } };
+    expect(buildPlaybook({ holding: active }).protect).toMatchObject({ trigger: 720, limit: 718, structural: null });
+  });
+
+  it("shows both levels and identifies the source of the Protect price", () => {
+    render(<LevelPlaybook holding={{ ...zec, ...zecRules }} owner="alpha" />);
+    const card = screen.getByRole("region", { name: "Protect / stop at" });
+    expect(card).toHaveTextContent("$718.46");
+    expect(card).toHaveTextContent("Brief spot minus 1 hourly ATR");
+    expect(card).toHaveTextContent("Structural stop$575.10");
+  });
+
+  it("labels deep structure and withholds an actionable estimate when the closer reference is missing, distant or stale", () => {
+    for (const briefEntry of [{}, { ...zec.briefEntry, volatility_reference_price: 600 }, { ...zec.briefEntry, stale: true }]) {
+      const { protect } = buildPlaybook({ holding: { ...zec, briefEntry } });
+      expect(protect).toMatchObject({ structural: 575.0986, unavailable: "Waiting for a closer protection level." });
+      expect(protect.trigger).toBeUndefined();
+    }
+  });
+
   it("puts the whole slice at risk below the stop and will not save that plan", () => {
     const playbook = build(amp({ price_usd: 0.0004 }));
     expect(playbook.protect).toMatchObject({ breached: true, net: null });

@@ -20,12 +20,26 @@ predict anything**: the formula is recorded forward so it can be judged later,
 but no backtest or live record supports it yet. Alerts are messages only. The
 server never places, prepares or suggests an order.
 
+For medium and large holdings with a stop more than 12% below spot, the
+**Protect / stop at** card also shows the plan's shorter-term reference,
+calculated as the spot recorded at the brief minus one hourly ATR. The card uses this
+reference for the slice estimate and paper plan when it is within 12% of
+spot. It keeps the structural stop visible separately. If a fresh, closer
+level is unavailable, the card says so. The live watch follows its active
+stop, and open Coinbase orders are listed separately.
+
 ## Two loops
 
 | Loop | How often | What it does |
 | --- | --- | --- |
 | Brief | every 30 min, on :00 and :30 | Recomputes the level map for every held coin (needs candle history), records it, and shows it on the page. Sends Telegram only when a stop **moved** on a medium or large position. |
 | Watch | every backend price cycle (about 8 s) | Checks each held coin's live price against the latest level map and its own recent moves. Alerts immediately. |
+
+The brief checks for a fresh coin quote before Telegram delivery and shows
+spot and the stop's dollar and percentage distance per coin. When a stop
+remains more than 12% below spot, upward moves smaller than 2% of the old
+stop stay on the page. Larger increases and downward moves still use the
+ordinary move threshold, tier rules and daily cap.
 
 The watch pauses price checks for quotes older than 60 seconds,
 and does nothing until the first brief has run (about 2 minutes after a
