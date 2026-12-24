@@ -326,19 +326,22 @@ def _stale(message: str) -> OrderError:
     return OrderError("stale_price", message, 409)
 
 
-def _require_app_price(symbol: str, product_id: str | None = None) -> None:
-    """The app's own live-price rule, the one behind its stop alerts.
+def _require_app_price(symbol: str, product_id: str | None = None) -> Decimal | None:
+    """The app's own live price, by the rule behind its stop alerts.
 
     The feed follows USD pairs only. A coin it does not carry, or whose USD pair
     is halted, may pass only for a USDC book, where the Coinbase quote below is
-    then the live price. ``product_id`` is None until the book is chosen.
+    then the live price, and this returns None. ``product_id`` is None until the
+    book is chosen.
     """
-    state = str((_live_price(symbol) if _live_price else {}).get("state") or "")
-    if state == "LIVE" or (
-        state in ("UNTRACKED", "PAIR_HALTED")
-        and (product_id is None or product_id.endswith("-USDC"))
+    quote = _live_price(symbol) if _live_price else {}
+    state = str(quote.get("state") or "")
+    if state == "LIVE":
+        return _positive(quote.get("price"))
+    if state in ("UNTRACKED", "PAIR_HALTED") and (
+        product_id is None or product_id.endswith("-USDC")
     ):
-        return
+        return None
     if state == "PAIR_HALTED":
         raise OrderError("market_halted", f"{symbol} is not trading right now.", 409)
     raise _stale(f"The live {symbol} price is stale. Wait for a fresh price.")
@@ -622,9 +625,17 @@ def _explain_funds(
 
 
 def _check_prices(
-    intent: str, limit: Decimal, stop: Decimal | None, bid: Decimal
+    intent: str,
+    limit: Decimal,
+    stop: Decimal | None,
+    bid: Decimal,
+    spot: Decimal | None = None,
 ) -> None:
-    """A trim must rest above the market; a stop must still be below it."""
+    """A trim must rest above the market; a stop must still be below it.
+
+    Coinbase holds a sell stop to the last trade, which on a thin book can sit
+    under the bid. ``spot`` is the app's live last price, so both must clear it.
+    """
     if intent == "trim":
         if limit <= bid:
             raise OrderError(
@@ -637,10 +648,12 @@ def _check_prices(
         raise OrderError(
             "invalid_limit_price", "The limit must be below the stop price."
         )
-    if stop >= bid:
+    live = min(bid, spot or bid)
+    if stop >= live:
         raise OrderError(
             "invalid_stop_price",
-            "The live price is already at or below this stop.",
+            f"Stop already breached: the live price is ${_text(live)}, at or below "
+            f"this stop at ${_text(stop)}. A sell stop has to start under the price.",
             best_bid=_text(bid),
         )
 
@@ -653,7 +666,12 @@ def _price_tick(product: dict[str, Any]) -> Decimal | None:
     )
 
 
-def _snap_ticket(ticket: Ticket, product: dict[str, Any], bid: Decimal) -> Ticket:
+def _snap_ticket(
+    ticket: Ticket,
+    product: dict[str, Any],
+    bid: Decimal,
+    spot: Decimal | None = None,
+) -> Ticket:
     """Size rounds down. A trim's limit rounds up, never cheaper than asked.
 
     A stop rounds up, so it fires no later than asked, and its limit rounds
@@ -670,9 +688,10 @@ def _snap_ticket(ticket: Ticket, product: dict[str, Any], bid: Decimal) -> Ticke
         limit, stop = _snap(ticket.limit_price, tick, ROUND_CEILING), None
     else:
         # Judged before rounding, so widening the gap never hides a mistake.
-        _check_prices(ticket.intent, ticket.limit_price, ticket.stop_price, bid)
+        _check_prices(ticket.intent, ticket.limit_price, ticket.stop_price, bid, spot)
         stop = _snap(ticket.stop_price, tick, ROUND_CEILING)
-        if stop >= bid:  # one tick covers the room left, so round down instead
+        # One tick covers the room left, so round down instead.
+        if stop >= min(bid, spot or bid):
             stop = _snap(ticket.stop_price, tick, ROUND_FLOOR)
         limit = min(
             _snap(ticket.limit_price, tick, ROUND_FLOOR),
@@ -1002,12 +1021,12 @@ def _preview():
     _require_settled(client, ticket.symbol)
     balance = _balance(client, ticket.symbol)
     product_id, product = _resolve_product(client, ticket, balance.sells)
-    _require_app_price(ticket.symbol, product_id)
+    spot = _require_app_price(ticket.symbol, product_id)
     bid, ask = _venue_quote(client, product_id)
     asked_limit = ticket.limit_price
-    ticket = _snap_ticket(ticket, product, bid)
+    ticket = _snap_ticket(ticket, product, bid, spot)
     _require_free(ticket.symbol, ticket.base_size, balance, bid)
-    _check_prices(ticket.intent, ticket.limit_price, ticket.stop_price, bid)
+    _check_prices(ticket.intent, ticket.limit_price, ticket.stop_price, bid, spot)
 
     body = _order_body(ticket, product_id)
     try:
@@ -1126,11 +1145,11 @@ def _submit():
                 return _answer(*found)
             if time.monotonic() >= record.expires_at:
                 raise _unknown_outcome(record)
-        _require_app_price(ticket.symbol, record.product_id)
+        spot = _require_app_price(ticket.symbol, record.product_id)
         _require_trade_key(client)
         _require_open_book(client, ticket.symbol, record.product_id)
         bid, _ask = _venue_quote(client, record.product_id)
-        _check_prices(ticket.intent, ticket.limit_price, ticket.stop_price, bid)
+        _check_prices(ticket.intent, ticket.limit_price, ticket.stop_price, bid, spot)
         if previous == "ready":
             # A resend skips this: the first attempt may be what locks the coin.
             free, locked = _free_and_locked(client, ticket.symbol)
