@@ -58,6 +58,16 @@ MOVE_HORIZONS = ("1m", "3m", "1h")
 # reports all three; it does not choose between them.
 LIQUIDITY_RUNGS = ("quote_volume_decile", "categorical_bucket", "omitted")
 
+# Signal and basket columns compared by the balance diagnostic.
+_BALANCE_COLUMNS = {
+    "move_pct": ("signal_move_pct", "basket_mean_move_pct"),
+    "volatility": ("signal_volatility", "basket_mean_volatility"),
+    "quote_volume": ("signal_quote_volume", "basket_mean_quote_volume"),
+}
+
+# The scan still reads the whole table from disk, so repeat views share one.
+REPORT_CACHE_SECONDS = 600
+
 _STABLECOINS = {"USDC", "USDT", "DAI", "PYUSD", "GUSD", "USDS", "EURC"}
 
 
@@ -543,119 +553,146 @@ class ControlDryRunStore:
     # -- reporting --------------------------------------------------------
 
     @staticmethod
-    def _standardised_difference(
-        signal_values: list[float], control_values: list[float]
-    ) -> float | None:
+    def _standardised_difference(cells: list[Any], name: str) -> float | None:
         """Standardised mean difference — the balance diagnostic.
 
         Convention: |SMD| <= 0.1 is treated as balanced. Reported, not enforced;
         the rung decision reads it but this module does not make that decision.
         """
-        pairs = [
-            (s, c)
-            for s, c in zip(signal_values, control_values)
-            if s is not None and c is not None
-        ]
-        if len(pairs) < 2:
+        n = sum(c[f"{name}_n"] for c in cells)
+        if n < 2:
             return None
-        sig = [p[0] for p in pairs]
-        ctl = [p[1] for p in pairs]
-        mean_s = sum(sig) / len(sig)
-        mean_c = sum(ctl) / len(ctl)
-        var_s = sum((v - mean_s) ** 2 for v in sig) / max(1, len(sig) - 1)
-        var_c = sum((v - mean_c) ** 2 for v in ctl) / max(1, len(ctl) - 1)
+
+        def moments(side: str) -> tuple[float, float]:
+            mean = math.fsum(c[f"{name}_{side}"] or 0.0 for c in cells) / n
+            square = math.fsum(c[f"{name}_{side}2"] or 0.0 for c in cells) / n
+            spread = square - mean * mean
+            # Identical values leave only rounding noise here, not variance.
+            if spread <= 1e-12 * square:
+                return mean, 0.0
+            return mean, spread * n / (n - 1)
+
+        mean_s, var_s = moments("s")
+        mean_c, var_c = moments("c")
         pooled = math.sqrt((var_s + var_c) / 2.0)
         if pooled <= 0:
             return 0.0
         return round((mean_s - mean_c) / pooled, 4)
 
+    @classmethod
+    def _summarise(cls, cells: list[Any]) -> dict[str, Any]:
+        total = sum(c["n"] for c in cells)
+        if not total:
+            return {"observations": 0, "coverage": None, "balance": {}}
+        sizes: dict[int, int] = {}
+        for c in cells:
+            sizes[c["basket_size"]] = sizes.get(c["basket_size"], 0) + c["n"]
+        seen = 0
+        median_size = 0
+        for median_size in sorted(sizes):
+            seen += sizes[median_size]
+            if seen > total // 2:
+                break
+        return {
+            "observations": total,
+            # Denominator is every signal seen, including those that could
+            # not be matched at all. Coverage over only matchable signals
+            # would report close to 100% by construction.
+            "coverage": round(sum(c["met"] for c in cells) / total, 4),
+            "median_basket_size": median_size,
+            "balance": {
+                name: cls._standardised_difference(cells, name)
+                for name in _BALANCE_COLUMNS
+            },
+        }
+
     def report(self) -> dict[str, Any]:
+        """Summarise the ledger without loading it.
+
+        The table gains rows for every signal and is never pruned, so SQLite
+        does the counting: one grouped scan returns a few numbers per category,
+        horizon and rung.
+        """
+        sums = ", ".join(
+            f"COUNT(CASE WHEN {ok} THEN 1 END) AS {name}_n, "
+            f"SUM(CASE WHEN {ok} THEN {s} END) AS {name}_s, "
+            f"SUM(CASE WHEN {ok} THEN {s} * {s} END) AS {name}_s2, "
+            f"SUM(CASE WHEN {ok} THEN {c} END) AS {name}_c, "
+            f"SUM(CASE WHEN {ok} THEN {c} * {c} END) AS {name}_c2"
+            for name, (s, c) in _BALANCE_COLUMNS.items()
+            for ok in [
+                f"basket_met_minimum AND {s} IS NOT NULL AND {c} IS NOT NULL"
+            ]
+        )
+        version = (DRY_RUN_CONFIG_VERSION,)
         conn = self._connect()
         try:
-            rows = [
-                dict(r)
-                for r in conn.execute(
-                    "SELECT * FROM dry_run_observations WHERE config_version = ?",
-                    (DRY_RUN_CONFIG_VERSION,),
-                ).fetchall()
-            ]
+            # One snapshot for all three reads. WAL, so writers are not blocked.
+            conn.execute("BEGIN")
+            # The universe_* columns come from the row holding MAX(observed_ts),
+            # which SQLite guarantees while MAX is the query's only min/max.
+            # NOT INDEXED: every row is needed, so read the table in disk order.
+            cells = conn.execute(
+                f"""
+                SELECT primary_state, direction, read_label, horizon, rung,
+                       basket_size, unmatchable_reason, COUNT(*) AS n,
+                       SUM(basket_met_minimum != 0) AS met,
+                       SUM(has_volatility != 0) AS with_volatility,
+                       SUM(has_move != 0) AS with_move,
+                       SUM(has_quote_volume != 0) AS with_quote_volume,
+                       SUM(has_categorical_liquidity != 0) AS with_liquidity,
+                       MAX(observed_ts) AS latest_ts, universe_size,
+                       universe_with_volatility, universe_with_quote_volume,
+                       {sums}
+                FROM dry_run_observations NOT INDEXED WHERE config_version = ?
+                GROUP BY primary_state, direction, read_label, horizon, rung,
+                         basket_size, unmatchable_reason
+                """,
+                version,
+            ).fetchall()
+            signals = conn.execute(
+                "SELECT COUNT(DISTINCT signal_id) FROM dry_run_observations "
+                "WHERE config_version = ?",
+                version,
+            ).fetchone()[0]
+            times, first_ts, last_ts = conn.execute(
+                "SELECT COUNT(DISTINCT observed_ts), MIN(observed_ts), "
+                "MAX(observed_ts) FROM dry_run_observations "
+                "WHERE config_version = ?",
+                version,
+            ).fetchone()
         finally:
             conn.close()
 
-        signals = {r["signal_id"] for r in rows}
-        distinct_ts = sorted({r["observed_ts"] for r in rows})
-        span_hours = (
-            round((distinct_ts[-1] - distinct_ts[0]) / 3600.0, 2)
-            if len(distinct_ts) > 1
-            else 0.0
-        )
-
-        def summarise(subset: list[dict[str, Any]]) -> dict[str, Any]:
-            if not subset:
-                return {"observations": 0, "coverage": None, "balance": {}}
-            met = sum(1 for r in subset if r["basket_met_minimum"])
-            matched = [r for r in subset if r["basket_met_minimum"]]
-            return {
-                "observations": len(subset),
-                # Denominator is every signal seen, including those that could
-                # not be matched at all. Coverage over only matchable signals
-                # would report close to 100% by construction.
-                "coverage": round(met / len(subset), 4),
-                "median_basket_size": (
-                    sorted(r["basket_size"] for r in subset)[len(subset) // 2]
-                ),
-                "balance": {
-                    "move_pct": self._standardised_difference(
-                        [r["signal_move_pct"] for r in matched],
-                        [r["basket_mean_move_pct"] for r in matched],
-                    ),
-                    "volatility": self._standardised_difference(
-                        [r["signal_volatility"] for r in matched],
-                        [r["basket_mean_volatility"] for r in matched],
-                    ),
-                    "quote_volume": self._standardised_difference(
-                        [r["signal_quote_volume"] for r in matched],
-                        [r["basket_mean_quote_volume"] for r in matched],
-                    ),
-                },
-            }
-
-        rungs = {
-            rung: {
-                horizon: summarise(
-                    [r for r in rows if r["rung"] == rung and r["horizon"] == horizon]
-                )
-                for horizon in MOVE_HORIZONS
-            }
-            for rung in LIQUIDITY_RUNGS
-        }
+        span_hours = round((last_ts - first_ts) / 3600.0, 2) if times > 1 else 0.0
 
         # Coverage and balance across the full cross-product. Reporting only
         # one rung at one horizon hid exactly the comparison the dry-run
         # exists to make: whether a rung that looks adequate in aggregate is
         # adequate for the categories that actually need it, and whether that
         # holds at the horizons the matcher will use.
-        categories = sorted(
-            {f"{r['primary_state']}|{r['direction']}|{r['read_label']}" for r in rows}
-        )
-        by_category: dict[str, Any] = {}
-        for category in categories:
-            by_category[category] = {
+        by_cell: dict[tuple[str, str], list[Any]] = {}
+        category_cells: dict[str, dict[tuple[str, str], list[Any]]] = {}
+        for c in cells:
+            key = (c["rung"], c["horizon"])
+            category = f"{c['primary_state']}|{c['direction']}|{c['read_label']}"
+            by_cell.setdefault(key, []).append(c)
+            category_cells.setdefault(category, {}).setdefault(key, []).append(c)
+
+        def cross_product(groups: dict[tuple[str, str], list[Any]]) -> dict[str, Any]:
+            return {
                 rung: {
-                    horizon: summarise(
-                        [
-                            r
-                            for r in rows
-                            if r["rung"] == rung
-                            and r["horizon"] == horizon
-                            and f"{r['primary_state']}|{r['direction']}|{r['read_label']}"
-                            == category
-                        ]
-                    )
+                    horizon: self._summarise(groups.get((rung, horizon), []))
                     for horizon in MOVE_HORIZONS
                 }
                 for rung in LIQUIDITY_RUNGS
             }
+
+        rungs = cross_product(by_cell)
+        by_category = {
+            category: cross_product(category_cells[category])
+            for category in sorted(category_cells)
+        }
 
         # Failed observations are first-class output: they are the availability
         # measurement, not noise to be filtered away. Keyed by horizon because
@@ -665,54 +702,38 @@ class ControlDryRunStore:
         unmatchable: dict[str, dict[str, int]] = {}
         for horizon in MOVE_HORIZONS:
             counts: dict[str, int] = {}
-            for r in rows:
-                if r["rung"] != LIQUIDITY_RUNGS[0] or r["horizon"] != horizon:
-                    continue
-                if r["unmatchable_reason"]:
-                    counts[r["unmatchable_reason"]] = (
-                        counts.get(r["unmatchable_reason"], 0) + 1
-                    )
+            for c in by_cell.get((LIQUIDITY_RUNGS[0], horizon), []):
+                reason = c["unmatchable_reason"]
+                if reason:
+                    counts[reason] = counts.get(reason, 0) + c["n"]
             unmatchable[horizon] = counts
 
         # One row per signal, taken at a fixed rung and horizon purely to
         # deduplicate: volatility and liquidity availability do not vary across
         # either. Move availability does, so it is reported per horizon.
-        feature_rows = [
-            r
-            for r in rows
-            if r["rung"] == LIQUIDITY_RUNGS[0] and r["horizon"] == MOVE_HORIZONS[-1]
-        ]
+        feature_cells = by_cell.get((LIQUIDITY_RUNGS[0], MOVE_HORIZONS[-1]), [])
         availability: dict[str, Any] = {}
-        if feature_rows:
-            latest = max(r["observed_ts"] for r in feature_rows)
-            sample = next(r for r in feature_rows if r["observed_ts"] == latest)
-            total = len(feature_rows)
+        if feature_cells:
+            sample = max(feature_cells, key=lambda c: c["latest_ts"])
+            total = sum(c["n"] for c in feature_cells)
+
+            def share(group: list[Any], column: str) -> float:
+                return round(sum(c[column] for c in group) / total, 4)
+
             availability = {
                 "universe_size": sample["universe_size"],
                 "universe_with_volatility": sample["universe_with_volatility"],
                 "universe_with_quote_volume": sample["universe_with_quote_volume"],
-                "signalled_with_volatility": round(
-                    sum(1 for r in feature_rows if r["has_volatility"]) / total, 4
+                "signalled_with_volatility": share(feature_cells, "with_volatility"),
+                "signalled_with_quote_volume": share(
+                    feature_cells, "with_quote_volume"
                 ),
-                "signalled_with_quote_volume": round(
-                    sum(1 for r in feature_rows if r["has_quote_volume"]) / total, 4
-                ),
-                "signalled_with_categorical_liquidity": round(
-                    sum(1 for r in feature_rows if r["has_categorical_liquidity"])
-                    / total,
-                    4,
+                "signalled_with_categorical_liquidity": share(
+                    feature_cells, "with_liquidity"
                 ),
                 "signalled_with_move": {
-                    horizon: round(
-                        sum(
-                            1
-                            for r in rows
-                            if r["rung"] == LIQUIDITY_RUNGS[0]
-                            and r["horizon"] == horizon
-                            and r["has_move"]
-                        )
-                        / total,
-                        4,
+                    horizon: share(
+                        by_cell.get((LIQUIDITY_RUNGS[0], horizon), []), "with_move"
                     )
                     for horizon in MOVE_HORIZONS
                 },
@@ -721,9 +742,9 @@ class ControlDryRunStore:
         return {
             "config_version": DRY_RUN_CONFIG_VERSION,
             "outcome_blind": True,
-            "signals_observed": len(signals),
-            "observations": len(rows),
-            "distinct_observation_times": len(distinct_ts),
+            "signals_observed": signals,
+            "observations": sum(c["n"] for c in cells),
+            "distinct_observation_times": times,
             "span_hours": span_hours,
             "balance_threshold_abs_smd": 0.1,
             "minimum_basket_size": MINIMUM_BASKET_SIZE,
@@ -752,8 +773,20 @@ def record_dry_run_observation(
     return store.record(ranking_snapshot, captured_ts, signal_events)
 
 
+_REPORT_LOCK = threading.Lock()
+_report_cache: tuple[float, dict[str, Any]] | None = None
+
+
 def dry_run_report() -> dict[str, Any]:
-    return store.report()
+    """The report, at most ``REPORT_CACHE_SECONDS`` old, built one at a time."""
+    global _report_cache
+    with _REPORT_LOCK:
+        if (
+            _report_cache is None
+            or time.monotonic() - _report_cache[0] >= REPORT_CACHE_SECONDS
+        ):
+            _report_cache = (time.monotonic(), store.report())
+        return _report_cache[1]
 
 
 if __name__ == "__main__":  # pragma: no cover - operator entry point

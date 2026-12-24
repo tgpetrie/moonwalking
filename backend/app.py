@@ -12246,12 +12246,17 @@ def get_control_dry_run():
     Reports no outcome and selects no liquidity rung. It exists so the rung can
     be chosen from what was knowable at signal time, never from which variant
     produced a better-looking result.
+
+    Owner only: a research report that no page uses.
     """
+    _user, error = _require_portfolio_owner()
+    if error:
+        return error
     try:
-        return jsonify({"status": "live", **dry_run_report()})
+        return _private_json({"status": "live", **dry_run_report()})
     except Exception as exc:
         logging.exception("Control dry-run report failed")
-        return jsonify({"status": "degraded", "error": str(exc)[:300]}), 200
+        return _private_json({"status": "degraded", "error": str(exc)[:300]})
 
 
 @app.get("/api/coin-history/<product_id>")
