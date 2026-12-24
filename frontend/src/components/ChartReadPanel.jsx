@@ -202,6 +202,22 @@ function StructureSection({ wave }) {
   );
 }
 
+// One level per tile: name on top, price and distance from now on one line.
+function CycleTargetTile({ projection }) {
+  const { key, label, price, distance_pct: distance } = projection;
+  return (
+    <div className="cp-cycle-target" data-tone={key === 'invalidation' ? 'floor' : 'upside'} data-testid={`cycle-target-${key}`}>
+      <dt>{label}</dt>
+      <dd>
+        <span className="cp-cycle-target__price">{wavePrice(price)}</span>
+        {Number.isFinite(distance) ? (
+          <>{' '}<span className="cp-cycle-target__move" data-above={distance > 0}>{distance > 0 ? '+' : ''}{distance}%</span></>
+        ) : null}
+      </dd>
+    </div>
+  );
+}
+
 // The multi-year story in words. The pivots, the base and the Wave B target
 // are drawn on the interactive chart; this lists them with dates and moves.
 function CycleAnatomy({ anatomy, compact = false }) {
@@ -213,9 +229,9 @@ function CycleAnatomy({ anatomy, compact = false }) {
   const story = (
     <>
       <div className="cp-cycle-layout">
-        <ol>{(anatomy.story || []).map((step) => <li key={step.step}>{step.text}</li>)}</ol>
-        <dl className="cp-dossier-gauges">
-          {(anatomy.projections || []).map((p) => <div key={p.key}><dt>{p.label}</dt><dd>{wavePrice(p.price)}{Number.isFinite(p.distance_pct) ? ` (${p.distance_pct > 0 ? '+' : ''}${p.distance_pct}%)` : ''}</dd></div>)}
+        <ol className="cp-cycle-steps">{(anatomy.story || []).map((step) => <li key={step.step}>{step.text}</li>)}</ol>
+        <dl className="cp-cycle-targets">
+          {(anatomy.projections || []).map((p) => <CycleTargetTile key={p.key} projection={p} />)}
         </dl>
       </div>
       <details><summary>Historical pivot dates, prices &amp; moves</summary>
