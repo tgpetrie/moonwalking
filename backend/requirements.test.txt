@@ -1,0 +1,11 @@
+# What GitHub installs to run backend/tests: the live server's packages plus
+# the test tools. From the backend folder:
+#   pip install -r requirements.test.txt
+#   python -m pytest -m "not external_api"
+# The ML packages in requirements.txt are left out. Only two old sentiment
+# test files want them, and those skip themselves.
+-r requirements.deploy.txt
+numpy==2.5.3
+pytest==8.3.5
+pytest-asyncio==0.21.0
+pytest-mock==3.12.0
