@@ -7,7 +7,7 @@ Portfolio Mode turns the authenticated member area into a private, view-only tra
 - Route: `GET /api/portfolio`
 - Authentication: existing BHABIT session cookie
 - Ownership: `COINBASE_PORTFOLIO_OWNER_EMAIL` must match the signed-in account
-- Coinbase permissions: View is required; Trade and Transfer must both be false
+- Coinbase permissions: View is required. Transfer is always refused. Trade is refused unless `ENABLE_LIVE_COINBASE_ORDERS=true`
 - Data: balances, held funds, fills, open-order visibility, current valuation, allocation, and honestly bounded cost basis
 - Cache: short live cache with bounded last-good stale fallback
 
@@ -33,9 +33,35 @@ The backend uses Coinbase App JWT authentication and scopes all account data to 
 
 Advanced Trade fills can reconstruct the weighted cost of quantities covered by those fills. If the current quantity exceeds the fill-covered quantity, BHABIT marks the difference as transferred-in or otherwise unverified. Summary P&L includes only holdings with complete cost basis and labels the coverage percentage.
 
+## Live orders (owner only, off by default)
+
+`backend/coinbase_orders.py` is the only module that can send an order. It
+supports sells of held coins: `trim` (a limit above the market) and `protect`
+(a stop-limit below it). To turn it on, set all of these on the backend:
+
+```dotenv
+ENABLE_LIVE_COINBASE_ORDERS=true
+ACCOUNT_OWNER_EMAIL=you@example.com   # must equal COINBASE_PORTFOLIO_OWNER_EMAIL
+```
+
+and use a key with View and Trade, never Transfer. The paper exit collector
+still requires a View-only key.
+
+1. `POST /api/portfolio/orders/preview` with `symbol`, `intent`, `base_size`,
+   `limit_price` and, for `protect`, `stop_price`. Size rounds down and prices
+   round up to the product's increments. The answer has the fee, net proceeds
+   at the limit price, warnings, `preview_id` and `client_order_id`.
+2. `POST /api/portfolio/orders/submit` with that `preview_id` and
+   `client_order_id` within 30 seconds. All checks run again. Repeating the
+   call returns the first result; it never places a second order.
+
+Both steps refuse stale or halted prices. If the submit answers
+`order_outcome_unknown`, check open orders on Coinbase before trying again.
+Previews live in process memory, so the backend must stay at one worker.
+
 ## Deliberate omissions
 
-Stage 1 does not contain live order creation, exchange-side order previews,
+There is no order cancelling or replacing, buying,
 automated trading, transfer, withdrawal, or direct action links from notifications.
 Protection levels, targets, and historical probabilities stay in `NOT ENOUGH
 PROOF` until the comparable-event store has an adequate asset-specific sample.
@@ -67,5 +93,5 @@ listing histories are not labeled multi-year.
 
 1. Extend paper simulations with fees, partial fills and portfolio-aware risk inputs.
 2. Grade paper outcomes and expose calibrated ranges only when samples are adequate.
-3. Add Coinbase order preview with explicit in-app confirmation.
+3. Add the in-app confirmation screen for the order preview and submit routes.
 4. Consider capped auto-trading only in a separate funded portfolio with a kill switch and complete audit trail.

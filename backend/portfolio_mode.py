@@ -1,7 +1,9 @@
 """Authenticated, owner-only, view-only Coinbase Portfolio Mode.
 
 This module deliberately exposes GET routes only. It validates Coinbase key
-permissions before loading balances and refuses keys that can trade or transfer.
+permissions before loading balances. A key that can transfer is always refused;
+a key that can trade is refused unless ENABLE_LIVE_COINBASE_ORDERS=true. Orders
+themselves live in ``coinbase_orders``.
 """
 
 from __future__ import annotations
@@ -69,6 +71,12 @@ def _iso_now() -> str:
 
 def _normalize_secret(value: str) -> str:
     return str(value or "").strip().replace("\\n", "\n")
+
+
+def live_orders_enabled() -> bool:
+    """Only the literal value "true" turns live Coinbase orders on."""
+    value = os.environ.get("ENABLE_LIVE_COINBASE_ORDERS") or ""
+    return value.strip().lower() == "true"
 
 
 class PortfolioModeError(RuntimeError):
@@ -722,6 +730,8 @@ class PortfolioService:
         self.stale_ttl_seconds = max(self.cache_ttl_seconds, stale_ttl_seconds)
         self._cache: dict[str, Any] | None = None
         self._cache_time = 0.0
+        # Bumped by invalidate(): a load that began earlier must not be cached.
+        self._generation = 0
         # _lock guards only the cache and is never held across network calls,
         # so held_symbols(fetch=False) on the price loop never waits on a
         # ~25 s Coinbase load. _refresh_lock keeps loads one at a time.
@@ -748,6 +758,13 @@ class PortfolioService:
             return cached
         return None
 
+    def invalidate(self) -> None:
+        """Forget the last load, including one still running, so the next read
+        fetches open orders again."""
+        with self._lock:
+            self._cache = None
+            self._generation += 1
+
     def snapshot(self, *, force: bool = False) -> dict[str, Any]:
         if not force:
             with self._lock:
@@ -764,6 +781,8 @@ class PortfolioService:
                 if cached is not None:
                     return cached
 
+            with self._lock:
+                generation = self._generation
             try:
                 snapshot = self._load()  # network: never under _lock
             except CoinbaseRequestError:
@@ -780,8 +799,9 @@ class PortfolioService:
                 raise
 
             with self._lock:
-                self._cache = deepcopy(snapshot)
-                self._cache_time = now
+                if self._generation == generation:
+                    self._cache = deepcopy(snapshot)
+                    self._cache_time = now
             return snapshot
 
     def snapshot_for_page(self) -> dict[str, Any]:
@@ -866,9 +886,14 @@ class PortfolioService:
                 "The configured Coinbase key does not have View permission.",
                 details={"permissions": permissions},
             )
-        if permissions["can_trade"] or permissions["can_transfer"]:
+        if permissions["can_transfer"]:
             raise UnsafeCoinbasePermissions(
-                "Stage 1 requires a View-only Coinbase key with Trade and Transfer disabled.",
+                "Coinbase keys that can transfer funds are never accepted.",
+                details={"permissions": permissions},
+            )
+        if permissions["can_trade"] and not live_orders_enabled():
+            raise UnsafeCoinbasePermissions(
+                "This Coinbase key can trade, but live orders are turned off. Use a View-only key.",
                 details={"permissions": permissions},
             )
 

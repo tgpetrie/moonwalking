@@ -15,20 +15,41 @@ if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
 
+@pytest.fixture(autouse=True)
+def _live_orders_off(monkeypatch):
+    """No test inherits live-order settings from the developer's environment."""
+    monkeypatch.delenv("ENABLE_LIVE_COINBASE_ORDERS", raising=False)
+    monkeypatch.delenv("ACCOUNT_OWNER_EMAIL", raising=False)
+
+
 @pytest.fixture
 def macro_scan_state(monkeypatch):
     import app as backend_app
 
     state = {
-        "payload": None, "computed_at": 0.0, "day": None, "products": (),
-        "running": False, "supplements": {}, "supplement_day": None,
-        "supplement_at": 0.0, "retry_after": 0.0,
+        "payload": None,
+        "computed_at": 0.0,
+        "day": None,
+        "products": (),
+        "running": False,
+        "supplements": {},
+        "supplement_day": None,
+        "supplement_at": 0.0,
+        "retry_after": 0.0,
     }
     monkeypatch.setattr(backend_app, "_MACRO_SCAN_STATE", state)
     monkeypatch.setattr(backend_app, "_MACRO_ATLAS", None)
     monkeypatch.setattr(
-        backend_app, "_MACRO_ATLAS_PRIORITY",
-        {"held": (), "watchlist": (), "paper": (), "saved_watchlist": (), "reload": (), "requested": ()},
+        backend_app,
+        "_MACRO_ATLAS_PRIORITY",
+        {
+            "held": (),
+            "watchlist": (),
+            "paper": (),
+            "saved_watchlist": (),
+            "reload": (),
+            "requested": (),
+        },
     )
     monkeypatch.setattr(backend_app, "cache", {"data": None, "timestamp": 0, "ttl": 60})
     monkeypatch.setattr(backend_app, "PRODUCT_IDS", set())
