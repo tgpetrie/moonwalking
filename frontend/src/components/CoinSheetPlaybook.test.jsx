@@ -46,6 +46,29 @@ it("shows no stop or limit above the price in any tab once QNT's trailing stop i
   expect(screen.queryByText(/\$118\.17/)).toBeNull();
 });
 
+it("checks the coin's own plan against its live price when no page row comes with it", async () => {
+  // Opened from the live board: the plan was worked out at $119, and QNT has slipped since.
+  let price = 117.87;
+  fetchData.mockClear();
+  fetchData.mockImplementation(async (url) => {
+    if (String(url).includes("risk-levels")) {
+      return { plan: { available: true, product_id: "QNT-USD", current_price: 119, stop: { trigger_price: 118.65, limit_price: 118.17 }, profit: { first_trim_price: 130 } } };
+    }
+    return String(url).includes("/api/insights/") ? { price } : {};
+  });
+  const { unmount } = render(<SentimentPopupAdvanced isOpen symbol="QNT" onClose={() => {}} />);
+  const strip = within(await screen.findByTestId("coin-strip-levels"));
+  await waitFor(() => expect(strip.getByText("Stop already breached ($118.65 passed)").nextSibling).toHaveTextContent("— / —"));
+  expect(screen.queryByText(/\$118\.17/)).toBeNull();
+  // It asks once for levels at the new price, and does not keep asking.
+  expect(fetchData.mock.calls.filter(([url]) => String(url).includes("risk-levels"))).toHaveLength(2);
+  unmount();
+
+  price = 119.2;
+  render(<SentimentPopupAdvanced isOpen symbol="QNT" onClose={() => {}} />);
+  expect(await screen.findByText("$118.65 / $118.17")).toBeInTheDocument();
+});
+
 it("holds the chart and the position playbook in one dialog, at the row's levels", async () => {
   // The coin's own endpoint disagrees and must not win.
   fetchData.mockImplementation(async (url) => (String(url).includes("risk-levels")
