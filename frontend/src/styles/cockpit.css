@@ -142,7 +142,7 @@
 .cp-status[data-status="degraded"] { color: var(--caution, #ffd166); }
 .cp-status[data-status="unavailable"] { color: var(--mw-danger); }
 .cp-status[data-status="unavailable"]::before { background: transparent; border: 1px solid currentColor; box-sizing: border-box; }
-.desk-strip > .cp-status { flex: none; }
+.desk-strip > .desk-clock { flex: none; }
 .prb-update { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 
 /* ---- Settings rows: title over description, control on the right ---- */

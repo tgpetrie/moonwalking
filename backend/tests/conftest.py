@@ -16,6 +16,26 @@ if BACKEND_DIR not in sys.path:
 
 
 @pytest.fixture(autouse=True)
+def _held_prices_start_empty(monkeypatch):
+    """No test sees a price another one remembered, or that a loop another one
+    left running just fetched from Coinbase."""
+    import threading
+
+    import holding_feed
+
+    remember = holding_feed.remember
+
+    def from_this_test(prices, ts):
+        if threading.current_thread() is threading.main_thread():
+            remember(prices, ts)
+
+    monkeypatch.setenv("MW_HELD_PRICE_REFRESH_ENABLED", "0")
+    monkeypatch.setattr(holding_feed, "remember", from_this_test)
+    monkeypatch.setattr(holding_feed, "spot", {})
+    monkeypatch.setattr(holding_feed, "no_market", {})
+
+
+@pytest.fixture(autouse=True)
 def _live_orders_off(monkeypatch):
     """No test inherits live-order settings from the developer's environment."""
     monkeypatch.delenv("ENABLE_LIVE_COINBASE_ORDERS", raising=False)

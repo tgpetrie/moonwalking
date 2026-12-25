@@ -199,6 +199,9 @@ function positionPosture(holding, facts, { market = null } = {}) {
     const noMarket = stop === null && trim === null && supportLow === null;
     return { ...check("No live price. Check this coin on Coinbase."), ...(noMarket && { sortRank: SORT.NO_MARKET }) };
   }
+  if (holding?.briefEntry?.feed_state === "NO_MARKET") {
+    return { ...check("Coinbase has no open USD or USDC market for this coin, so it has no live price."), sortRank: SORT.NO_MARKET };
+  }
   if (holding?.price_feed_stale) return check("Price feed is stale. Wait for a fresh price before acting.");
   if (isStablecoin(holding?.symbol)) return result("HOLD", "neutral", "Hold", "Stablecoin. No stop or trim levels.", SORT.STABLECOIN);
   if (reported === "STOP_HIT" && (stop === null || price > stop)) {

@@ -15,6 +15,14 @@ from holding_levels import stats, mode
 lock = threading.RLock()
 products = set()
 quotes, statuses, buckets, hourly = {}, {}, {}, {}
+# A price older than this is not live.
+MAX_QUOTE_AGE_S = 60
+# A price can land while a request that started just before it is still running.
+CLOCK_SLACK_S = 5
+# symbol -> (price, ts): each coin's own newest price, whichever request got it.
+spot = {}
+# symbol -> ts: when Coinbase last answered without an open market for the coin.
+no_market = {}
 started = False
 heartbeat = 0
 reseed = threading.Event()
@@ -173,6 +181,54 @@ def refresh():
         time.sleep(10)
 
 
+def remember(prices, ts):
+    """Keep each coin's newest price, so a round that is late or misses a coin
+    costs that coin nothing until its own price is a minute old."""
+    latest = time.time() + CLOCK_SLACK_S
+    with lock:
+        for symbol, price in prices.items():
+            kept = spot.get(symbol, (None, 0))[1]
+            # An answer never replaces a newer price, however late it comes. A
+            # price from ahead of the clock was kept before the clock was set back.
+            if price and (kept <= ts or kept > latest):
+                spot[symbol] = (price, ts)
+                no_market.pop(symbol, None)
+
+
+def without_market(symbols, ts):
+    """Coinbase answered, and none of these has an open USD or USDC pair."""
+    with lock:
+        no_market.update(dict.fromkeys(symbols, ts))
+
+
+def newest(symbol, prices, ts, now):
+    """``(price, ts)`` of one coin's newest quote: socket, shared round or its own.
+    Both are None for a coin that none of them has priced."""
+    found = [(prices.get(symbol), ts or 0), spot.get(symbol, (None, 0))]
+    if now - heartbeat <= MAX_QUOTE_AGE_S:
+        found.insert(0, quotes.get(symbol + "-USD", (None, 0)))
+    price, stamp = max(
+        (q for q in found if q[0] and q[1] - now <= CLOCK_SLACK_S),
+        key=lambda q: q[1],
+        default=(None, None),
+    )
+    return price, min(stamp, now) if stamp else stamp
+
+
+def behind(symbols, prices, ts, now, seconds):
+    """The coins whose newest price is over ``seconds`` old. One that Coinbase
+    says has no open market is asked about once a minute."""
+    late = []
+    with lock:
+        for symbol in symbols:
+            price, stamp = newest(symbol, prices, ts, now)
+            if price and now - stamp <= seconds:
+                continue
+            if not 0 <= now - no_market.get(symbol, -math.inf) < MAX_QUOTE_AGE_S:
+                late.append(symbol)
+    return late
+
+
 def merge(entries, prices, ts, now, start=False):
     global products, started
     result = []
@@ -196,11 +252,11 @@ def merge(entries, prices, ts, now, start=False):
         for e in entries:
             s = e["symbol"]
             product = s + "-USD"
-            p, stamp = quotes.get(product, (None, 0))
-            if not p or now - heartbeat > 60 or now - stamp > 60 or stamp < (ts or 0):
-                p, stamp = prices.get(s), ts
+            p, stamp = newest(s, prices, ts, now)
             status, _ = statuses.get(product, (None, 0))
-            result.append(dict(e, product_status=status, quote_ts=stamp))
-            if p and stamp and 0 <= now - stamp <= 60:
+            result.append(
+                dict(e, product_status=status, quote_ts=stamp, no_market=s in no_market)
+            )
+            if p and stamp and 0 <= now - stamp <= MAX_QUOTE_AGE_S:
                 live[s] = p
     return result, live
