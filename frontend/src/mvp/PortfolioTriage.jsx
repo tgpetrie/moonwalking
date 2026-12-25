@@ -5,8 +5,9 @@ import { useCoinIconMap } from "../utils/coinIcons.js";
 import { dateTime, money, percent, signClass, unitPrice } from "./portfolioFormat.js";
 import { deriveProximityState, normalizeRiskLevels, selectionTotal } from "./portfolioRisk.js";
 import { orderLines } from "./orderProtection.js";
-import { SORTS, levelPrice, orderAction, postureFacts, resolvePosture, sortByPosture, sortRows } from "./postureResolver.js";
-import { limitUnder, stopLimitText } from "./stopLimit.js";
+import { SORTS, breachedLabel, levelPrice, orderAction, postureFacts, resolvePosture, sortByPosture, sortRows } from "./postureResolver.js";
+import { noPairText, stopFor } from "./stopGuard.js";
+import { stopLimitText } from "./stopLimit.js";
 import { trackPostureTransition } from "./postureTransitions.js";
 import "../styles/portfolio-triage.css";
 
@@ -77,14 +78,14 @@ function RowDetails({ holding, read, onOpen }) {
   const note = basisNote(facts);
   const orders = orderLines(holding);
   const resting = [...orders.stops, ...orders.trims];
-  const suggested = stop ?? facts.derivedStop;
+  const guard = stopFor(holding);
   const coverage = read.coverage;
   const stats = [
     ["Price / 24h", <>{unitPrice(price)} <span className={signClass(holding.price_change_24h_pct)}>{percent(holding.price_change_24h_pct, { signed: true })}</span></>],
-    ["Stop level", stop === null && facts.derivedStop !== null
+    ["Stop level", guard.state === "passed" ? breachedLabel(guard.level) : stop === null && facts.derivedStop !== null
       ? `${level(facts.derivedStop)} · estimate: support minus 1 ATR` : level(stop)],
-    ...(suggested === null ? [] : [["Suggested stop-limit", stopLimitText(suggested,
-      limitUnder(suggested, { volumeUsd: holding.volume_24h_usd, step: holding.price_increment }))]]),
+    ...(guard.state === "none" ? [] : [["Suggested stop-limit", guard.pair
+      ? [stopLimitText(guard.pair.trigger, guard.pair.limit), guard.pair.basis].filter(Boolean).join(" · ") : noPairText(guard)]]),
     ["Support zone", supportLow === null ? "Unavailable" : `${unitPrice(supportLow)} – ${unitPrice(supportHigh)}${away(supportHigh)}`],
     ["Trim target", level(trim)],
     ...(resistance !== null && resistance !== trim ? [["Resistance", level(resistance)]] : []),

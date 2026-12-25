@@ -1,5 +1,5 @@
-import { postureFacts } from "./postureResolver.js";
-import { limitUnder } from "./stopLimit.js";
+import { breachedLabel, postureFacts } from "./postureResolver.js";
+import { noPairText, passedNote, stopFor } from "./stopGuard.js";
 
 // A held coin's sheet shows the levels its table row shows. Both read
 // postureFacts(), so stop, support, trim and ATR cannot disagree.
@@ -25,12 +25,29 @@ export function positionWithPlan(position, plan) {
   };
 }
 
-/** The risk-levels payload redrawn at the row's levels. Untouched for coins not held. */
-export function riskLevelsForPosition(data, position) {
-  if (!hasOwnLevels(position)) return data;
-  const facts = postureFacts(position);
+/** The coin's own plan is worked out once per load, so a newer price can already be through its stop. */
+function planUnderPrice(data, price) {
+  const { plan } = data || {};
+  const trigger = plan?.stop?.trigger_price;
+  if (!(price > 0) || !(trigger > 0) || price > trigger) return data;
+  return {
+    ...data,
+    plan: {
+      ...plan, current_price: price,
+      stop: { ...plan.stop, trigger_price: null, limit_price: null, distance_pct: null, passed_price: trigger,
+        note: `${breachedLabel(trigger)}. New levels need a refresh.` },
+    },
+  };
+}
+
+/** The risk-levels payload redrawn at the row's levels. A coin with none keeps its own plan, checked against `livePrice`. */
+export function riskLevelsForPosition(data, position, livePrice = null) {
+  const facts = position ? postureFacts(position) : null;
+  if (!hasOwnLevels(position)) return planUnderPrice(data, facts?.priceTrusted ? facts.price : livePrice);
   const plan = data?.plan || {};
-  const stop = facts.stop ?? facts.derivedStop;
+  // The playbook's own guard, so no tab can show a stop at or above the price.
+  const guard = stopFor(position);
+  const { pair } = guard;
   const price = facts.price ?? plan.current_price ?? null;
   const reward = facts.trim !== null && price !== null && facts.trim > price ? facts.trim - price : null;
   return {
@@ -43,12 +60,14 @@ export function riskLevelsForPosition(data, position) {
       from_position: true,
       stop: {
         ...plan.stop,
-        trigger_price: stop, limit_price: stop === null ? null
-          : limitUnder(stop, { volumeUsd: position.volume_24h_usd, step: position.price_increment }),
-        distance_pct: pct(price, stop), invalidation_price: facts.supportLow,
+        trigger_price: pair?.trigger ?? null, limit_price: pair?.limit ?? null,
+        level_on_file: guard.level, passed_price: guard.state === "passed" ? guard.level : null,
+        note: passedNote(guard) ?? (guard.state === "none" || pair ? null : `${noPairText(guard)}.`),
+        distance_pct: pct(price, pair?.trigger ?? null), invalidation_price: facts.supportLow,
         why: [
           facts.supportLow === null ? null : `Your portfolio row puts support at ${facts.supportLow}.`,
-          stop === null ? "No stop level is on file for this holding."
+          guard.state === "none" ? "No stop level is on file for this holding."
+            : guard.state === "passed" ? [passedNote(guard), pair && `It comes from: ${pair.basis}.`].filter(Boolean).join(" ")
             : facts.stop === null ? "No stop is on file, so this is an estimate: support minus one ATR."
               : "This is the same stop your portfolio row and Position Playbook use.",
         ].filter(Boolean),

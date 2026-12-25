@@ -328,6 +328,7 @@ in the same chat.
 | `MW_ALERT_CAP_RESET_TS` | unset | Epoch seconds. Every Telegram cap (brief per day, minor per day, urgent per hour, news) counts only sends after this moment. Restarts spent caps without deleting rows; harmless once 24 h have passed. |
 | `MW_HOLDINGS_BRIEF_CARRY_MAX_SECONDS` | `7200` | How long a coin keeps its last levels when a cycle can't compute them |
 | `MW_PRICE_HELD_COINS` | `1` | `0` stops adding held coins to the live price set |
+| `MW_HELD_PRICE_REFRESH_ENABLED` | `1` | `0` stops the held coins' own price refresh (see Freshness) |
 | `MW_APP_BASE_URL` | `https://bhabit.net` | Base of the link in messages |
 | `MW_HOLDINGS_BRIEF_DB` | `backend/data/holdings_brief.sqlite` | Where snapshots and alerts are kept |
 
@@ -335,12 +336,44 @@ in the same chat.
 
 The page shows when the brief was made, how long ago, and when the next one
 runs. It marks the brief **Stale** and dims its values when a run was missed
-(older than two intervals plus 5 minutes) or the live price feed is more than
-60 seconds old. When a coin's levels can't be computed in a cycle (for example
+(older than two intervals plus 5 minutes) or no held coin has a price from the
+last 60 seconds. When a coin's levels can't be computed in a cycle (for example
 a candle outage), the last published levels stay on the page marked "levels
 from hh:mm" instead of disappearing. They take the current price, and they
 are dropped after two hours (`MW_HOLDINGS_BRIEF_CARRY_MAX_SECONDS`), so the
 watch never alerts on old stops.
+
+**Held coins have their own price refresh.** The shared price round prices every
+coin and then builds the board on the same thread, so it can run late. Every 10
+seconds a separate thread looks for held coins whose newest price is over 25
+seconds old and asks Coinbase's public market list for just those, USD pair
+first, then USDC. It needs no page view, balance sync or trading key. It is off
+when `COINBASE_BATCH_PRICES=0`, which turns that list off everywhere. The page,
+the watch, the brief and the order preview all use each coin's newest price,
+whichever request got it.
+
+| Row | Meaning |
+| --- | --- |
+| `LIVE` | This coin's own newest price is at most 60 seconds old |
+| `STALE_FEED` | It is older. Distances are hidden until it recovers |
+| `NO_MARKET` | Coinbase has no open USD or USDC pair for it (often delisted dust). Asked about once a minute; it never makes other coins or the feed stale |
+| `PAIR_HALTED` | Coinbase's status feed says trading is halted |
+
+The page header has a clock for each: **Prices** (the held coins' newest live
+price), **Balances** (the last Coinbase sync; the page re-reads it every 10
+minutes while the tab is visible) and, only when late, **Levels**.
+
+## A stop the price has already passed
+
+A held stop only moves up, so once the price falls through it the saved level is
+at or above spot, where Coinbase refuses a sell stop. No screen or message offers
+it as an order then. They say **Stop already breached ($X passed)** and show a new
+stop and limit under the live price: the stop a new position would get now, and
+at least 0.4% or one price step under it, whichever is more. Without a live price
+there is only the saved level, with no stop/limit pair. The saved level itself
+does not change, and alerts still use it. The rule lives in
+[stopGuard.js](../frontend/src/mvp/stopGuard.js) and in `next_stop` in
+[holding_defense.py](../backend/holding_defense.py), held to one table of cases.
 
 ## Shared watch and experimental comparisons
 

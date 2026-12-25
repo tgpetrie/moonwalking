@@ -2,6 +2,7 @@ import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { buildOrderTicket, freeSize, loadOrderRules, previewOrder, rowBalance, snapSize, submitOrder } from "./coinbaseOrdersClient.js";
 import { decimal } from "./portfolioPlan.js";
+import { postureFacts } from "./postureResolver.js";
 import { LIMIT_BUFFER_PCT, MID_LIMIT_BUFFER_PCT } from "./stopLimit.js";
 import "../styles/order-preview.css";
 
@@ -225,6 +226,12 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
     return () => controller.abort();
   }, [ticket]);
 
+  // The order stays as previewed while prices move, but a stop that the price
+  // has reached would be refused, or would sell at once.
+  const now = postureFacts(holding);
+  const stopPrice = (phase.preview ?? ticket?.estimate)?.stop_price;
+  const reached = Boolean(stopPrice && now.priceTrusted && decimal(stopPrice).gte(now.price));
+
   const secondsLeft = useSecondsLeft(phase.kind === "ready" ? phase.deadline : null);
   const expired = secondsLeft === 0;
   const locked = LOCKED.has(phase.kind);
@@ -237,7 +244,7 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
 
   async function send({ retry }) {
     // The ref also stops a second click that lands before the button is disabled.
-    if (sending.current || (!retry && Date.now() >= phase.deadline)) return;
+    if (sending.current || (!retry && (reached || Date.now() >= phase.deadline))) return;
     sending.current = true;
     const { preview } = phase;
     dispatch({ type: "phase", ticket, phase: { kind: "sending", preview, retry } });
@@ -285,6 +292,14 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
               <p>Live orders are off on this server (ENABLE_LIVE_COINBASE_ORDERS). These are BHABIT&apos;s estimates, not Coinbase&apos;s numbers, and nothing can be placed.</p>
             </section>
           ) : null}
+          {reached && !locked ? (
+            <section className="order-preview__notice" data-tone="danger" role="alert">
+              <strong>Price has reached this stop</strong>
+              <p>{symbol} is at {price(now.price)}, at or below the {price(stopPrice)} stop. Refresh the preview for a level under the price.</p>
+            </section>
+          ) : ticket?.warning ? (
+            <section className="order-preview__notice" data-tone="danger" role="alert"><strong>{ticket.warning}</strong></section>
+          ) : null}
           {phase.kind === "unknown" ? <UnknownOrder phase={phase} /> : hasLock ? <LockedNotice balance={balance} symbol={symbol} short={short} /> : null}
           {phase.kind === "blocked" && !(hasLock && phase.error.code === "balance_locked") ? <BlockedOrder error={phase.error} /> : null}
           {instead ? <button type="button" className="mw-button mw-button--ghost mw-button--sm" onClick={() => choose({ size: instead.toFixed() })}>Use the free {exact(instead)} {symbol}</button> : null}
@@ -327,7 +342,7 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
                       : <span role="timer">Preview expires in {secondsLeft}s</span>}
               </p>
               <button type="button" className="mw-button mw-button--ghost" disabled={locked || phase.kind === "loading"} onClick={() => choose()}>Refresh Preview</button>
-              <button type="button" className="mw-button mw-button--primary" disabled={phase.kind !== "ready" || expired} onClick={() => send({ retry: false })}>
+              <button type="button" className="mw-button mw-button--primary" disabled={phase.kind !== "ready" || expired || reached} onClick={() => send({ retry: false })}>
                 {phase.kind === "sending" ? (phase.retry ? "Checking…" : "Placing…") : "Confirm & Place on Coinbase"}
               </button>
             </>}

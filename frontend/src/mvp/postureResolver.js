@@ -35,6 +35,9 @@ export function levelPrice(value) {
     : { maximumSignificantDigits: 5 })}`;
 }
 
+/** How every view names a stop that price has already fallen through. */
+export const breachedLabel = (level) => `Stop already breached (${levelPrice(level)} passed)`;
+
 const gapPct = (from, to) => `${Math.abs(((to - from) / from) * 100).toFixed(1)}%`;
 
 /**
@@ -94,7 +97,7 @@ export function postureFacts(holding) {
 
 // Only levels still ahead of price are something to watch for.
 function tripwireFor({ price, stop, trim }) {
-  if (stop !== null && price <= stop) return `Stop level ${levelPrice(stop)}`;
+  if (stop !== null && price <= stop) return breachedLabel(stop);
   const parts = [];
   if (stop !== null) parts.push(`< ${levelPrice(stop)} stop`);
   if (trim !== null && price < trim) parts.push(`> ${levelPrice(trim)} trim`);
@@ -195,6 +198,9 @@ function positionPosture(holding, facts, { market = null } = {}) {
     // It cannot be acted on, so it must not push real positions down the page.
     const noMarket = stop === null && trim === null && supportLow === null;
     return { ...check("No live price. Check this coin on Coinbase."), ...(noMarket && { sortRank: SORT.NO_MARKET }) };
+  }
+  if (holding?.briefEntry?.feed_state === "NO_MARKET") {
+    return { ...check("Coinbase has no open USD or USDC market for this coin, so it has no live price."), sortRank: SORT.NO_MARKET };
   }
   if (holding?.price_feed_stale) return check("Price feed is stale. Wait for a fresh price before acting.");
   if (isStablecoin(holding?.symbol)) return result("HOLD", "neutral", "Hold", "Stablecoin. No stop or trim levels.", SORT.STABLECOIN);

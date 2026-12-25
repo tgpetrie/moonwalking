@@ -366,6 +366,32 @@ def test_prices_that_do_not_fit_the_live_quote_are_refused(desk, body, code):
     assert desk.posts == []
 
 
+def test_a_stop_at_or_above_the_last_price_is_refused_even_under_the_bid(
+    desk, monkeypatch
+):
+    def last_price(value):
+        monkeypatch.setattr(
+            backend_app,
+            "last_current_prices",
+            {"data": {"BTC-USD": value}, "timestamp": time.time()},
+        )
+
+    ready = signed_off(desk)
+    checked = len(desk.posts)
+    # A thin book: the bid stays above the stop while trades print under it.
+    for value in (90.0, 88.0):
+        last_price(value)
+        answer = preview(desk)
+        refused(answer, 422, "invalid_stop_price")
+        assert "Stop already breached" in answer.get_json()["error"]
+        assert f"${value:g}" in answer.get_json()["error"]
+        refused(desk.http.post(SUBMIT, json=ready), 422, "invalid_stop_price")
+    assert desk.submits == []
+    assert len(desk.posts) == checked
+    last_price(100.0)
+    assert desk.http.post(SUBMIT, json=ready).status_code == 200
+
+
 def test_a_market_that_moves_through_the_stop_blocks_the_submit(desk):
     ready = signed_off(desk)
     desk.bid = "89.5"

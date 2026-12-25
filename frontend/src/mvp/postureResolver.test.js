@@ -106,7 +106,7 @@ describe("resolvePosture precedence", () => {
   });
 
   it("watches only levels price has not crossed", () => {
-    expect(read({ price_usd: 85 }).tripwire).toBe("Stop level $90.00");
+    expect(read({ price_usd: 85 }).tripwire).toBe("Stop already breached ($90.00 passed)");
     expect(read({ price_usd: 121 }).tripwire).toBe("Watch < $90.00 stop");
   });
 

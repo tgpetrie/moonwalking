@@ -104,6 +104,25 @@ describe("buildPlaybook", () => {
     expect(paperPlanFrom(playbook, { slicePct: 25, assumptions: {} })).toBeNull();
   });
 
+  it("labels AURORA's passed stop and offers only a level under the price", () => {
+    const aurora = {
+      symbol: "AURORA", quantity: 1000, price_usd: 0.025757, market_value_usd: 25.76, tier: "small", volume_24h_usd: 90000,
+      price_increment: "0.000001", base_increment: "0.1", risk_levels: { stop: 0.026309, support_low: 0.0242, support_high: 0.0246, trim: 0.029 },
+      briefEntry: { active_stop: 0.026309, deep_structure_floor: 0.023575, hourly_atr: 0.0003, atr_48h: 0.00035 },
+    };
+    const { rerender } = render(<LevelPlaybook holding={aurora} owner="alpha" />);
+    const card = screen.getByRole("region", { name: "Protect / stop at" });
+    expect(card).toHaveTextContent("Stop already breached ($0.026309 passed)");
+    expect(card.querySelector(".playbook-level strong")).toHaveTextContent("$0.024882");
+    expect(card).toHaveTextContent("Suggested stop-limit (1.5% cushion)Stop $0.024882 / Limit $0.024508");
+    expect(card).not.toHaveTextContent("Stop $0.026309 / Limit");
+    // The feed stalls: still labelled, but no level is offered against an old price.
+    rerender(<LevelPlaybook holding={{ ...aurora, price_feed_stale: true }} owner="alpha" />);
+    expect(card).toHaveTextContent("Stop already breached ($0.026309 passed) at the last price seen");
+    expect(card).toHaveTextContent("Waiting for a live price");
+    expect(card).not.toHaveTextContent("/ Limit");
+  });
+
   it("keeps an add inside the chosen dollars, fee included", () => {
     const { add } = build(amp(), { addUsd: 250 });
     expect(add).toMatchObject({ low: 0.00043411, high: 0.00043583, buyAt: 0.0004358, averageAfter: null, shortOfCash: false });

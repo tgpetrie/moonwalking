@@ -80,7 +80,8 @@ def test_persisted_zec_defense_is_live_in_every_mode(tmp_path, monkeypatch, mode
     )
     tick(1017, 679)
     assert any(
-        "at or below its stop" in s and "Spot $679.00 · Protect Stop $680.70" in s
+        "at or below its stop" in s
+        and "Spot $679.00 · Stop already breached ($680.70 passed)" in s
         for s in sender.messages
     )
     assert published()["stop_trigger"] == 680.70
@@ -220,3 +221,87 @@ def test_every_published_plan_carries_the_buffered_limit():
     assert defense.project(entry, None)["stop_limit"] == pytest.approx(9.85)
     state = {"stop": 11.0, "peak": 12.0}
     assert defense.project(entry, state)["stop_limit"] == pytest.approx(10.835)
+
+
+# The two coins caught live on 2026-12-24, with made-up sizes.
+AURORA = dict(
+    symbol="AURORA",
+    quantity=1000,
+    deep_structure_floor=0.023575,
+    hourly_atr=0.0003,
+    atr_48h=0.00035,
+    price_increment="0.000001",
+    volume_24h_usd=90_000,
+)
+QNT = dict(
+    symbol="QNT",
+    quantity=10,
+    tier="medium",
+    deep_structure_floor=108.4,
+    hourly_atr=1.1,
+    atr_48h=1.2,
+    price_increment="0.01",
+    volume_24h_usd=9_000_000,
+)
+
+
+def test_a_passed_stop_is_labelled_and_replaced_by_one_under_spot():
+    assert defense.next_stop(AURORA, 0.025757) == (0.024882, 0.024508)
+    text = brief.risk_text(AURORA, 0.025757, 0.026309)
+    assert "Spot $0.025757 · Stop already breached ($0.026309 passed)" in text
+    assert "New stop under spot $0.024882 / limit $0.024508" in text
+    assert "Protect Stop" not in text
+    # A live alert's event has no 48h ATR, so it names the breach and stops there.
+    event = {k: v for k, v in AURORA.items() if k != "atr_48h"}
+    text = brief.risk_text(event, 0.025757, 0.026309)
+    assert "Stop already breached ($0.026309 passed)" in text
+    assert "New stop" not in text
+
+
+# frontend/src/mvp/stopGuard.test.js holds the app to the same table.
+@pytest.mark.parametrize(
+    "change, expected",
+    [
+        ({}, (114.87, 114.41)),
+        ({"hourly_atr": 2}, (113.87, 113.41)),
+        ({"atr_48h": None}, (114.57, 114.11)),
+        ({"deep_structure_floor": 116.2}, (116.2, 115.73)),
+        ({"deep_structure_floor": 117}, (114.87, 114.41)),
+        ({"deep_structure_floor": 118}, (114.87, 114.41)),
+        ({"hourly_atr": 6, "atr_48h": 6}, (108.44, 108.0)),
+        ({"quantity": 100, "tier": "large"}, (116.67, 116.2)),
+        (
+            {"hourly_atr": None, "atr_48h": None, "deep_structure_floor": 112},
+            (112.0, 111.55),
+        ),
+        ({"hourly_atr": 0.01, "atr_48h": 0.01}, (117.39, 116.92)),
+        ({"hourly_atr": None, "atr_48h": None, "deep_structure_floor": 118}, None),
+    ],
+)
+def test_the_app_and_the_server_agree_on_the_next_stop(change, expected):
+    assert defense.next_stop({**QNT, **change}, 117.87) == expected
+
+
+def test_the_next_stop_always_rests_under_spot():
+    offered = 0
+    for spot in (0.00001, 0.00046, 0.025757, 1.04, 117.87, 61234.5):
+        for step in (None, "0.01", "0.000001", "0.0000001"):
+            for atr in (None, 0.0001, 0.01, 0.2, 2):
+                for floor in (None, 0.4, 0.99995, 1, 1.5):
+                    for tier in ("small", "large"):
+                        found = defense.next_stop(
+                            dict(
+                                quantity=5000,
+                                tier=tier,
+                                hourly_atr=atr and spot * atr,
+                                atr_48h=None,
+                                deep_structure_floor=floor and spot * floor,
+                                price_increment=step,
+                                volume_24h_usd=90_000,
+                            ),
+                            spot,
+                        )
+                        if found:
+                            offered += 1
+                            assert 0 < found[1] < found[0] < spot
+    assert offered > 500

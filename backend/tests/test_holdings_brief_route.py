@@ -131,7 +131,9 @@ def test_freshness_flags_a_stale_brief_and_feed(api, monkeypatch):
     _sign_in(monkeypatch, owner=True)
     now = time.time()
     monkeypatch.setattr(
-        backend_app, "last_current_prices", {"timestamp": now - 600, "data": {}}
+        backend_app,
+        "last_current_prices",
+        {"timestamp": now - 600, "data": {"SOL": 100.0}},
     )
     api.store.record([{"symbol": "SOL", "available": True}], [], now=now - 3 * 3600)
     fresh = api.get("/api/holdings-brief").get_json()["freshness"]
@@ -140,7 +142,7 @@ def test_freshness_flags_a_stale_brief_and_feed(api, monkeypatch):
     assert 590 <= fresh["price_feed_age_seconds"] <= 620
 
     monkeypatch.setattr(
-        backend_app, "last_current_prices", {"timestamp": now, "data": {}}
+        backend_app, "last_current_prices", {"timestamp": now, "data": {"SOL": 100.0}}
     )
     api.store.record([{"symbol": "SOL", "available": True}], [], now=now - 60)
     fresh = api.get("/api/holdings-brief").get_json()["freshness"]
