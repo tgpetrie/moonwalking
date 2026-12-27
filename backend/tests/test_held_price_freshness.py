@@ -1,5 +1,6 @@
 """Held coins keep a live price of their own when the shared price round is late."""
 
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 import threading
@@ -14,6 +15,7 @@ import holding_feed  # noqa: E402
 import holdings_brief  # noqa: E402
 import holdings_watch  # noqa: E402
 import portfolio_mode  # noqa: E402
+import telegram_delivery  # noqa: E402
 import watchlist  # noqa: E402
 
 # Made-up positions. AURORA is the coin from the report: already under its stop.
@@ -96,6 +98,59 @@ def desk(monkeypatch, tmp_path):
 
     desk.shared_round, desk.page = shared_round, page
     return desk
+
+
+@pytest.fixture
+def levels(desk, monkeypatch):
+    """The half-hourly brief, with made-up candles for each coin it asks about."""
+    monkeypatch.setattr(backend_app, "_holdings_brief_owner_user_id", lambda: 7)
+    monkeypatch.setattr(backend_app, "_risk_level_signal_context", lambda symbol: {})
+    monkeypatch.setattr(backend_app, "_HOLDINGS_BRIEF_STATE", {})
+    monkeypatch.setattr(watchlist, "_db_connect", Mock())
+    monkeypatch.setattr(watchlist, "_serialize_watchlists", lambda *a: [])
+    nobody = Mock(configured=Mock(return_value=False))
+    monkeypatch.setattr(telegram_delivery, "sender", nobody)
+    service = Mock()
+    monkeypatch.setattr(portfolio_mode, "get_portfolio_service", lambda: service)
+    levels = Mock(asked=[])
+
+    def balances(age, prices):
+        loaded = datetime.fromtimestamp(time.time() - age, timezone.utc)
+        service.snapshot.return_value = {
+            "status": "live" if age <= 30 else "stale",
+            "updated_at": loaded.isoformat(),
+            "summary": {"total_value_usd": 10_000},
+            "holdings": [
+                {"symbol": s, "quantity": 2, "price_usd": p} for s, p in prices.items()
+            ],
+        }
+
+    def gather(symbols, prices, **_):
+        levels.asked.append({s: prices[s] for s in symbols})
+        return {
+            s: {
+                "support": prices[s] * 0.95,
+                "resistance": prices[s] * 1.12,
+                "atr": prices[s] * 0.02,
+                "band_low": prices[s] * 0.98,
+                "range_position_pct": 60,
+                "range_zone": "mid_range",
+                "momentum_1h_pct": 1,
+                "volume_ratio": 1,
+                "window_hours": 50,
+                "candle_count": 50,
+            }
+            for s in symbols
+        }
+
+    def rows():
+        data, skipped = backend_app._holdings_brief_rows()
+        assert skipped is None
+        return {row["symbol"]: row for row in data["rows"]}
+
+    monkeypatch.setattr(backend_app, "_gather_levels_for_symbols", gather)
+    levels.balances, levels.rows = balances, rows
+    return levels
 
 
 def test_a_late_shared_round_leaves_every_held_coin_live(desk):
@@ -308,29 +363,81 @@ def test_the_order_preview_and_the_watch_use_the_same_price(desk):
     assert "skipped" not in result
 
 
-def test_levels_are_still_worked_out_while_the_shared_round_is_late(desk, monkeypatch):
-    monkeypatch.setattr(backend_app, "_holdings_brief_owner_user_id", lambda: 7)
-    service = Mock()
-    service.snapshot.return_value = {
-        "status": "live",
-        "summary": {"total_value_usd": 1000},
-        "holdings": [{"symbol": "QNT", "quantity": 2, "price_usd": 121.0}],
-    }
-    monkeypatch.setattr(portfolio_mode, "get_portfolio_service", lambda: service)
-    monkeypatch.setattr(watchlist, "_db_connect", Mock())
-    monkeypatch.setattr(watchlist, "_serialize_watchlists", lambda *a: [])
-    seen = {}
+def _price_age(row):
+    return time.time() - row["plan"]["price_as_of"]
 
-    def payload(holdings, *, quote_as_of, **_):
-        seen.update(price=holdings[0]["price_usd"], age=time.time() - quote_as_of)
-        return {"rows": [{"symbol": "QNT"}]}
 
-    monkeypatch.setattr(backend_app, "_portfolio_risk_payload", payload)
+def test_levels_are_still_worked_out_while_the_shared_round_is_late(desk, levels):
+    levels.balances(5, {"QNT": 121.0})
     desk.shared_round(600, {"QNT": 125.0})
     backend_app._refresh_held_prices()
-    data, skipped = backend_app._holdings_brief_rows()
-    assert skipped is None and data["rows"]
-    assert seen["price"] == 117.87 and seen["age"] <= 5
+    row = levels.rows()["QNT"]
+    assert row["plan"]["available"] is True
+    assert row["price_usd"] == 117.87 and _price_age(row) <= 6
+
+
+def test_one_fresh_coin_never_vouches_for_the_others(desk, levels):
+    half_an_hour_ago = int(time.time() - 1800)
+    saved = {"available": True, "quantity": 2, "as_of": half_an_hour_ago}
+    desk.store.record(
+        [
+            {"symbol": "SOL", "price": 150.0, "stop_trigger": 130.0, **saved},
+            {"symbol": "QNT", "price": 125.0, "stop_trigger": 110.0, **saved},
+        ],
+        [],
+        now=half_an_hour_ago,
+    )
+    # QNT stops trading, so only SOL gets a new price.
+    desk.coinbase.rows = [_row("SOL-USD", 142.5)]
+    levels.balances(5, {"SOL": 142.0, "QNT": 125.0})
+    desk.shared_round(600, {"SOL": 150.0, "QNT": 125.0})
+    backend_app._refresh_held_prices()
+
+    rows = levels.rows()
+    assert rows["SOL"]["plan"]["available"] is True and _price_age(rows["SOL"]) <= 6
+    # QNT's price is ten minutes old and says so: no plan, no candles asked for.
+    assert rows["QNT"]["plan"]["available"] is False
+    assert "fresh quote" in rows["QNT"]["plan"]["reason"]
+    assert _price_age(rows["QNT"]) >= 600 and rows["QNT"]["price_usd"] == 125.0
+    assert levels.asked == [{"SOL": 142.5}]
+
+    # The saved brief keeps QNT's last levels, marked old, and renews only SOL's.
+    assert "error" not in backend_app._holdings_brief_cycle()
+    entries = {e["symbol"]: e for e in desk.store.latest()["entries"]}
+    assert not entries["SOL"].get("stale")
+    assert entries["SOL"]["as_of"] > half_an_hour_ago
+    assert entries["QNT"]["stale"] is True
+    assert entries["QNT"]["as_of"] == half_an_hour_ago
+    assert entries["QNT"]["stop_trigger"] == 110.0
+
+
+def test_a_round_that_misses_a_coin_does_not_cost_it_its_levels(desk, levels):
+    holding_feed.remember({"QNT": 118.0}, time.time() - 50)
+    desk.shared_round(2, {"BTC": 50000.0})
+    levels.balances(200, {"QNT": 117.87})
+    row = levels.rows()["QNT"]
+    assert row["plan"]["available"] is True and row["price_usd"] == 118.0
+    assert 50 <= _price_age(row) <= 56
+
+
+@pytest.mark.parametrize(
+    "age,price,available",
+    [(5, 117.87, True), (200, 117.87, False), (5, None, False)],
+)
+def test_a_coin_the_feed_has_lost_goes_by_the_balances(
+    desk, levels, age, price, available
+):
+    # The shared round is fresh but no longer has QNT, last priced an hour ago.
+    holding_feed.remember({"QNT": 125.0}, time.time() - 3600)
+    desk.shared_round(2, {"BTC": 50000.0})
+    levels.balances(age, {"QNT": price})
+    row = levels.rows()["QNT"]
+    # Without a price from Coinbase it has none, not the one from an hour ago.
+    assert row["price_usd"] == price
+    assert row["plan"]["available"] is available
+    # A price from the balances is as old as they are, not as the shared round.
+    assert row["price_as_of"] == row["plan"]["price_as_of"]
+    assert _price_age(row) == pytest.approx(age, abs=3)
 
 
 def test_held_prices_refresh_on_their_own_schedule(monkeypatch):

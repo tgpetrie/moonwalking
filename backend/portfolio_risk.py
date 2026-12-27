@@ -58,8 +58,18 @@ def normalize_holdings(holdings, *, positions):
                 "symbol": symbol,
                 "quantity": qty,
                 "price_usd": price if price and price > 0 else None,
+                "price_as_of": number(holding.get("price_as_of")),
             }
     return list(grouped.values())
+
+
+def quote_time(holding, board_time, now):
+    """``(ts, current)``: when this coin's price was quoted, and whether levels
+    may be worked out at it, which takes a price under two minutes old. Only a
+    coin that came without a time of its own takes the board's."""
+    own = holding.get("price_as_of")
+    ts = board_time if own is None else own
+    return ts, 0 < ts <= now + 30 and now - ts <= 120
 
 
 def build_risk_board(holdings, levels, contexts, *, source, quote_as_of, now):
@@ -77,10 +87,10 @@ def build_risk_board(holdings, levels, contexts, *, source, quote_as_of, now):
     amounts = []
     excluded = []
     breached = []
-    fresh = 0 < quote_as_of <= now + 30 and now - quote_as_of <= 120
     for holding in holdings:
         symbol = holding["symbol"]
         price = holding["price_usd"]
+        priced_at, fresh = quote_time(holding, quote_as_of, now)
         structure = levels.get(symbol)
         plan = build_sell_plan(
             product_id=holding["product_id"],
@@ -96,7 +106,7 @@ def build_risk_board(holdings, levels, contexts, *, source, quote_as_of, now):
             plan["reason"] = (
                 "Not enough completed candle history yet, or history is still loading."
             )
-        plan.update(generated_at=int(now), price_as_of=int(quote_as_of))
+        plan.update(generated_at=int(now), price_as_of=int(priced_at))
         if plan["available"] and structure and structure.get("chart"):
             plan["chart"] = {**structure["chart"], "product_id": holding["product_id"]}
         # The entry read uses the same quote, the same measured levels and the
@@ -112,7 +122,7 @@ def build_risk_board(holdings, levels, contexts, *, source, quote_as_of, now):
         if not entry["available"] and not fresh:
             entry["reason"] = plan["reason"]
             entry["entry_signal"]["reasons"] = [plan["reason"]]
-        entry.update(generated_at=int(now), price_as_of=int(quote_as_of))
+        entry.update(generated_at=int(now), price_as_of=int(priced_at))
         entry_status = entry["entry_signal"]["status"]
         entry_status = entry_status if entry_status in entry_counts else "unavailable"
         entry_counts[entry_status] += 1
@@ -146,6 +156,7 @@ def build_risk_board(holdings, levels, contexts, *, source, quote_as_of, now):
         rows.append(
             {
                 **holding,
+                "price_as_of": int(priced_at),
                 "plan": plan,
                 "entry": entry,
                 "status": status,

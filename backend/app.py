@@ -14071,17 +14071,17 @@ def get_portfolio_risk_levels():
 def _portfolio_risk_payload(
     holdings, *, source, quote_as_of, include_chart=True, fetch_all=False
 ):
-    from portfolio_risk import build_risk_board, normalize_holdings
+    from portfolio_risk import build_risk_board, normalize_holdings, quote_time
 
     holdings = normalize_holdings(holdings, positions=source == "portfolio")
+    now = time.time()
     price_map = {
         row["symbol"]: row["price_usd"]
         for row in holdings
-        if row["price_usd"] is not None
+        if row["price_usd"] is not None and quote_time(row, quote_as_of, now)[1]
     }
-    now = time.time()
     levels = {}
-    if 0 < quote_as_of <= now + 30 and now - quote_as_of <= 120:
+    if price_map:
         try:
             extra = {"fetch_cap": len(price_map)} if fetch_all else {}
             levels = _gather_levels_for_symbols(
@@ -18533,36 +18533,29 @@ def _holdings_brief_rows():
         for item in watchlist.get("items", [])
     ]
 
-    # Levels are only worked out at a price under two minutes old, so use the
-    # held coins' own prices when the shared round is late.
-    live = _live_price_map()
-    quote_as_of = timestamp(last_current_prices.get("timestamp"))
-    quoted, fresh = holding_feed.merge(
-        [
-            {"symbol": str(h.get("symbol") or "").upper().split("-")[0]}
-            for h in holdings
-        ],
-        live,
-        quote_as_of,
-        time.time(),
-    )
-    live.update(fresh)
-    quote_as_of = max(
-        [quote_as_of, *(q["quote_ts"] for q in quoted if q["symbol"] in fresh)]
-    )
+    # Levels are only worked out at a price under two minutes old, so each price
+    # keeps its own time: a late shared round holds no coin back, and one fresh
+    # coin never vouches for the others. The round's time is read first: one that
+    # lands in between can then only look older than it is.
+    prices_ts = timestamp(last_current_prices.get("timestamp"))
+    prices = _live_price_map()
+    now = time.time()
     chosen = []
     for holding in holdings:
         if holding.get("is_cash"):
             continue
         symbol = str(holding.get("symbol") or "").upper().split("-")[0]
-        price = live.get(symbol)
-        chosen.append(
-            {**holding, "price_usd": price if price else holding.get("price_usd")}
-        )
+        price, priced_at = holding_feed.newest(symbol, prices, prices_ts, now)
+        if not price or (symbol not in prices and now - priced_at > 60):
+            # The feed no longer has this coin, so go by the balances. They have
+            # no price for it either once it is delisted.
+            price = holding.get("price_usd")
+            priced_at = timestamp(snapshot.get("updated_at"))
+        chosen.append({**holding, "price_usd": price, "price_as_of": priced_at})
     payload = _portfolio_risk_payload(
         chosen,
         source="portfolio",
-        quote_as_of=quote_as_of,
+        quote_as_of=prices_ts,
         include_chart=False,
         # The half-hourly brief runs in the background: refresh every coin.
         fetch_all=True,
