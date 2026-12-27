@@ -1,6 +1,7 @@
 import Decimal from "decimal.js";
 import { quantize } from "./portfolioPlan.js";
 import { postureFacts } from "./postureResolver.js";
+import { positive, stopFor } from "./stopGuard.js";
 import { limitBufferPct, limitUnder } from "./stopLimit.js";
 
 // What selling, protecting or adding a slice would look like at the levels the
@@ -12,10 +13,6 @@ export const DEFAULT_ASSUMPTIONS = { feePct: 0.6, slippagePct: 0.1 };
 export const LOCK_PCT = 3.5;
 export const LOCK_ATR = 1.2;
 
-const positive = (value) => {
-  const parsed = Number(value);
-  return value !== null && value !== undefined && value !== "" && Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-};
 // Without Coinbase's increments the exact number still helps, just unrounded.
 const round = (value, step, mode) => (positive(step) ? quantize(value, step, mode)?.toNumber() ?? 0 : value);
 const rate = (pct) => {
@@ -62,22 +59,26 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
   const execution = { volumeUsd: holding?.volume_24h_usd, step: tick };
   const bufferPct = limitBufferPct(execution.volumeUsd);
   const protect = (() => {
+    const guard = stopFor(holding, { step: tick });
+    const { pair, level: trigger } = guard;
+    if (guard.state === "none") return { unavailable: "No stop level yet: support or ATR is missing." };
+    if (guard.state === "clear" && !pair) return { unavailable: "Coinbase's price step leaves no room for a stop under this price." };
     const level = facts.stop ?? facts.derivedStop;
-    if (level === null) return { unavailable: "No stop level yet: support or ATR is missing." };
     const entry = holding?.briefEntry;
     const floor = positive(entry?.deep_structure_floor);
-    // The published defense is already tick-aligned by the backend.
-    const trigger = floor ? level : round(level, tick, Decimal.ROUND_HALF_UP);
-    const result = { trigger, limit: limitUnder(trigger, execution), bufferPct, estimated: facts.stop === null, distancePct: distance(price, level),
+    const breached = guard.state === "passed";
+    const share = (units * slicePct) / 100;
+    const kept = (at) => slice * at * (1 - slip) * (1 - fee);
+    // `trigger` is the level on file. Once price has passed it, only `fallback` can be placed.
+    const result = { guard, trigger, limit: breached ? null : pair?.limit ?? null, bufferPct, breached, estimated: guard.estimated, distancePct: distance(price, level),
+      fallback: breached && pair ? { ...pair, distancePct: distance(price, pair.trigger), atRisk: share * (price - pair.trigger), net: kept(pair.trigger) } : null,
       defended: floor !== null, capped: Boolean(entry?.risk_capped), structural: floor !== null && floor < level ? floor : null };
     if (!(slice > 0)) return { ...result, unavailable: tooSmall };
-    const breached = price !== null && price <= level;
-    const share = (units * slicePct) / 100;
     return {
       ...result, breached, quantity: slice,
       // Same definition as the table's "Dollars at risk", so 100% matches it.
       atRisk: price === null ? null : share * (breached ? price : price - level),
-      net: breached ? null : slice * trigger * (1 - slip) * (1 - fee),
+      net: breached || !pair ? null : kept(trigger),
     };
   })();
 

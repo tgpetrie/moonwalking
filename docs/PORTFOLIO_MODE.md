@@ -70,6 +70,10 @@ cannot place anything.
 - **Rounding:** size rounds down. A trim's limit rounds up. A stop rounds up,
   unless that would reach the bid, then down. The stop's limit rounds down and
   stays at least 2 ticks under the stop. `adjustments` says when it was moved.
+- **Stops the price has reached:** both steps refuse a stop at or above the live
+  bid or the app's own live price (`invalid_stop_price`). When the coin's saved
+  stop is already passed, the screen fills in the new level under the price and
+  says so. It locks Confirm if the price reaches the previewed stop.
 - **Book:** without `product_id`, the order uses the book the coin's open
   sells already rest on, then `-USD`, then `-USDC`.
 - **Locked coins:** `balance` splits the holding into free and locked, with

@@ -138,7 +138,16 @@ def evaluate_position_state(
     age = now_ms - (live_quote.get("ts_ms") or 0)
     halted = live_quote.get("product_status") not in (None, "", "online")
     stale = not p or p <= 0 or age > 60000 or age < 0
-    state = "PAIR_HALTED" if halted else "STALE_FEED" if stale else "LIVE"
+    state = (
+        "PAIR_HALTED"
+        if halted
+        else (
+            "LIVE"
+            if not stale
+            # Nothing trades there, so no feed can bring it up to date.
+            else "NO_MARKET" if holding.get("no_market") else "STALE_FEED"
+        )
+    )
     row = dict(
         holding, **saved_levels, feed_state=state, near_stop=False, near_trim=False
     )

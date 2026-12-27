@@ -7292,8 +7292,9 @@ COINBASE_MARKET_PRODUCTS_URL = (
 )
 
 
-def _fetch_market_products_batch(timeout):
+def _fetch_market_products_batch(timeout, product_ids=None):
     """Every online SPOT product with its last price, in one public request.
+    With ``product_ids``, only those: an empty answer means none is trading.
 
     Returns ``{product_id: {"id", "quote_currency", "status", "price"}}`` with
     exchange-``/products``-shaped keys so the universe selection below works on
@@ -7308,10 +7309,11 @@ def _fetch_market_products_batch(timeout):
     """
     if os.environ.get("COINBASE_BATCH_PRICES", "1") != "1":
         return None
+    wanted = {"product_ids": list(product_ids)} if product_ids else {"limit": 1000}
     try:
         response = _coinbase_http().get(
             COINBASE_MARKET_PRODUCTS_URL,
-            params={"product_type": "SPOT", "limit": 1000},
+            params={"product_type": "SPOT", **wanted},
             timeout=timeout,
         )
         if response.status_code != 200:
@@ -7342,7 +7344,7 @@ def _fetch_market_products_batch(timeout):
             "status": "online",
             "price": price if price > 0 and math.isfinite(price) else None,
         }
-    return out or None
+    return out if product_ids else out or None
 
 
 def get_coinbase_prices():
@@ -8219,7 +8221,12 @@ def calculate_1hour_price_changes(current_prices, snapshot_ts_s: int | None = No
 
 def get_current_prices():
     """Fetch current prices from Coinbase"""
-    return get_coinbase_prices()
+    import holding_feed
+
+    asked = time.time()
+    prices = get_coinbase_prices()
+    holding_feed.remember(prices or {}, asked)
+    return prices
 
 
 def get_24h_top_movers():
@@ -14068,17 +14075,17 @@ def get_portfolio_risk_levels():
 def _portfolio_risk_payload(
     holdings, *, source, quote_as_of, include_chart=True, fetch_all=False
 ):
-    from portfolio_risk import build_risk_board, normalize_holdings
+    from portfolio_risk import build_risk_board, normalize_holdings, quote_time
 
     holdings = normalize_holdings(holdings, positions=source == "portfolio")
+    now = time.time()
     price_map = {
         row["symbol"]: row["price_usd"]
         for row in holdings
-        if row["price_usd"] is not None
+        if row["price_usd"] is not None and quote_time(row, quote_as_of, now)[1]
     }
-    now = time.time()
     levels = {}
-    if 0 < quote_as_of <= now + 30 and now - quote_as_of <= 120:
+    if price_map:
         try:
             extra = {"fetch_cap": len(price_map)} if fetch_all else {}
             levels = _gather_levels_for_symbols(
@@ -14239,8 +14246,6 @@ def get_holdings_brief():
         latest["entries"], prices = holdings_watch.feed.merge(
             latest["entries"], prices, feed_as_of, now
         )
-        if prices:
-            feed_stale = False
         latest["entries"] = sorted(
             [
                 holdings_watch.position(
@@ -14250,6 +14255,13 @@ def get_holdings_brief():
             ],
             key=lambda e: -(e.get("value_usd") or 0),
         )
+        # The price clock is the held coins' own. A coin with no market says
+        # nothing about the feed, so it can never mark the others stale.
+        states = {e["feed_state"] for e in latest["entries"]}
+        if states & {"LIVE", "STALE_FEED"}:
+            feed_stale = "LIVE" not in states
+            feed_as_of = max(e["quote_ts"] or 0 for e in latest["entries"]) or None
+            feed_age = int(now - feed_as_of) if feed_as_of else None
         try:
             import holding_proximity
 
@@ -18372,6 +18384,77 @@ def _held_price_product_ids(now=None):
     return ids
 
 
+# The shared round prices every coin and then builds the whole board on the same
+# thread, so when that work ran late every held coin went stale at once. The held
+# coins that are falling behind get their own small request on their own thread,
+# whether or not anyone is looking at the page.
+_HELD_PRICE_CHECK_S = 10.0
+# Two tries fit between this and the minute after which a price is not live.
+_HELD_PRICE_BEHIND_S = 25.0
+_HELD_PRICE_THREAD = None
+_HELD_PRICE_LOCK = threading.Lock()
+_HELD_PRICE_STOP = threading.Event()
+
+
+def _refresh_held_prices(now=None):
+    """Price the held coins whose newest price is getting old."""
+    import holding_feed
+    from portfolio_risk import timestamp
+
+    # Taken before the request, so a price is never called newer than it is.
+    now = float(now if now is not None else time.time())
+    symbols = holding_feed.behind(
+        [pid[: -len("-USD")] for pid in _held_price_product_ids(now)],
+        _live_price_map(),
+        timestamp(last_current_prices.get("timestamp")),
+        now,
+        _HELD_PRICE_BEHIND_S,
+    )
+    if not symbols:
+        return
+    pairs = {s: (f"{s}-USD", f"{s}-USDC") for s in symbols}
+    answer = _fetch_market_products_batch(
+        5, [p for pair in pairs.values() for p in pair]
+    )
+    if answer is None:
+        raise ConnectionError("no answer from market/products")
+    prices, used = {}, {}
+    for symbol, pair in pairs.items():
+        found = [p for p in pair if answer.get(p, {}).get("price")]
+        if found:
+            used[symbol] = found[0]
+            prices[symbol] = answer[found[0]]["price"]
+    holding_feed.remember(prices, now, used)
+    holding_feed.without_market(set(pairs) - set(prices), now)
+
+
+def _held_price_refresh_loop():
+    import holding_feed
+
+    while not _HELD_PRICE_STOP.wait(_HELD_PRICE_CHECK_S):
+        try:
+            _refresh_held_prices()
+        except Exception as exc:
+            # The last prices stay until they are a minute old; ask again next time.
+            holding_feed.warn("held prices", exc)
+
+
+def _maybe_start_held_price_refresher():
+    global _HELD_PRICE_THREAD
+    # COINBASE_BATCH_PRICES=0 turns off the public list that it reads.
+    switches = ("MW_HELD_PRICE_REFRESH_ENABLED", "COINBASE_BATCH_PRICES")
+    if any(os.environ.get(name, "1") != "1" for name in switches):
+        return
+    with _HELD_PRICE_LOCK:
+        if _HELD_PRICE_THREAD is not None and _HELD_PRICE_THREAD.is_alive():
+            return
+        t = threading.Thread(
+            target=_held_price_refresh_loop, name="mw-held-prices", daemon=True
+        )
+        t.start()
+        _HELD_PRICE_THREAD = t
+
+
 def _live_price_map():
     prices = (
         last_current_prices.get("data")
@@ -18392,22 +18475,26 @@ def _live_price_map():
     return out
 
 
-def _order_live_price(symbol):
+def _order_live_price(symbol, product_id=None):
     """Whether the live feed has a trusted price for ``symbol`` right now.
 
     Uses the holdings watch's own rule: a price older than 60 s is stale and a
-    pair that is not online is halted. UNTRACKED means the feed itself is
-    fresh but does not carry this coin.
+    pair that is not online is halted. PAIR_HALTED is about ``product_id``, the
+    pair an order is for: a live price from the coin's other pair does not open
+    it. UNTRACKED means the feed has no live price for the coin and will not get
+    one soon: it does not carry the coin, or the coin's USD pair is halted.
     """
     import holdings_watch
     from portfolio_risk import timestamp
 
+    if holdings_watch.feed.halted(product_id):
+        return {"state": "PAIR_HALTED"}
     now = time.time()
     as_of = timestamp(last_current_prices.get("timestamp"))
     prices = _live_price_map()
     entries, live = holdings_watch.feed.merge([{"symbol": symbol}], prices, as_of, now)
     if entries[0]["product_status"] not in (None, "", "online"):
-        return {"state": "PAIR_HALTED"}
+        return {"state": "UNTRACKED"}
     price = live.get(symbol)
     if price and math.isfinite(price) and price > 0:
         return {"state": "LIVE", "price": price}
@@ -18428,6 +18515,7 @@ def _holdings_brief_rows():
     when a cycle must be skipped rather than recorded (a skipped cycle never
     reports coins as sold).
     """
+    import holding_feed
     from portfolio_mode import get_portfolio_service
     from portfolio_risk import timestamp
     from watchlist import _db_connect, _serialize_watchlists
@@ -18454,20 +18542,29 @@ def _holdings_brief_rows():
         for item in watchlist.get("items", [])
     ]
 
-    live = _live_price_map()
+    # Levels are only worked out at a price under two minutes old, so each price
+    # keeps its own time: a late shared round holds no coin back, and one fresh
+    # coin never vouches for the others. The round's time is read first: one that
+    # lands in between can then only look older than it is.
+    prices_ts = timestamp(last_current_prices.get("timestamp"))
+    prices = _live_price_map()
+    now = time.time()
     chosen = []
     for holding in holdings:
         if holding.get("is_cash"):
             continue
         symbol = str(holding.get("symbol") or "").upper().split("-")[0]
-        price = live.get(symbol)
-        chosen.append(
-            {**holding, "price_usd": price if price else holding.get("price_usd")}
-        )
+        price, priced_at, _ = holding_feed.newest(symbol, prices, prices_ts, now)
+        if not price or (symbol not in prices and now - priced_at > 60):
+            # The feed no longer has this coin, so go by the balances. They have
+            # no price for it either once it is delisted.
+            price = holding.get("price_usd")
+            priced_at = timestamp(snapshot.get("updated_at"))
+        chosen.append({**holding, "price_usd": price, "price_as_of": priced_at})
     payload = _portfolio_risk_payload(
         chosen,
         source="portfolio",
-        quote_as_of=timestamp(last_current_prices.get("timestamp")),
+        quote_as_of=prices_ts,
         include_chart=False,
         # The half-hourly brief runs in the background: refresh every coin.
         fetch_all=True,
@@ -19025,6 +19122,7 @@ def _mw_ensure_background_started():
             pass
 
     _maybe_start_1h_backfill()
+    _maybe_start_held_price_refresher()
     _maybe_start_alert_rules_scanner()
     _maybe_start_owner_portfolio_refresher()
     _maybe_start_holdings_brief()
@@ -19452,9 +19550,11 @@ def api_insights(symbol):
         if isinstance(last_current_prices, dict)
         else None
     )
+    price_ts = last_current_prices.get("timestamp") or 0 if current_prices else 0
     if not current_prices:
         try:
             current_prices = get_current_prices()
+            price_ts = time.time()
         except Exception:
             current_prices = {}
 
@@ -19493,7 +19593,13 @@ def api_insights(symbol):
             tape_rows = candidate
             tape_product_id = product_id
 
+    # A change up to now needs a price from now. After a stall the last price is
+    # compared with itself, which would read as a real 0.00%.
+    price_is_old = now - price_ts > 60
+
     def _insight_baseline_price(window_key):
+        if price_is_old:
+            return None
         for product_id in product_variants:
             try:
                 baseline = _db_baseline_for_window(product_id, int(now), window_key)

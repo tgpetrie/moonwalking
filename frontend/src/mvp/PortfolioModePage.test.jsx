@@ -73,6 +73,19 @@ describe("PortfolioModePage", () => {
     expect(screen.queryByRole("button", { name: /buy|sell|trade|transfer/i })).not.toBeInTheDocument();
   });
 
+  it("leaves the connect screen alone instead of re-reading behind it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fetchPortfolioIntel.mockRejectedValue({ payload: { code: "portfolio_owner_not_configured", error: "Not configured." } });
+    try {
+      render(<PortfolioModePage />);
+      await screen.findByText("Connect your Coinbase account");
+      await vi.advanceTimersByTimeAsync(25 * 60000);
+      expect(fetchPortfolioIntel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows holdings without waiting for the market board, and says a refresh is running", async () => {
     fetchPortfolioMarketContext.mockReturnValue(new Promise(() => {}));
     fetchPortfolioIntel.mockResolvedValue({
@@ -124,6 +137,37 @@ describe("PortfolioModePage", () => {
       await vi.advanceTimersByTimeAsync(60000);
       expect(fetchPortfolioIntel).toHaveBeenCalledTimes(3);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads balances again by itself every ten minutes, also after a failure, and waits while the tab is hidden", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const minutes = (count) => vi.advanceTimersByTimeAsync(count * 60000);
+    fetchPortfolioIntel
+      .mockResolvedValueOnce({ status: "live", cache: "fresh", age_seconds: 0, holdings: [] })
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValue({ status: "live", cache: "fresh", age_seconds: 0, holdings: [] });
+    try {
+      render(<PortfolioModePage />);
+      await screen.findByText("Portfolio Cockpit");
+      await minutes(9);
+      expect(fetchPortfolioIntel).toHaveBeenCalledTimes(1);
+      await minutes(2);
+      expect(fetchPortfolioIntel).toHaveBeenCalledTimes(2);
+      await minutes(11);
+      expect(fetchPortfolioIntel).toHaveBeenCalledTimes(3);
+      // It asks for the server's own copy: only the button forces a Coinbase sync.
+      expect(fetchPortfolioIntel.mock.calls.every(([options]) => options.force === false)).toBe(true);
+      hidden.mockReturnValue(true);
+      await minutes(30);
+      expect(fetchPortfolioIntel).toHaveBeenCalledTimes(3);
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event("visibilitychange"));
+      await waitFor(() => expect(fetchPortfolioIntel).toHaveBeenCalledTimes(4));
+    } finally {
+      hidden.mockRestore();
       vi.useRealTimers();
     }
   });
@@ -689,7 +733,8 @@ it("marks the strip degraded, not live, when a refresh fails over a loaded portf
     .mockResolvedValueOnce({ status: "live", cache: "fresh", age_seconds: 0, holdings: [{ symbol: "ZEC", market_value_usd: 100 }] })
     .mockRejectedValueOnce(new Error("network down"));
   render(<PortfolioModePage owner="alpha" />);
-  const chip = () => document.querySelector(".desk-strip .cp-status");
+  // The balances' chip: with a brief on the page, prices have their own before it.
+  const chip = () => [...document.querySelectorAll(".desk-strip .cp-status")].at(-1);
   await waitFor(() => expect(chip()).toHaveAttribute("data-status", "live"));
   fireEvent.click(screen.getByRole("button", { name: "Refresh Coinbase" }));
   await waitFor(() => expect(chip()).toHaveAttribute("data-status", "degraded"));
@@ -761,6 +806,37 @@ it("adds the header up from the same live prices as the rows, with cash and gaps
   const row = screen.getByLabelText("Select ZEC").closest("tr");
   expect(row).toHaveTextContent("$1,100.00");
   expect(row).toHaveTextContent("42.30%");
+});
+
+it("keeps prices and stop distances live between balance syncs, with dust that has no market set apart", async () => {
+  // Made-up sizes. The balances are eleven minutes old, on a view-only key.
+  const liquid = [["QNT", 117.87, 100], ["SOL", 142.5, 120], ["ZEC", 610, 540]];
+  fetchPortfolioIntel.mockResolvedValue({
+    status: "live", cache: "background", age_seconds: 660, permissions: { can_trade: false }, orders_known: true,
+    summary: { cash_value_usd: 0 },
+    holdings: [
+      ...liquid.map(([symbol, price]) => ({ symbol, quantity: 10, price_usd: price * 1.05, market_value_usd: price * 10.5, open_orders: [] })),
+      { symbol: "OLDDUST", quantity: 900, price_usd: 0.01, market_value_usd: 9 },
+    ],
+  });
+  fetchHoldingsBrief.mockResolvedValue({
+    status: "live", recent_changes: [], recent_alerts: [],
+    freshness: { stale: false, brief_stale: false, price_feed_stale: false, price_feed_age_seconds: 3 },
+    snapshot: { created_ts: 1, entries: [
+      ...liquid.map(([symbol, price, stop_trigger]) => ({ symbol, available: true, price, stop_trigger, first_trim: price * 1.2, feed_state: "LIVE" })),
+      { symbol: "OLDDUST", available: false, price: 0.01, feed_state: "NO_MARKET" },
+    ] },
+  });
+  render(<PortfolioModePage owner="alpha" />);
+  const strip = () => document.querySelector(".desk-strip");
+  await waitFor(() => expect(strip()).toHaveTextContent("Prices LIVE 3sBalances CACHED 11m"));
+  expect(screen.queryByText(/Price feed is stale/)).not.toBeInTheDocument();
+  const row = (symbol) => screen.getByLabelText(`Select ${symbol}`).closest("tr");
+  for (const [symbol] of liquid) expect(row(symbol)).not.toHaveTextContent("Check data");
+  expect(row("QNT")).toHaveTextContent("$1,178.70");
+  // Only the coin nobody can trade is at an older price, and it says why.
+  expect(document.querySelector(".desk-title")).toHaveTextContent("includes $9.00 in 1 coin at an older price");
+  expect(row("OLDDUST")).toHaveTextContent("Coinbase has no open USD or USDC market for this coin");
 });
 
 it("headlines only alerts that are still true of a held position", async () => {

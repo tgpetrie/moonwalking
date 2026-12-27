@@ -40,6 +40,40 @@ def test_mobile_bundle_does_not_invent_volume_change(monkeypatch):
     assert payload["volume1h"] == []
 
 
+def test_a_stalled_price_reports_no_change_instead_of_zero(monkeypatch):
+    now = backend_app.time.time()
+    monkeypatch.setattr(
+        backend_app, "get_recent_price_snapshots", lambda *_a, **_k: [(now, 117.87)]
+    )
+    monkeypatch.setattr(
+        backend_app,
+        "_db_baseline_for_window",
+        lambda _product, _now, _window: (now - 200, 117.87),
+    )
+    monkeypatch.setattr(
+        backend_app,
+        "build_asset_insights",
+        lambda _sym, price, snapshots, _ids: {"price": price, **snapshots},
+    )
+
+    def payload(age):
+        monkeypatch.setattr(
+            backend_app,
+            "last_current_prices",
+            {"data": {"QNT-USD": 117.87}, "timestamp": now - age},
+        )
+        with backend_app.app.test_request_context("/api/insights/QNT"):
+            response, status = backend_app.api_insights("QNT")
+        assert status == 200
+        return response.get_json()
+
+    assert payload(5)["price_3m_ago"] == 117.87
+    stalled = payload(130)
+    assert stalled["price"] == 117.87
+    assert stalled["price_1m_ago"] is stalled["price_3m_ago"] is None
+    assert stalled["baseline_status"]["price_3m"] is False
+
+
 def test_bottom_banner_reports_warming_without_placeholder_rows(monkeypatch):
     monkeypatch.setattr(
         backend_app,

@@ -2,6 +2,7 @@ import Decimal from "decimal.js";
 import { getBackendBase } from "../config/api.js";
 import { DEFAULT_ASSUMPTIONS, buildPlaybook, loadProductRules } from "./levelPlaybook.js";
 import { decimal, quantize } from "./portfolioPlan.js";
+import { passedNote } from "./stopGuard.js";
 
 // Talks to backend/coinbase_orders.py and builds the ticket it is asked to
 // preview. The server rechecks and re-rounds everything: numbers worked out
@@ -127,6 +128,7 @@ export function snapSize(size, baseIncrement) {
 
 const BASIS = ({ level, preset }) => {
   if (preset === "tight") return `Tight stop: ${level.basis}`;
+  if (level.breached) return `New level: ${level.fallback.basis}`;
   if (level.estimated) return "Estimate: support minus 1 ATR";
   if (level.capped) return "Swing stop, tightened by your loss cap";
   return level.defended ? "Swing stop: 48h, 2.5x hourly ATR" : "Your swing stop level";
@@ -154,26 +156,37 @@ function trimLimit(target, { price, bid, tick }) {
   };
 }
 
+const levelFor = (holding, { rules, intent, preset }) => {
+  const { price, trim, lock, protect } = buildPlaybook({ holding, slicePct: 100, rules: rules || {} });
+  return { price, level: intent === "trim" ? trim : preset === "tight" ? lock : protect };
+};
+
 /**
  * The sell order for a choice made in the modal, from the playbook's levels.
  * `size` replaces the share when the owner picks an exact amount. Returns
- * `{ unavailable }` when there is no order to preview.
+ * `{ unavailable }` when there is no order to preview. A stop always starts
+ * under the live price: once the saved one is passed the ticket takes the new
+ * level under it, and `warning` says so.
  */
 export function buildOrderTicket({ holding, rules, intent, preset, slicePct, size = null, bid = null }) {
-  const playbook = buildPlaybook({ holding, slicePct: 100, rules: rules || {} });
-  const level = intent === "trim" ? playbook.trim : preset === "tight" ? playbook.lock : playbook.protect;
-  if (playbook.price === null) return { unavailable: "There is no live price for this coin right now. Refresh to try again." };
+  let { price, level } = levelFor(holding, { rules, intent, preset });
+  // The live bid in the server's last answer can already be under a stop worked out at the page's price.
+  if (intent !== "trim" && price !== null && decimal(bid)?.lte((level.fallback ?? level).trigger ?? 0)) {
+    ({ price, level } = levelFor({ ...holding, price_usd: Number(bid) }, { rules, intent, preset }));
+  }
+  if (price === null) return { unavailable: "There is no live price for this coin right now. Refresh to try again." };
   if (level.unavailable) return { unavailable: level.unavailable };
-  if (level.breached) return { unavailable: "Price is already under this stop. Review your exit." };
+  if (level.breached && !level.fallback) return { unavailable: passedNote(level.guard) };
+  const placed = level.fallback ?? level;
 
   const quantity = decimal(holding.quantity);
   const amount = snapSize(size ?? quantity?.times(slicePct).div(100), rules?.base_increment);
   if (!amount) return { unavailable: quantity ? "This slice is smaller than Coinbase can sell." : "No quantity on record for this coin." };
 
   const tick = decimal(rules?.price_increment);
-  const trim = intent === "trim" ? trimLimit(level.target, { price: playbook.price, bid, tick }) : null;
-  const stop = trim ? null : decimal(level.trigger);
-  let limit = trim?.limit ?? decimal(level.limit);
+  const trim = intent === "trim" ? trimLimit(level.target, { price, bid, tick }) : null;
+  const stop = trim ? null : decimal(placed.trigger);
+  let limit = trim?.limit ?? decimal(placed.limit);
   if (stop && tick) limit = Decimal.min(limit, stop.minus(tick.times(MIN_STOP_LIMIT_TICKS)));
   if (!limit?.gt(0)) return { unavailable: "Coinbase's price step for this coin leaves no room for a limit under this stop." };
 
@@ -187,6 +200,7 @@ export function buildOrderTicket({ holding, rules, intent, preset, slicePct, siz
     },
     basis: trim?.basis ?? BASIS({ level, preset }),
     bufferPct: level.bufferPct ?? null,
+    warning: level.breached ? passedNote(level.guard) : null,
     // The server's field names, so the modal reads an estimate and a preview alike.
     estimate: {
       base_size: amount.toFixed(), limit_price: limit.toFixed(), stop_price: stop?.toFixed() ?? null,

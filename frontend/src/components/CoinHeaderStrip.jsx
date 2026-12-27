@@ -1,4 +1,5 @@
 import React from 'react';
+import { breachedLabel } from '../mvp/postureResolver.js';
 import { plainPrice, waveZone } from './WaveStructureOverlay.jsx';
 
 // The one compact strip at the top of the coin modal. It leads with what the
@@ -49,6 +50,8 @@ export function buildCoinStrip({
   const zone = correction ? waveZone(wave) : null;
   const target = correction && positive(wave.target_price) ? wave.target_price : null;
   const price = (value) => (positive(value) ? formatPlanPrice(value) : '—');
+  // Only a pair under the live price is shown. Without one, the level on file stands alone.
+  const waiting = !positive(stop.trigger_price) && !positive(stop.passed_price) && positive(stop.level_on_file);
 
   const levels = [
     zone
@@ -66,9 +69,9 @@ export function buildCoinStrip({
       },
     {
       key: 'stop',
-      label: 'Stop / limit (uncal.)',
-      value: `${price(stop.trigger_price)} / ${price(stop.limit_price)}`,
-      title: 'Suggested stop trigger, then the sell limit. The limit is an uncalibrated placeholder, not a liquidity estimate.',
+      label: positive(stop.passed_price) ? breachedLabel(stop.passed_price) : waiting ? 'Stop level (price not live)' : 'Stop / limit (uncal.)',
+      value: waiting ? price(stop.level_on_file) : `${price(stop.trigger_price)} / ${price(stop.limit_price)}`,
+      title: stop.note || 'Suggested stop trigger, then the sell limit. The limit is an uncalibrated placeholder, not a liquidity estimate.',
     },
     target
       ? {

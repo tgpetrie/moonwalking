@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import { Telemetry, feedStatus } from "./Desk.jsx";
 
@@ -27,6 +27,39 @@ describe("Telemetry", () => {
     unmount();
     render(<Telemetry snapshot={null} />);
     expect(screen.getByText("UNAVAILABLE")).toBeInTheDocument();
+  });
+
+  const strip = () => screen.getByLabelText("Market telemetry");
+
+  it("never calls live prices stale because the balances are old", () => {
+    const { rerender } = render(<Telemetry snapshot={{ status: "live", cache: "background", age_seconds: 660 }}
+      brief={{ freshness: { stale: false, price_feed_stale: false, price_feed_age_seconds: 4 } }} />);
+    expect(strip()).toHaveTextContent("Prices LIVE 4sBalances CACHED 11m");
+    expect(strip()).not.toHaveTextContent("STALE");
+    rerender(<Telemetry snapshot={{ status: "live", cache: "fresh", age_seconds: 1200 }}
+      brief={{ freshness: { stale: false, price_feed_stale: false, price_feed_age_seconds: 4 } }} />);
+    expect(strip()).toHaveTextContent("Prices LIVE 4sBalances STALE 20m");
+  });
+
+  it("gives late prices and late levels their own age, not that of the balances", () => {
+    render(<Telemetry snapshot={{ status: "live", cache: "fresh", age_seconds: 0 }}
+      brief={{ freshness: { stale: true, price_feed_stale: true, price_feed_age_seconds: 600, brief_stale: true, brief_age_seconds: 7200 } }} />);
+    expect(strip()).toHaveTextContent("Prices STALE 10mBalances LIVE 0sLevels STALE 2h");
+  });
+
+  it("lets the price clock run on when no new answer comes", () => {
+    vi.useFakeTimers();
+    try {
+      const freshness = { stale: false, price_feed_stale: false, price_feed_age_seconds: 50 };
+      const { rerender } = render(<Telemetry snapshot={{ status: "live", age_seconds: 0 }} brief={{ freshness }} />);
+      expect(strip()).toHaveTextContent("Prices LIVE 50s");
+      act(() => { vi.advanceTimersByTime(15000); });
+      expect(strip()).toHaveTextContent("Prices STALE 1m");
+      rerender(<Telemetry snapshot={{ status: "live", age_seconds: 0 }} brief={{ freshness, offline: true }} />);
+      expect(strip()).toHaveTextContent("Prices DEGRADED 1m");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

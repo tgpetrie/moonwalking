@@ -30,6 +30,9 @@ import { CleanZoneRadar } from "./PortfolioCockpitExtensions.jsx";
 
 const BACKGROUND_RETRY_MS = 20000;
 const BACKGROUND_RETRY_LIMIT = 6;
+// Balances only change with a trade or a transfer, and each re-read costs the
+// server about a minute of work. Prices never wait for it: the brief has them.
+const BALANCE_REREAD_MS = 10 * 60 * 1000;
 
 
 function number(value, maximumFractionDigits = 8) {
@@ -633,21 +636,30 @@ export default function PortfolioModePage({ owner }) {
 
   // The server answered with its last load and is refreshing behind it. Read
   // again until a newer copy arrives, a bounded number of times (a slow
-  // refresh can outlast one 20 s wait).
+  // refresh can outlast one 20 s wait), then at the slow pace.
+  const loaded = Boolean(portfolio);
   const servedFromBackground = portfolio?.cache === "background";
   const backgroundRetries = useRef(0);
   useEffect(() => {
-    if (!servedFromBackground) {
-      backgroundRetries.current = 0;
-      return undefined;
-    }
-    if (backgroundRetries.current >= BACKGROUND_RETRY_LIMIT) return undefined;
-    const timer = window.setTimeout(() => {
-      backgroundRetries.current += 1;
+    if (state.loading || !loaded) return undefined;
+    if (!servedFromBackground) backgroundRetries.current = 0;
+    const retry = servedFromBackground && backgroundRetries.current < BACKGROUND_RETRY_LIMIT;
+    const read = () => {
+      // A tab nobody is looking at waits until it is looked at again.
+      if (!retry && document.hidden) return;
+      backgroundRetries.current = retry ? backgroundRetries.current + 1 : 0;
       load();
-    }, BACKGROUND_RETRY_MS);
-    return () => window.clearTimeout(timer);
-  }, [portfolio, servedFromBackground, load]);
+    };
+    let due = false;
+    const timer = window.setTimeout(() => { due = true; read(); }, retry ? BACKGROUND_RETRY_MS : BALANCE_REREAD_MS);
+    const onVisible = () => { if (due) read(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+    // `state` is a new object after every load, failed ones included.
+  }, [state, loaded, servedFromBackground, load]);
 
   const rankings = useMemo(() => indexLiveRankings(marketContext), [marketContext]);
   const holdings = Array.isArray(portfolio?.holdings) ? portfolio.holdings : [];
@@ -773,7 +785,7 @@ export default function PortfolioModePage({ owner }) {
         </div>
         <div className="mw-portfolio-command__refresh">
           <span>
-            Updated {dateTime(portfolio?.updated_at)}
+            Balances updated {dateTime(portfolio?.updated_at)}
             {servedFromBackground ? " · refreshing in the background" : ""}
           </span>
           <button type="button" className="mw-button mw-button--ghost" disabled={state.loading} onClick={() => load({ force: true })}>

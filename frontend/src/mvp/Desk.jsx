@@ -8,6 +8,8 @@ import "../styles/desk.css";
 // successful answer is LIVE.
 export const FEED_STATUSES = ["LIVE", "CACHED", "STALE", "DEGRADED", "UNAVAILABLE"];
 export const STALE_AFTER_SECONDS = 15 * 60;
+// The server's own rule: a price over a minute old is not live.
+const PRICE_STALE_AFTER_SECONDS = 60;
 
 export function feedStatus({
   hasData,
@@ -82,15 +84,29 @@ export function Telemetry({ market, snapshot, brief, controls, onChange, failing
     hasData: age != null && !UNAVAILABLE_SNAPSHOT_STATES.has(String(snapshot?.status || "").toLowerCase()),
     ageSeconds: age,
     cached: snapshot?.cache === "background",
-    stale: snapshot?.status === "stale" || brief?.freshness?.stale === true,
+    stale: snapshot?.status === "stale",
     failing,
   });
+  // Held prices come with the brief every few seconds, balances only with a
+  // Coinbase sync. One chip for both used to show the balances' age as "STALE".
+  const freshness = brief?.freshness;
+  const received = useMemo(() => Date.now(), [freshness]);
+  const agedSince = (seconds) => (Number.isFinite(seconds)
+    ? seconds + Math.max(0, Math.floor((now - received) / 1000)) : null);
+  const priceAge = agedSince(freshness?.price_feed_age_seconds);
   const paused = controls?.until > now;
   return <div className="desk-strip" aria-label="Market telemetry">
     <Regime market={data} symbol="BTC" /><Regime market={data} symbol="ETH" />
     <span title="Collector status">Mac {collectors?.mac?.status ?? "—"} · PC {collectors?.pc?.status ?? "—"}</span>
-    <StatusChip status={status} age={age}
-      title={status === "DEGRADED" ? "The latest refresh failed; showing the last good answer" : undefined} />
+    {freshness && <span className="desk-clock">Prices <StatusChip age={priceAge}
+      status={feedStatus({
+        hasData: priceAge !== null, ageSeconds: priceAge, staleAfter: PRICE_STALE_AFTER_SECONDS,
+        stale: freshness.price_feed_stale === true, failing: brief.offline === true,
+      })} title="Your coins' newest live price" /></span>}
+    <span className="desk-clock">{freshness && "Balances "}<StatusChip status={status} age={age}
+      title={status === "DEGRADED" ? "The latest refresh failed; showing the last good answer" : undefined} /></span>
+    {freshness?.brief_stale && <span className="desk-clock">Levels <StatusChip status="STALE" age={agedSince(freshness.brief_age_seconds)}
+      title="The half-hourly stop and trim levels are late" /></span>}
     {controls && <><button aria-pressed={controls.quiet} title="Portfolio summary only. Telegram delivery is unchanged."
       onClick={() => onChange({ ...controls, quiet: !controls.quiet })}>Alert mode · {controls.quiet ? "Urgent" : "Standard"}</button>
     <button aria-pressed={paused} title="Snooze the Portfolio summary only"

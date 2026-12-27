@@ -114,13 +114,80 @@ describe("the ticket", () => {
 
   it.each([
     ["a stale price", { price_feed_stale: true }, {}, /no live price for this coin right now/],
-    ["a stop price has passed", { price_usd: 108 }, {}, /already under this stop/],
+    ["a passed stop with nothing to work a new one out from", { price_usd: 108, risk_levels: { stop: 108.5 } }, {}, /^Stop already breached \(\$108\.50 passed\)\. No level under the live price/],
+    ["a tight stop once the swing stop is passed", { price_usd: 108 }, { preset: "tight" }, /already under the swing stop/],
     ["a slice under one size step", { base_increment: "100" }, {}, /smaller than Coinbase can sell/],
     ["no levels", { risk_levels: {} }, {}, /No stop level yet/],
   ])("makes no order for %s", (_name, holding, choice, reason) => {
     const result = ticket(qnt(holding), choice);
     expect(result.unavailable).toMatch(reason);
     expect(result.body).toBeUndefined();
+  });
+});
+
+describe("a stop the price has already passed", () => {
+  const ticket = (holding, choice = {}) => buildOrderTicket({ holding, rules: holding, intent: "protect", preset: "swing", slicePct: 100, ...choice });
+  const aurora = {
+    symbol: "AURORA", quantity: 1000, available_quantity: 1000, price_usd: 0.025757, volume_24h_usd: 90_000, tier: "small",
+    price_increment: "0.000001", base_increment: "0.1", risk_levels: { stop: 0.026309, support_low: 0.0242, support_high: 0.0246, trim: 0.029 },
+    briefEntry: { active_stop: 0.026309, deep_structure_floor: 0.023575, hourly_atr: 0.0003, atr_48h: 0.00035 },
+  };
+
+  it("previews AURORA at a level under the price, with a warning", () => {
+    const result = ticket(aurora);
+    expect(result.body).toEqual({ symbol: "AURORA", intent: "protect", base_size: "1000", stop_price: "0.024882", limit_price: "0.024508" });
+    expect(result.warning).toMatch(/^Stop already breached \(\$0\.026309 passed\)/);
+    expect(result.basis).toBe("New level: 2.5x hourly ATR under the live price");
+    expect(ticket({ ...aurora, price_usd: 0.028 })).toMatchObject({ warning: null, body: { stop_price: "0.026309" } });
+  });
+
+  it("goes by a live bid that is newer and lower than the page's price", () => {
+    expect(ticket(qnt(), { bid: "108.2" })).toMatchObject({ warning: expect.stringMatching(/\$108\.50 passed/), body: { stop_price: "105.2", limit_price: "104.77" } });
+    expect(ticket(qnt(), { bid: "116" })).toMatchObject({ warning: null, body: { stop_price: "108.5" } });
+  });
+
+  it("says so in the dialog and never sends the passed level", async () => {
+    open(qnt({ price_usd: 108 }));
+    await ready();
+    expect(screen.getByRole("alert")).toHaveTextContent("Stop already breached ($108.50 passed). The stop shown is a new level under the live price.");
+    expect(row("Stop")).toHaveTextContent("$105.00");
+    expect(sent(PREVIEW)).toEqual([expect.objectContaining({ stop_price: "105", limit_price: "104.58" })]);
+    expect(confirmButton()).toBeEnabled();
+  });
+
+  it("locks Confirm when price falls to the previewed stop, until a refresh", async () => {
+    const view = open();
+    await ready();
+    const fallen = qnt({ price_usd: 108.5 });
+    view.rerender(<OrderPreviewModal holding={fallen} onClose={() => {}} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/QNT is at \$108\.50, at or below the \$108\.50 stop\. Refresh/);
+    expect(confirmButton()).toBeDisabled();
+    fireEvent.click(confirmButton());
+    expect(sent(SUBMIT)).toEqual([]);
+    fireEvent.click(button("Refresh Preview"));
+    await waitFor(() => expect(row("Stop")).toHaveTextContent("$105.50"));
+    await ready();
+    expect(confirmButton()).toBeEnabled();
+  });
+
+  it("moves under the live bid after the server refuses a passed stop", async () => {
+    onPreview = (body) => (Number(body.stop_price) >= 108
+      ? refuse(422, "invalid_stop_price", "Stop already breached: the live price is $108, at or below this stop.", { best_bid: "108" }) : previewed(body, { best_bid: "108" }));
+    open();
+    expect(await screen.findByText(/^Stop already breached: the live price is \$108/)).toBeInTheDocument();
+    expect(confirmButton()).toBeDisabled();
+    fireEvent.click(button("Refresh Preview"));
+    await ready();
+    expect(row("Stop")).toHaveTextContent("$105.00");
+  });
+
+  it("shows only the level under the price on a server with live orders off", async () => {
+    onPreview = () => refuse(403, "live_orders_disabled", "Live orders are off.");
+    open(qnt({ price_usd: 108 }));
+    expect(await screen.findByText("Read-only preview")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Stop already breached/);
+    expect(row("Stop")).toHaveTextContent("$105.00");
+    expect(confirmButton()).toBeDisabled();
   });
 });
 

@@ -174,6 +174,40 @@ def test_risk_order_and_missing_sizes_remain_honest():
     assert result["summary"]["sized_plan_count"] == 1
 
 
+def test_each_coin_is_judged_by_the_age_of_its_own_price():
+    own = {"NEW": 995, "OLD": 400, "UNKNOWN": 0}
+    holdings = normalize_holdings(
+        [
+            *(
+                {"symbol": s, "price_usd": 100, "quantity": 1, "price_as_of": ts}
+                for s, ts in own.items()
+            ),
+            {"symbol": "BOARD", "price_usd": 100, "quantity": 1},
+        ],
+        positions=True,
+    )
+    board = build_risk_board(
+        holdings,
+        {row["symbol"]: LEVELS for row in holdings},
+        {},
+        source="portfolio",
+        quote_as_of=990,
+        now=1000,
+    )
+    # Only a coin that came without a time of its own takes the board's.
+    expected = {
+        "NEW": (True, 995),
+        "OLD": (False, 400),
+        "UNKNOWN": (False, 0),
+        "BOARD": (True, 990),
+    }
+    for part in ("plan", "entry"):
+        assert {
+            row["symbol"]: (row[part]["available"], row[part]["price_as_of"])
+            for row in board["rows"]
+        } == expected
+
+
 def test_one_failed_candle_fetch_does_not_erase_the_rest(api, monkeypatch):
     monkeypatch.setattr(backend_app, "_LEVELS_CANDLE_CACHE", {})
 
