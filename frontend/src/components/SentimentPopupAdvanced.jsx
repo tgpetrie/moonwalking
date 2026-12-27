@@ -875,31 +875,124 @@ const buildAlertBanner = (launchContext) => {
 // promote a category the server had deliberately withheld.
 const isTrackMeasured = (status) => status === 'measured';
 
-function CoinOutcomeHistoryCard({ card }) {
+// With fewer graded periods than this, a row shows its progress instead of a
+// side. It can only hold the badge back; it never lets a rate through.
+const MIN_PERIODS_FOR_SIDE = 10;
+
+// The side a read takes by itself. When that isn't the way the coin was moving,
+// the signal points both ways and the row gets neither side.
+const READ_SIDE = {
+  'BREAKDOWN CONFIRMED': 'down',
+  'DOWNSIDE PRESSURE BUILDING': 'down',
+  'REVERSAL RISK RISING': 'down',
+  'QUIET STRENGTH BUILDING': 'up',
+  'MIXED — NO CLEAR EDGE': 'neutral',
+};
+
+const signalSide = ({ direction, label }) => (
+  (READ_SIDE[label] ?? direction) === direction ? direction : 'neutral'
+);
+
+const signalName = ({ state, direction }) => {
+  if (direction === 'up') return `${state} · up-move`;
+  if (direction === 'down') return `${state} · down-move`;
+  return state;
+};
+
+const sentenceCase = (text) => {
+  const lower = String(text ?? '').toLowerCase();
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+};
+
+const countOf = (n, noun) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`;
+
+function SignalBadge({ card }) {
+  const periods = card.coin_graded_periods ?? 0;
+  if (periods < MIN_PERIODS_FOR_SIDE) {
+    return (
+      <span className="coh-card__dir coh-card__dir--neutral">
+        {`Collecting (${periods}/${card.required_market_periods})`}
+      </span>
+    );
+  }
+  const side = signalSide(card);
+  const sideLabel = side === 'up' ? 'Bullish' : side === 'down' ? 'Bearish' : 'Neutral';
+  return <span className={`coh-card__dir coh-card__dir--${side}`}>{sideLabel}</span>;
+}
+
+// Signals with nothing graded on this coin share one card. A row each would be
+// a list of zeros. Each name carries its read, because the same state and move
+// under another read can already have a graded row above.
+function CollectingSignalsCard({ cards, symbol, marketPeriods }) {
+  const open = cards.reduce((sum, card) => sum + (card.pending_open_windows ?? 0), 0);
+  const names = cards
+    .map((card) => `${signalName(card)} (${String(card.label).toLowerCase()})`)
+    .join(', ');
+  return (
+    <div className="coh-card">
+      <div className="coh-card__header">
+        <span className="coh-card__label">
+          {`Collecting live sample — ${countOf(open, 'open window')} pending`}
+        </span>
+        <SignalBadge card={cards[0]} />
+      </div>
+      <p className="coh-card__read">{`Not graded on ${symbol} yet: ${names}`}</p>
+      {marketPeriods != null && (
+        <p className="coh-card__read">
+          {`Across all coins: ${countOf(marketPeriods, 'market period')} graded so far`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function CoinOutcomeHistoryCard({ card, symbol, controlsActive }) {
   const peerMeasured = isTrackMeasured(card.peer_status);
   const placeboMeasured = isTrackMeasured(card.placebo_status);
   const showRate = peerMeasured && card.win_rate != null;
   const required = card.required_market_periods;
-  const dirLabel = card.direction === 'up' ? 'Bullish' : card.direction === 'down' ? 'Bearish' : 'Neutral';
+  // Only outcomes with a matched control move these two counters. While none
+  // are collected they'd sit at zero and look like progress that never comes.
+  const showControls = controlsActive || peerMeasured || placeboMeasured
+    || card.peer_market_periods > 0 || card.placebo_market_periods > 0;
 
   return (
     <div className="coh-card">
       <div className="coh-card__header">
-        <span className="coh-card__label">{card.label}</span>
-        <span className={`coh-card__dir coh-card__dir--${card.direction}`}>{dirLabel}</span>
+        <span className="coh-card__label">{signalName(card)}</span>
+        <SignalBadge card={card} />
       </div>
+      <p className="coh-card__read">{`Read at the time: ${sentenceCase(card.label)}`}</p>
       <div className="coh-card__stats">
         <div className="coh-stat">
-          <span className="coh-stat__label">Follow-through</span>
-          {showRate ? (
-            <span className="coh-stat__value">{Math.round(card.win_rate * 100)}%</span>
-          ) : (
-            <span className="coh-stat__muted">No clear edge detected yet — still collecting</span>
-          )}
+          <span className="coh-stat__label">{`Graded on ${symbol}`}</span>
+          <span className="coh-stat__value">{countOf(card.coin_graded_periods, 'market period')}</span>
         </div>
+        {card.market_wide_graded_periods != null && (
+          <div className="coh-stat">
+            <span className="coh-stat__label">All coins</span>
+            <span className="coh-stat__value">{countOf(card.market_wide_graded_periods, 'market period')}</span>
+          </div>
+        )}
+        {card.pending_open_windows > 0 && (
+          <div className="coh-stat">
+            <span className="coh-stat__label">Open now</span>
+            <span className="coh-stat__value">{countOf(card.pending_open_windows, 'window')}</span>
+          </div>
+        )}
+        {showControls && (
+          <div className="coh-stat">
+            <span className="coh-stat__label">Follow-through</span>
+            {showRate ? (
+              <span className="coh-stat__value">{Math.round(card.win_rate * 100)}%</span>
+            ) : (
+              <span className="coh-stat__muted">No clear edge detected yet — still collecting</span>
+            )}
+          </div>
+        )}
         {/* The two controls fill at different rates, so a single progress
             number would misstate both. */}
-        {required != null && (
+        {showControls && required != null && (
           <>
             <div className="coh-stat">
               <span className="coh-stat__label">Coin-selection</span>
@@ -937,36 +1030,67 @@ export function CoinOutcomeHistory({ data, loading, error, symbol }) {
     return <div className="coh-loading">Loading track record…</div>;
   }
   if (error) {
-    return <div className="coh-note coh-note--error">Track record temporarily unavailable.</div>;
+    return <div className="coh-note">Track record temporarily unavailable.</div>;
   }
   if (!data) return null;
 
-  const { signal_types = [], total_outcomes = 0, target_pct, adverse_pct, measurement_status } = data;
+  const {
+    signal_types = [],
+    total_outcomes = 0,
+    target_pct,
+    adverse_pct,
+    horizon_minutes,
+    market_period_minutes,
+    market_wide_graded_periods,
+    matched_controls_active: controlsActive = false,
+    measurement_status,
+  } = data;
   // Note: `status` on this payload is transport health (live/degraded).
   // Measurement readiness is a separate field precisely so the two can never
   // be confused for one another.
   const measured = measurement_status === 'measured';
+  const graded = signal_types.filter((card) => card.coin_graded_periods > 0);
+  const ungraded = signal_types.filter((card) => !(card.coin_graded_periods > 0));
+
+  const barriers = `+${target_pct}% vs −${adverse_pct}%`;
+  let subtitle = `Graded ${barriers} within ${horizon_minutes} min`;
+  if (measured) {
+    subtitle = `${total_outcomes.toLocaleString()} comparable outcomes · graded ${barriers}`;
+  } else if (controlsActive) {
+    subtitle = `Measuring against matched control coins · graded ${barriers}`;
+  }
+  if (market_period_minutes) subtitle += ` · 1 market period = ${market_period_minutes / 60} hours`;
 
   return (
     <section className="coh-section">
       <div className="coh-header">
         <span className="coh-header__title">Track Record</span>
-        <span className="coh-header__sub">
-          {measured
-            ? `${total_outcomes.toLocaleString()} comparable outcomes · graded +${target_pct}% vs −${adverse_pct}%`
-            : `Measuring against matched control coins · graded +${target_pct}% vs −${adverse_pct}%`}
-        </span>
+        <span className="coh-header__sub">{subtitle}</span>
+        {!measured && !controlsActive && (
+          <p className="coh-header__note">
+            No success rates yet. They need matched control coins, and none are being collected.
+          </p>
+        )}
       </div>
       {signal_types.length === 0 ? (
         <div className="coh-empty">No signal history for {symbol} yet.</div>
       ) : (
         <div className="coh-cards">
-          {signal_types.map((card) => (
+          {graded.map((card) => (
             <CoinOutcomeHistoryCard
               key={`${card.state}-${card.direction}-${card.label}`}
               card={card}
+              symbol={symbol}
+              controlsActive={controlsActive}
             />
           ))}
+          {ungraded.length > 0 && (
+            <CollectingSignalsCard
+              cards={ungraded}
+              symbol={symbol}
+              marketPeriods={market_wide_graded_periods}
+            />
+          )}
         </div>
       )}
     </section>

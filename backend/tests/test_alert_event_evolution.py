@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
+
 try:
     from alert_events import (
         build_event_evolution,
@@ -144,6 +146,39 @@ def test_the_read_uses_explicit_invalidation_and_measured_history_when_supplied(
 
     assert read["condition"] == "while price holds above $0.081"
     assert read["history"]["label"] == "64% of 83 comparable events followed through"
+
+
+@pytest.mark.parametrize(
+    "controls_active, label",
+    [
+        (False, "Success rate withheld — no matched control coins yet"),
+        (True, "Track record still collecting — 12 of 100 market periods"),
+        # Events stored before the field existed.
+        (None, "Track record still collecting — 12 of 100 market periods"),
+    ],
+)
+def test_the_read_promises_progress_only_while_controls_are_collected(
+    controls_active, label
+):
+    history = {
+        "measurement_status": "learning",
+        "required_market_periods": 100,
+        "market_periods": 12,
+    }
+    if controls_active is not None:
+        history["matched_controls_active"] = controls_active
+    read = derive_event_read(
+        state="Breakout",
+        confidence=84,
+        direction="up",
+        families=["price"],
+        modifiers=[],
+        evidence={"historical_result": history},
+    )
+
+    assert read["history"]["label"] == label
+    assert read["history"]["status"] == "collecting"
+    assert read["history"]["follow_through_rate"] is None
 
 
 def test_the_read_surfaces_conflicting_evidence_instead_of_overstating_confidence():

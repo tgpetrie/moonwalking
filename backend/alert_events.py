@@ -276,7 +276,11 @@ def _read_history(evidence: dict[str, Any]) -> dict[str, Any]:
         }
     collecting_label = "Comparable-event history is still being collected"
     required = history.get("required_market_periods")
-    if required:
+    if history.get("matched_controls_active") is False:
+        # The period counter can't move without controls, so "0 of 100" would
+        # promise progress that waiting never brings.
+        collecting_label = "Success rate withheld — no matched control coins yet"
+    elif required:
         periods = int(_as_float(history.get("market_periods")) or 0)
         collecting_label = (
             f"Track record still collecting — {periods} of {required} market periods"

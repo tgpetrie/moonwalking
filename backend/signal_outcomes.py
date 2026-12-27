@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from statistics import median
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
+import logging
 import math
 import os
 import sqlite3
@@ -14,6 +16,8 @@ import time
 from live_ranking import build_feature_snapshot
 from outcome_gaps import HEARTBEAT_TABLE_SQL, INTERRUPTED, GapDetector, open_across_gap
 
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "data" / "signal_outcomes.sqlite"
 CHECKPOINTS = (
@@ -89,6 +93,14 @@ _NULL_PERFORMANCE: dict[str, Any] = {
 }
 
 
+# What makes two outcomes the same signal: state, direction and read label.
+SignalKey = tuple[str, str, str]
+
+
+def _signal_key(row: Any) -> SignalKey:
+    return row["primary_state"], row["direction"], row["read_label"]
+
+
 def _number(value: Any) -> float | None:
     try:
         if value is None or isinstance(value, bool):
@@ -97,6 +109,94 @@ def _number(value: Any) -> float | None:
         return parsed if math.isfinite(parsed) else None
     except Exception:
         return None
+
+
+class _MarketPeriods:
+    """Market periods with a graded outcome on any coin, per signal.
+
+    Counting them reads every finished row (35 s on a 3 GB store), so it runs
+    on a background thread and a request takes the last finished count. The
+    first pass covers the whole store. Later ones start at the oldest window
+    that was still open, because nothing before it can change.
+    """
+
+    REFRESH_SECONDS = 600
+    RETRY_SECONDS = 60
+    # One read per day of history, so no read holds the WAL open for long.
+    SLICE_SECONDS = 86400
+    # Small stores finish inside this, so their first request has the count.
+    FIRST_PASS_WAIT_SECONDS = 1.0
+
+    def __init__(self, connect: Callable[[], sqlite3.Connection]):
+        self._connect = connect
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._periods: dict[SignalKey, set[int]] | None = None
+        self._resume_ts: int | None = None
+        self._due_at = 0.0
+
+    def latest(self) -> dict[SignalKey, set[int]] | None:
+        """The last finished count, or None while the first pass is running."""
+        started = None
+        with self._lock:
+            idle = self._thread is None or not self._thread.is_alive()
+            if idle and time.monotonic() >= self._due_at:
+                started = self._thread = threading.Thread(
+                    target=self._run, name="signal-market-periods", daemon=True
+                )
+                started.start()
+            first_pass = self._periods is None
+        if started is not None and first_pass:
+            started.join(self.FIRST_PASS_WAIT_SECONDS)
+        with self._lock:
+            return self._periods
+
+    def _run(self) -> None:
+        wait = self.RETRY_SECONDS
+        try:
+            self.refresh()
+            wait = self.REFRESH_SECONDS
+        except Exception:
+            logger.exception("Counting market-wide signal periods failed")
+        finally:
+            with self._lock:
+                self._due_at = time.monotonic() + wait
+
+    def refresh(self) -> None:
+        # Merged into a copy: a request may still be reading the last count.
+        periods = {key: set(seen) for key, seen in (self._periods or {}).items()}
+        conn = self._connect()
+        try:
+            resume_ts = conn.execute(
+                "SELECT COALESCE("
+                "(SELECT MIN(started_ts) FROM signal_outcomes WHERE complete = 0), "
+                "(SELECT MAX(started_ts) FROM signal_outcomes WHERE complete = 1))"
+            ).fetchone()[0]
+            start = self._resume_ts if self._resume_ts is not None else 0
+            while True:
+                start = conn.execute(
+                    "SELECT MIN(started_ts) FROM signal_outcomes "
+                    "WHERE complete = 1 AND started_ts >= ?",
+                    (start,),
+                ).fetchone()[0]
+                if start is None:
+                    break
+                end = start + self.SLICE_SECONDS
+                for row in conn.execute(
+                    "SELECT DISTINCT primary_state, direction, read_label, "
+                    f"started_ts / {MARKET_PERIOD_SECONDS} AS period "
+                    "FROM signal_outcomes WHERE complete = 1 "
+                    "AND outcome != 'interrupted' "
+                    "AND started_ts >= ? AND started_ts < ?",
+                    (start, end),
+                ):
+                    periods.setdefault(_signal_key(row), set()).add(row["period"])
+                start = end
+        finally:
+            conn.close()
+        with self._lock:
+            self._periods = periods
+            self._resume_ts = resume_ts
 
 
 class SignalOutcomeStore:
@@ -133,6 +233,7 @@ class SignalOutcomeStore:
         self._history_cache: dict[
             tuple[str, str, str], tuple[float, dict[str, Any]]
         ] = {}
+        self._market_periods = _MarketPeriods(self._connect)
         self.ensure_db()
 
     def _connect(self):
@@ -506,15 +607,36 @@ class SignalOutcomeStore:
             "measurement_status": "learning",
             "required_market_periods": EVIDENCE_GATE_MARKET_PERIODS,
             "market_periods": 0,
+            "matched_controls_active": self.controls_active(),
         }
 
-    def _controls_available(self, conn) -> bool:
+    def _controls_available(self, conn=None) -> bool:
         """True only when the control tables physically exist."""
-        row = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
-            (CONTROL_TABLE_NAME,),
-        ).fetchone()
+        owned = self._connect() if conn is None else None
+        try:
+            row = (
+                (owned or conn)
+                .execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
+                    (CONTROL_TABLE_NAME,),
+                )
+                .fetchone()
+            )
+        finally:
+            if owned is not None:
+                owned.close()
         return row is not None
+
+    def controls_active(self, conn=None) -> bool:
+        """Whether new outcomes are being graded beside matched controls.
+
+        While this is False the controlled-period counters cannot move: only
+        rows with a control count towards them. No surface may then say it is
+        measuring against control coins, or show such a counter as progress.
+        """
+        if self.collection_methodology == LEGACY_METHODOLOGY_VERSION:
+            return False
+        return self._controls_available(conn)
 
     def publication_enabled(self, conn=None) -> bool:
         """Whether any rate may be published at all.
@@ -528,13 +650,7 @@ class SignalOutcomeStore:
             return False
         if self.publishable_methodology == LEGACY_METHODOLOGY_VERSION:
             return False
-        if conn is not None:
-            return self._controls_available(conn)
-        owned = self._connect()
-        try:
-            return self._controls_available(owned)
-        finally:
-            owned.close()
+        return self._controls_available(conn)
 
     @staticmethod
     def _evidence_gate_met(entries: list[dict[str, Any]]) -> bool:
@@ -661,6 +777,14 @@ class SignalOutcomeStore:
             "direction": direction,
             "label": label,
             "sample_size": n,
+            # Clients show a rate only on a track the server calls measured.
+            "peer_status": "measured",
+            "placebo_status": "learning",
+            "peer_market_periods": len(
+                {int(e["started_ts"]) // MARKET_PERIOD_SECONDS for e in entries}
+            ),
+            "placebo_market_periods": 0,
+            "required_market_periods": EVIDENCE_GATE_MARKET_PERIODS,
             "win_rate": round(wins / n, 4),
             "recent_win_rate": round(recent_wins / recent_n, 4) if recent_n else None,
             "recent_sample": recent_n,
@@ -729,7 +853,7 @@ class SignalOutcomeStore:
         publishable_groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
         seen: set[tuple[str, str, str]] = set()
         for row in rows:
-            key = (row["primary_state"], row["direction"], row["read_label"])
+            key = _signal_key(row)
             if key not in seen:
                 seen.add(key)
                 taxonomy.append(key)
@@ -823,10 +947,21 @@ class SignalOutcomeStore:
         }
 
     def coin_scorecard(
-        self, product_id: str, *, min_samples: int = 5
+        self, product_id: str, *, min_samples: int = 5, now_ts: int | None = None
     ) -> dict[str, Any]:
+        """One coin's signals: published rates, plus how much has been graded.
+
+        ``coin_graded_periods``, ``pending_open_windows`` and
+        ``market_wide_graded_periods`` count every graded row, controlled or
+        not. They show that collection is working. They are never evidence for
+        a rate, which still comes from publishable rows only.
+        """
+        now_ts = int(now_ts or time.time())
         conn = self._connect()
         try:
+            # The unary plus keeps both reads on the (product_id, complete)
+            # index. Without it SQLite picks (complete, started_ts), and the
+            # first one reads every finished row of every coin.
             rows = conn.execute(
                 """
                 SELECT primary_state, direction, read_label, outcome,
@@ -835,14 +970,58 @@ class SignalOutcomeStore:
                        methodology_version
                 FROM signal_outcomes
                 WHERE complete = 1 AND outcome != 'interrupted' AND product_id = ?
-                ORDER BY started_ts DESC
+                ORDER BY +started_ts DESC
                 """,
                 (product_id,),
             ).fetchall()
+            # A window the grader should have closed by now is overdue, not
+            # pending: it finishes as interrupted.
+            open_rows = conn.execute(
+                "SELECT primary_state, direction, read_label FROM signal_outcomes "
+                "WHERE product_id = ? AND complete = 0 AND +started_ts > ?",
+                (product_id, now_ts - self.horizon_seconds - self._gaps.seconds),
+            ).fetchall()
+            publishing = self.publication_enabled(conn)
+            controls_active = self.controls_active(conn)
         finally:
             conn.close()
 
-        publishing = self.publication_enabled()
+        coin_periods: dict[SignalKey, set[int]] = {}
+        for row in rows:
+            coin_periods.setdefault(_signal_key(row), set()).add(
+                int(row["started_ts"]) // MARKET_PERIOD_SECONDS
+            )
+        open_windows = Counter(_signal_key(row) for row in open_rows)
+        market_periods = self._market_periods.latest()
+
+        cards = self._cards_from_rows(rows, min_samples, publishing=publishing)
+        cards.extend(
+            self._learning_card(*key) for key in open_windows if key not in coin_periods
+        )
+        for card in cards:
+            key = (card["state"], card["direction"], card["label"])
+            own = coin_periods.get(key, set())
+            card["coin_graded_periods"] = len(own)
+            card["pending_open_windows"] = open_windows[key]
+            # The market count can be a few minutes old, so this coin's own
+            # periods are added: the market never has fewer than one coin.
+            card["market_wide_graded_periods"] = (
+                None
+                if market_periods is None
+                else len(own | market_periods.get(key, set()))
+            )
+        cards.sort(
+            key=lambda c: (
+                -c["sample_size"],
+                -c["coin_graded_periods"],
+                -c["pending_open_windows"],
+                c["state"],
+                c["direction"],
+                c["label"],
+            )
+        )
+        all_coin_periods = set().union(*coin_periods.values())
+
         publishable = [
             r
             for r in rows
@@ -866,9 +1045,16 @@ class SignalOutcomeStore:
             "publishable_methodology": self.publishable_methodology,
             "research_only_rows_excluded": len(rows) - len(publishable),
             "required_market_periods": EVIDENCE_GATE_MARKET_PERIODS,
-            "signal_types": self._cards_from_rows(
-                rows, min_samples, publishing=publishing
+            "market_period_minutes": MARKET_PERIOD_SECONDS // 60,
+            "matched_controls_active": controls_active,
+            "coin_graded_periods": len(all_coin_periods),
+            "pending_open_windows": len(open_rows),
+            "market_wide_graded_periods": (
+                None
+                if market_periods is None
+                else len(all_coin_periods.union(*market_periods.values()))
             ),
+            "signal_types": cards,
         }
 
 
