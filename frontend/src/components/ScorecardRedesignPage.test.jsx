@@ -88,16 +88,9 @@ function makeResponse(overrides = {}) {
   };
 }
 
-function routeFetch({ scorecard, coin, progress, coinOk = true }) {
+function routeFetch({ scorecard, coin, coinOk = true }) {
   global.fetch = vi.fn(async (url) => {
     const href = String(url);
-    if (href.includes("/api/signals/outcomes/status")) {
-      return {
-        ok: Boolean(progress),
-        status: progress ? 200 : 404,
-        json: vi.fn().mockResolvedValue(progress || {}),
-      };
-    }
     if (href.includes("/api/coin-history/")) {
       return {
         ok: coinOk,
@@ -124,6 +117,46 @@ async function renderLoaded(payload = makeResponse(), props = {}) {
 function signalsZone(container) {
   return container.querySelector('.scr-zone[data-tone="signals"]');
 }
+
+function coinZone(container) {
+  return container.querySelector('.scr-zone[data-tone="coin"]');
+}
+
+const UNRATED = { ...SETUP_DEEP, sample_size: 0, win_rate: null, recent_win_rate: null };
+
+// What the live server answers today: signals are graded, but nothing collects
+// the control coins a success rate is measured against.
+const NO_CONTROLS = {
+  measurement_status: "learning",
+  matched_controls_active: false,
+  publishable_methodology: null,
+  total_graded: 0,
+  overall_win_rate: null,
+  market_periods: 0,
+  required_market_periods: 100,
+  span_days: 0,
+  required_span_days: 14,
+  research_only_rows_excluded: 50000,
+  market_wide_graded_periods: 1200,
+  pending_open_windows: 340,
+  market_period_minutes: 120,
+  signal_types: [UNRATED],
+};
+
+const COIN_NO_CONTROLS = {
+  status: "live",
+  product_id: "BTC-USD",
+  measurement_status: "learning",
+  matched_controls_active: false,
+  total_outcomes: 0,
+  coin_graded_periods: 1,
+  pending_open_windows: 1,
+  market_period_minutes: 120,
+  target_pct: 2.0,
+  adverse_pct: 1.0,
+  horizon_minutes: 60,
+  signal_types: [UNRATED],
+};
 
 describe("combined measurement contract", () => {
   it("keeps withheld outcomes unavailable instead of calling them a zero-percent track record", async () => {
@@ -159,6 +192,112 @@ describe("combined measurement contract", () => {
     fireEvent.click(zone.querySelector(".scr-barrow"));
     await waitFor(() => expect(zone.querySelector(".scr-barrow__detail")).toBeTruthy());
     expect(within(zone).getByText(/Not enough data to compare this against the average yet/)).toBeInTheDocument();
+  });
+});
+
+// The page used to say "0 of 100 market periods" beside months of graded
+// signals. That counter needs control coins, so it could never move.
+describe("while no control coins are collected", () => {
+  it("shows what has been graded instead of a counter that cannot move", async () => {
+    const { container } = await renderLoaded(makeResponse({ signals: NO_CONTROLS }));
+    const zone = signalsZone(container);
+
+    expect(within(zone).getByText("No success rates yet")).toBeInTheDocument();
+    expect(within(zone).getByText("1,200 market periods graded")).toBeInTheDocument();
+    expect(zone.querySelector(".scr-collecting__note").textContent).toBe(
+      "Success rates need matched control coins, and none are being collected. " +
+        "340 signals are open now, each graded 60 minutes after it fires. " +
+        "One market period is 2 hours."
+    );
+    expect(zone.textContent).not.toContain("of 100");
+    expect(zone.querySelector(".scr-collecting__track")).toBeNull();
+  });
+
+  it("does not call graded signals zero finished signals", async () => {
+    const { container } = await renderLoaded(makeResponse({ signals: NO_CONTROLS }));
+    const headline = screen.getByText("Signals that worked").closest(".scr-headline__card");
+
+    expect(headline.textContent).toContain("—No success rates yet");
+    expect(container.textContent).not.toContain("0 finished signals");
+    const excluded = screen.getByText("Graded without control coins, so not counted");
+    expect(excluded.nextElementSibling).toHaveTextContent("50,000");
+  });
+
+  // The server's first count of a large store takes a while after a restart.
+  it("says it is still counting instead of showing a zero", async () => {
+    const { container } = await renderLoaded(
+      makeResponse({
+        signals: {
+          ...NO_CONTROLS,
+          market_wide_graded_periods: null,
+          research_only_rows_excluded: null,
+          signal_types: [],
+        },
+      })
+    );
+    const zone = signalsZone(container);
+
+    expect(within(zone).getByText("Counting what is graded")).toBeInTheDocument();
+    expect(zone.textContent).not.toMatch(/\b0 market periods/);
+    const excluded = screen.getByText("Graded without control coins, so not counted");
+    expect(excluded.nextElementSibling).toHaveTextContent("—");
+  });
+
+  it("shows the coin's own progress instead of a chart of zeros", async () => {
+    routeFetch({ scorecard: makeResponse({ signals: NO_CONTROLS }), coin: COIN_NO_CONTROLS });
+    const { container } = render(<ScorecardRedesignPage />);
+    await waitFor(() => expect(coinZone(container)?.querySelector(".scr-coin")).toBeTruthy());
+    const zone = coinZone(container);
+
+    expect(within(zone).getByText("1 market period graded")).toBeInTheDocument();
+    expect(zone.textContent).toContain("1 signal is open now, each graded 60 minutes");
+    expect(zone.querySelector(".scr-chart")).toBeNull();
+    expect(zone.textContent).not.toContain("No comparable results");
+  });
+
+  it("keeps the plain message for a coin that has had no signals", async () => {
+    routeFetch({
+      scorecard: makeResponse({ signals: NO_CONTROLS }),
+      coin: { ...COIN_NO_CONTROLS, coin_graded_periods: 0, pending_open_windows: 0, signal_types: [] },
+    });
+    const { container } = render(<ScorecardRedesignPage />);
+    await waitFor(() => expect(coinZone(container)?.querySelector(".scr-coin")).toBeTruthy());
+
+    expect(coinZone(container).querySelector(".scr-empty")).toHaveTextContent(
+      /^Nothing measured on this coin yet/
+    );
+    expect(coinZone(container).querySelector(".scr-collecting")).toBeNull();
+  });
+
+  it("brings the progress bar back once control coins are collected", async () => {
+    const { container } = await renderLoaded(
+      makeResponse({
+        signals: { ...NO_CONTROLS, matched_controls_active: true, market_periods: 37, span_days: 7 },
+      })
+    );
+    const zone = signalsZone(container);
+
+    expect(within(zone).getByText("37 of 100 market periods")).toBeInTheDocument();
+    expect(zone.textContent).toContain("7 of 14 days covered");
+    expect(zone.querySelector(".scr-collecting__fill").style.width).toBe("37%");
+    expect(within(zone).queryByText("No success rates yet")).not.toBeInTheDocument();
+  });
+
+  it("never hides a rate that has been measured", async () => {
+    const { container } = await renderLoaded(
+      makeResponse({ signals: { measurement_status: "measured", matched_controls_active: false } })
+    );
+    const zone = signalsZone(container);
+
+    expect(zone.querySelector(".scr-barrow").textContent).toContain("62%");
+    expect(within(zone).queryByText("No success rates yet")).not.toBeInTheDocument();
+  });
+
+  it("needs one scorecard request, not a second one for progress", async () => {
+    await renderLoaded(makeResponse({ signals: NO_CONTROLS }));
+    const asked = global.fetch.mock.calls.map(([url]) => String(url)).sort();
+
+    expect(asked).toEqual(["/api/coin-history/BTC", "/api/scorecard"]);
   });
 });
 
@@ -257,6 +396,16 @@ describe("ScorecardRedesignPage – loading and error states", () => {
     render(<ScorecardRedesignPage />);
     await waitFor(() =>
       expect(screen.getByText(/Couldn't load the scorecard/i)).toBeInTheDocument()
+    );
+  });
+
+  // The server answers 200 even when it could not read its store. Taken at
+  // face value that is a page saying no signal was ever recorded.
+  it("treats a degraded answer as a failure, not as an empty store", async () => {
+    routeFetch({ scorecard: { status: "degraded", error: "database is locked" } });
+    render(<ScorecardRedesignPage />);
+    await waitFor(() =>
+      expect(screen.getByText("Couldn't load the scorecard: database is locked")).toBeInTheDocument()
     );
   });
 
@@ -603,14 +752,11 @@ describe("ScorecardRedesignPage – chart treatments", () => {
   // An empty chart implies we measured and found nothing. Collection still
   // running is a different fact and gets a different display.
   it("shows collection progress rather than an empty chart", async () => {
-    routeFetch({
-      scorecard: makeResponse({ signals: { total_graded: 0, signal_types: [] } }),
-      progress: { total: 17, complete: 0, collecting: 17, horizon_minutes: 60 },
-    });
-    const { container } = render(<ScorecardRedesignPage />);
-    await waitFor(() => expect(container.querySelector(".scr-collecting")).toBeTruthy());
+    const { container } = await renderLoaded(
+      makeResponse({ boards: { total_entries: 17, boards: {} } })
+    );
 
-    const panel = container.querySelector(".scr-collecting");
+    const panel = container.querySelector('.scr-zone[data-tone="boards"] .scr-collecting');
     expect(within(panel).getByText("Still collecting")).toBeInTheDocument();
     expect(within(panel).getByText("0 of 17 graded")).toBeInTheDocument();
     expect(panel.textContent).toMatch(/graded 60 minutes after it fires/i);

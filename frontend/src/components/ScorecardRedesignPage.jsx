@@ -258,7 +258,7 @@ function opposingPair(cards) {
 function coinSummarySentence(data) {
   const total = Number(data?.total_outcomes ?? 0);
   if (!Number.isFinite(total) || total <= 0) {
-    return "We haven't finished measuring any signals on this coin yet.";
+    return "No comparable results on this coin yet.";
   }
   if (total < 20) {
     return `Only ${count(total)} measured signals so far — too few to put a number on.`;
@@ -717,7 +717,6 @@ function SignalRates({ items, baseline, onSelect, selected, detailFor, unit, cap
  * useful thing to show is how far along it is.
  */
 function CollectingPanel({ progress, noun = "signals" }) {
-  if (!progress) return null;
   if ("publishable_methodology" in progress) {
     const periods = Number(progress.market_periods) || 0;
     const required = Number(progress.required_market_periods) || 100;
@@ -735,8 +734,9 @@ function CollectingPanel({ progress, noun = "signals" }) {
         </div>
         <p className="scr-collecting__note">
           {count(span)} of {count(requiredSpan)} days covered. Rates stay unavailable until comparable
-          results meet both requirements. {count(progress.research_only_rows_excluded || 0)} older
-          research outcomes are excluded from the track record.
+          results meet both requirements.
+          {progress.research_only_rows_excluded > 0 &&
+            ` ${count(progress.research_only_rows_excluded)} older research outcomes are excluded from the track record.`}
         </p>
       </div>
     );
@@ -763,6 +763,37 @@ function CollectingPanel({ progress, noun = "signals" }) {
         {horizon} minutes after it fires, so the first results appear up to{" "}
         {horizon} minutes after collection starts. Nothing is wrong — there is
         simply nothing finished to score yet.
+      </p>
+    </div>
+  );
+}
+
+/** No rate is published, and with no control coins collected none can be. */
+function ratesBlocked(result) {
+  return result.measurement_status === "learning" && result.matched_controls_active === false;
+}
+
+/**
+ * Stands in for the progress bar while rates are blocked. The bar only counts
+ * results with a control coin, so it would sit at zero however much is graded.
+ */
+function NoRatesPanel({ graded, result }) {
+  const open = result.pending_open_windows;
+  return (
+    <div className="scr-collecting">
+      <div className="scr-collecting__head">
+        <span className="scr-collecting__title">No success rates yet</span>
+        <span className="scr-collecting__count">
+          {graded == null
+            ? "Counting what is graded"
+            : `${count(graded)} market ${graded === 1 ? "period" : "periods"} graded`}
+        </span>
+      </div>
+      <p className="scr-collecting__note">
+        Success rates need matched control coins, and none are being collected.
+        {open > 0 &&
+          ` ${count(open)} ${open === 1 ? "signal is" : "signals are"} open now, each graded ${result.horizon_minutes} minutes after it fires.`}
+        {` One market period is ${result.market_period_minutes / 60} hours.`}
       </p>
     </div>
   );
@@ -975,7 +1006,6 @@ export default function ScorecardRedesignPage({ previewMode = false } = {}) {
   const [data, setData] = useState(() => (previewMode ? DEMO_SCORECARD : null));
   const [error, setError] = useState(null);
   const [showingLive, setShowingLive] = useState(!previewMode);
-  const [progress, setProgress] = useState(null);
   // A failed poll must not blank numbers already on screen; it demotes the
   // freshness label until a later poll succeeds.
   const [fetchedAt, setFetchedAt] = useState(null);
@@ -996,6 +1026,7 @@ export default function ScorecardRedesignPage({ previewMode = false } = {}) {
         const res = await fetch(`${API_BASE}/api/scorecard`, { credentials: "include" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
+        if (json?.status === "degraded") throw new Error(json.error || "no data");
         if (cancelled) return;
         // A preview page showing an empty live payload is worse than a
         // representative sample, so keep the sample until real outcomes exist —
@@ -1017,24 +1048,8 @@ export default function ScorecardRedesignPage({ previewMode = false } = {}) {
         else if (!previewMode) setError(e.message);
       }
     }
-    async function loadProgress() {
-      try {
-        const res = await fetch(`${API_BASE}/api/signals/outcomes/status`, {
-          credentials: "include",
-        });
-        if (!res.ok) return;
-        const json = await res.json();
-        if (!cancelled) setProgress(json);
-      } catch {
-        /* progress is a nicety; never let it break the page */
-      }
-    }
     load();
-    loadProgress();
-    const interval = setInterval(() => {
-      load();
-      loadProgress();
-    }, 60_000);
+    const interval = setInterval(load, 60_000);
     const clock = setInterval(() => setNowMs(Date.now()), 15_000);
     return () => {
       cancelled = true;
@@ -1242,7 +1257,11 @@ export default function ScorecardRedesignPage({ previewMode = false } = {}) {
           <div className="scr-headline__card">
             <span className="scr-headline__label">Signals that worked</span>
             <span className="scr-headline__value">{rate(baseline, 1)}</span>
-            <span className="scr-headline__note">of {count(sig.total_graded)} finished signals</span>
+            <span className="scr-headline__note">
+              {sig.total_graded > 0
+                ? `of ${count(sig.total_graded)} finished signals`
+                : "No success rates yet"}
+            </span>
           </div>
           <div className="scr-headline__card">
             <span className="scr-headline__label">Most dependable category</span>
@@ -1314,8 +1333,10 @@ export default function ScorecardRedesignPage({ previewMode = false } = {}) {
           </label>
         </div>
 
-        {sig.measurement_status === "learning" ? (
-          <CollectingPanel progress={{ ...progress, ...sig, publishable_methodology: sig.publishable_methodology ?? null }} />
+        {ratesBlocked(sig) ? (
+          <NoRatesPanel graded={sig.market_wide_graded_periods} result={sig} />
+        ) : sig.measurement_status === "learning" ? (
+          <CollectingPanel progress={{ ...sig, publishable_methodology: sig.publishable_methodology ?? null }} />
         ) : signals.length > 0 ? (
           <ScoreGroup
             items={signalItems}
@@ -1333,8 +1354,6 @@ export default function ScorecardRedesignPage({ previewMode = false } = {}) {
               />
             )}
           />
-        ) : progress && Number(progress.total) > 0 ? (
-          <CollectingPanel progress={progress} noun="signals" />
         ) : (
           <div className="scr-empty">
             No signals have been recorded yet. They appear here once BHABIT fires one and its
@@ -1394,14 +1413,18 @@ export default function ScorecardRedesignPage({ previewMode = false } = {}) {
               <strong className="scr-coin__title">
                 {coinLoadedFor || coinHistory.product_id || coinFocus}
               </strong>
-              <p className="scr-coin__body">{coinSummarySentence(coinHistory)}</p>
+              {!ratesBlocked(coinHistory) && (
+                <p className="scr-coin__body">{coinSummarySentence(coinHistory)}</p>
+              )}
               <span className="scr-coin__meta">
                 Scored the same way: +{coinHistory.target_pct}% target, -{coinHistory.adverse_pct}%
                 stop, {coinHistory.horizon_minutes} minute window.
               </span>
             </div>
 
-            {coinCards.length > 0 ? (
+            {coinCards.length > 0 && ratesBlocked(coinHistory) ? (
+              <NoRatesPanel graded={coinHistory.coin_graded_periods} result={coinHistory} />
+            ) : coinCards.length > 0 ? (
               <ScoreGroup
                 items={coinItems}
                 baseline={coinBaseline}
@@ -1450,8 +1473,16 @@ export default function ScorecardRedesignPage({ previewMode = false } = {}) {
               <h4>How outcomes are scored</h4>
               <ul className="scr-keyvals">
                 <li>
-                  <span>Finished signals measured</span>
+                  <span>Signals counted in success rates</span>
                   <strong>{count(sig.total_graded)}</strong>
+                </li>
+                <li>
+                  <span>Graded without control coins, so not counted</span>
+                  <strong>
+                    {sig.research_only_rows_excluded == null
+                      ? "—"
+                      : count(sig.research_only_rows_excluded)}
+                  </strong>
                 </li>
                 <li>
                   <span>Target move (counts as a win)</span>
