@@ -99,12 +99,15 @@ foreshortens the far segments and makes equal shares look unequal.
 
 ## Collection progress instead of empty charts
 
-When nothing has finished grading, the zone shows `CollectingPanel` — a
-progress bar with "N of M graded" and an explanation — rather than an empty
+When no rate can be published, the zone shows a panel rather than an empty
 chart. An empty chart implies we measured and found nothing; the truth is that
-measurement is still running. Progress comes from
-`GET /api/signals/outcomes/status` (`{total, complete, collecting,
-horizon_minutes}`).
+measurement is still running. Every number comes from `GET /api/scorecard`.
+
+- While no control coins are collected (`matched_controls_active` is false), a
+  rate cannot exist and "N of 100 market periods" can never move. `NoRatesPanel`
+  says so, and shows how much has been graded. The coin zone uses it too.
+- Once they are collected, `CollectingPanel` shows progress towards the evidence
+  gate. The board zone uses its "N of M graded" form.
 
 ### Why not cards
 
