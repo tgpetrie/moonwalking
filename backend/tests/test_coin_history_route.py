@@ -125,6 +125,26 @@ def test_coin_history_route_returns_what_has_been_graded(tmp_path, monkeypatch):
     assert all(c["win_rate"] is None for c in data["signal_types"])
 
 
+def test_scorecard_route_returns_what_has_been_graded(tmp_path, monkeypatch):
+    store = so_module.SignalOutcomeStore(tmp_path / "outcomes.sqlite")
+    _insert_row(store, "BTC-USD", "Breakout", "up", "CONTINUATION FAVORED", 3, 0)
+    _insert_row(store, "ETH-USD", "Breakout", "up", "CONTINUATION FAVORED", 200, 0)
+    monkeypatch.setattr(backend_app, "signal_outcome_store", store)
+    monkeypatch.setattr(
+        backend_app.board_outcome_store, "status", lambda: {"boards": {}}
+    )
+
+    data = backend_app.app.test_client().get("/api/scorecard").get_json()
+
+    assert data["status"] == "live"
+    assert data["boards"] == {"boards": {}}
+    signals = data["signals"]
+    assert signals["market_wide_graded_periods"] == 2
+    assert signals["research_only_rows_excluded"] == 203
+    assert signals["matched_controls_active"] is False
+    assert signals["overall_win_rate"] is None
+
+
 def test_coin_history_route_degraded_on_exception(monkeypatch):
     def boom(product_id, **kwargs):
         raise RuntimeError("db exploded")

@@ -1,9 +1,9 @@
-"""What the Coin Dossier's Track Record says has been graded.
+"""What the Coin Dossier's Track Record and the Scorecard say has been graded.
 
-Every row used to read "0 of 100 market periods" on coins with months of graded
-signals. That counter only moves for outcomes with a matched control coin, and
-nothing collects those yet. These tests cover the counts that do move, and check
-that showing them never lets a success rate out.
+Both used to read "0 of 100 market periods" beside months of graded signals.
+That counter only moves for outcomes with a matched control coin, and nothing
+collects those yet. These tests cover the counts that do move, and check that
+showing them never lets a success rate out.
 """
 
 from __future__ import annotations
@@ -49,7 +49,9 @@ def store(tmp_path):
     )
 
 
-def add(store, product_id, signal, *starts, outcome="followed_through"):
+def add(
+    store, product_id, signal, *starts, outcome="followed_through", methodology=None
+):
     """Insert outcomes; ``outcome=None`` leaves the window open."""
     state, direction, label = signal
     conn = store._connect()
@@ -73,7 +75,7 @@ def add(store, product_id, signal, *starts, outcome="followed_through"):
                     start,
                     outcome,
                     int(outcome is not None),
-                    store.collection_methodology,
+                    methodology or store.collection_methodology,
                 )
                 for start in starts
             ],
@@ -233,6 +235,9 @@ def test_market_wide_count_is_missing_until_the_first_pass_finishes(store, monke
     assert pending["market_wide_graded_periods"] is None
     assert card_for(pending, BREAKOUT_UP)["market_wide_graded_periods"] is None
     assert pending["coin_graded_periods"] == 1
+    every_coin = store.scorecard()
+    assert every_coin["market_wide_graded_periods"] is None
+    assert every_coin["research_only_rows_excluded"] is None
 
     running = market._thread
     store.coin_scorecard("BTC-USD")
@@ -262,6 +267,8 @@ def test_a_later_pass_adds_windows_that_closed_since_and_reads_nothing_older(sto
     store._market_periods.refresh()
 
     assert store.coin_scorecard("BTC-USD")["market_wide_graded_periods"] == 3
+    # ETH's second outcome was read by both passes and still counts once.
+    assert store.scorecard()["research_only_rows_excluded"] == 3
 
 
 def test_a_failed_market_count_leaves_the_rest_of_the_track_record(
@@ -280,12 +287,82 @@ def test_a_failed_market_count_leaves_the_rest_of_the_track_record(
     assert "Counting market-wide signal periods failed" in caplog.text
 
 
+# --- the Scorecard ---------------------------------------------------------
+
+
+def test_the_scorecard_counts_every_coin_while_the_rate_stays_withheld(store):
+    add(store, "BTC-USD", BREAKOUT_UP, T0, T0 + 60)
+    add(store, "ETH-USD", BUILDING_DOWN, T0 + 30, T0 + 2 * PERIOD)
+    add(store, "ETH-USD", BUILDING_DOWN, T0 + 5 * PERIOD, outcome="interrupted")
+    add(store, "SOL-USD", BREAKOUT_UP, T0 + 9 * PERIOD, outcome=None)
+    # Overdue: the grader should have closed it two hours ago.
+    add(store, "SOL-USD", BREAKOUT_UP, T0 + 7 * PERIOD, outcome=None)
+
+    result = store.scorecard(now_ts=T0 + 9 * PERIOD)
+
+    assert result["market_wide_graded_periods"] == 2
+    assert result["market_period_minutes"] == 120
+    assert result["pending_open_windows"] == 1
+    assert result["research_only_rows_excluded"] == 4
+
+    # The new counts are progress only. Nothing about publication moved.
+    assert result["matched_controls_active"] is False
+    assert result["measurement_status"] == "learning"
+    assert result["overall_win_rate"] is None
+    assert result["total_graded"] == result["market_periods"] == 0
+    assert result["span_days"] == 0
+    assert [
+        (card["state"], card["direction"], card["label"])
+        for card in result["signal_types"]
+    ] == [BREAKOUT_UP, BUILDING_DOWN]
+    assert all(
+        card["win_rate"] is None and card["sample_size"] == 0
+        for card in result["signal_types"]
+    )
+
+
+def test_the_scorecard_lists_research_only_signals_beside_published_ones(
+    tmp_path, relaxed_evidence_gate, enable_controls
+):
+    store = enable_controls(
+        SignalOutcomeStore(
+            tmp_path / "mixed.sqlite",
+            collection_methodology="v2_test",
+            publishable_methodology="v2_test",
+        )
+    )
+    add(store, "BTC-USD", BREAKOUT_UP, *(T0 + n * 3 * 86400 for n in range(6)))
+    add(
+        store,
+        "BTC-USD",
+        BUILDING_DOWN,
+        T0,
+        T0 + PERIOD,
+        methodology=LEGACY_METHODOLOGY_VERSION,
+    )
+
+    result = store.scorecard()
+    published, research_only = result["signal_types"]
+
+    assert (published["label"], published["win_rate"]) == (BREAKOUT_UP[2], 1.0)
+    assert (research_only["label"], research_only["win_rate"]) == (
+        BUILDING_DOWN[2],
+        None,
+    )
+    assert result["matched_controls_active"] is True
+    assert result["total_graded"] == result["market_periods"] == 6
+    assert result["span_days"] == 15
+    assert result["research_only_rows_excluded"] == 2
+
+
 # --- cost ------------------------------------------------------------------
 
 
-def test_one_coin_is_read_through_its_own_index(store, monkeypatch):
-    """Opening a dossier read every finished row in the store: 1.7 GB live."""
-    add(store, "BTC-USD", BREAKOUT_UP, T0)
+def outcome_reads(store, monkeypatch, request):
+    """Each read of the outcomes that ``request`` makes, with its query plan.
+
+    The background count keeps the store's real connection, so it isn't here.
+    """
     connect, statements = store._connect, []
 
     def traced():
@@ -294,19 +371,55 @@ def test_one_coin_is_read_through_its_own_index(store, monkeypatch):
         return conn
 
     monkeypatch.setattr(store, "_connect", traced)
-    store.coin_scorecard("BTC-USD")
+    request()
 
     conn = connect()
     try:
-        reads = [sql for sql in statements if "product_id = " in sql]
-        assert len(reads) == 2
-        for sql in reads:
-            plan = conn.execute(
-                f"EXPLAIN QUERY PLAN {sql}", ("BTC-USD",) * sql.count("?")
-            ).fetchall()
-            assert "ix_signal_outcomes_product" in plan[0]["detail"], sql
+        return [
+            (sql, conn.execute(f"EXPLAIN QUERY PLAN {sql}").fetchone()["detail"])
+            for sql in statements
+            if "FROM signal_outcomes" in sql
+        ]
     finally:
         conn.close()
+
+
+def test_one_coin_is_read_through_its_own_index(store, monkeypatch):
+    """Opening a dossier read every finished row in the store: 1.7 GB live."""
+    add(store, "BTC-USD", BREAKOUT_UP, T0)
+
+    reads = outcome_reads(store, monkeypatch, lambda: store.coin_scorecard("BTC-USD"))
+
+    assert len(reads) == 2
+    for sql, plan in reads:
+        assert "ix_signal_outcomes_product" in plan, sql
+
+
+def test_the_scorecard_loads_no_outcome_it_cannot_publish(store, monkeypatch):
+    """Each load of the page read every finished row, then dropped them all."""
+    add(store, "BTC-USD", BREAKOUT_UP, T0)
+
+    ((sql, plan),) = outcome_reads(store, monkeypatch, store.scorecard)
+
+    assert "SELECT COUNT(*)" in sql and "complete = 0" in sql
+    assert "COVERING INDEX ix_signal_outcomes_open" in plan
+
+
+def test_published_outcomes_are_read_through_the_methodology_index(
+    tmp_path, monkeypatch, enable_controls
+):
+    store = enable_controls(
+        SignalOutcomeStore(
+            tmp_path / "published.sqlite",
+            collection_methodology="v2_test",
+            publishable_methodology="v2_test",
+        )
+    )
+    add(store, "BTC-USD", BREAKOUT_UP, T0)
+
+    (_, rows_plan), _ = outcome_reads(store, monkeypatch, store.scorecard)
+
+    assert "ix_signal_outcomes_methodology" in rows_plan
 
 
 # --- once matched controls exist -------------------------------------------

@@ -112,12 +112,12 @@ def _number(value: Any) -> float | None:
 
 
 class _MarketPeriods:
-    """Market periods with a graded outcome on any coin, per signal.
+    """Graded outcomes on any coin, counted per signal and market period.
 
     Counting them reads every finished row (35 s on a 3 GB store), so it runs
     on a background thread and a request takes the last finished count. The
-    first pass covers the whole store. Later ones start at the oldest window
-    that was still open, because nothing before it can change.
+    first pass covers the whole store. Later ones start at the period of the
+    oldest window that was still open, because nothing before it can change.
     """
 
     REFRESH_SECONDS = 600
@@ -131,11 +131,11 @@ class _MarketPeriods:
         self._connect = connect
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
-        self._periods: dict[SignalKey, set[int]] | None = None
-        self._resume_ts: int | None = None
+        self._counts: dict[SignalKey, Counter[int]] | None = None
+        self._resume_period = 0
         self._due_at = 0.0
 
-    def latest(self) -> dict[SignalKey, set[int]] | None:
+    def latest(self) -> dict[SignalKey, Counter[int]] | None:
         """The last finished count, or None while the first pass is running."""
         started = None
         with self._lock:
@@ -145,11 +145,11 @@ class _MarketPeriods:
                     target=self._run, name="signal-market-periods", daemon=True
                 )
                 started.start()
-            first_pass = self._periods is None
+            first_pass = self._counts is None
         if started is not None and first_pass:
             started.join(self.FIRST_PASS_WAIT_SECONDS)
         with self._lock:
-            return self._periods
+            return self._counts
 
     def _run(self) -> None:
         wait = self.RETRY_SECONDS
@@ -163,16 +163,20 @@ class _MarketPeriods:
                 self._due_at = time.monotonic() + wait
 
     def refresh(self) -> None:
-        # Merged into a copy: a request may still be reading the last count.
-        periods = {key: set(seen) for key, seen in (self._periods or {}).items()}
+        # Copied, because a request may still be reading the last count. Without
+        # the periods read again below, or their outcomes would be added twice.
+        counts = {
+            key: Counter({p: n for p, n in seen.items() if p < self._resume_period})
+            for key, seen in (self._counts or {}).items()
+        }
         conn = self._connect()
         try:
             resume_ts = conn.execute(
                 "SELECT COALESCE("
                 "(SELECT MIN(started_ts) FROM signal_outcomes WHERE complete = 0), "
-                "(SELECT MAX(started_ts) FROM signal_outcomes WHERE complete = 1))"
+                "(SELECT MAX(started_ts) FROM signal_outcomes WHERE complete = 1), 0)"
             ).fetchone()[0]
-            start = self._resume_ts if self._resume_ts is not None else 0
+            start = self._resume_period * MARKET_PERIOD_SECONDS
             while True:
                 start = conn.execute(
                     "SELECT MIN(started_ts) FROM signal_outcomes "
@@ -183,20 +187,23 @@ class _MarketPeriods:
                     break
                 end = start + self.SLICE_SECONDS
                 for row in conn.execute(
-                    "SELECT DISTINCT primary_state, direction, read_label, "
-                    f"started_ts / {MARKET_PERIOD_SECONDS} AS period "
+                    "SELECT primary_state, direction, read_label, "
+                    f"started_ts / {MARKET_PERIOD_SECONDS} AS period, "
+                    "COUNT(*) AS graded "
                     "FROM signal_outcomes WHERE complete = 1 "
                     "AND outcome != 'interrupted' "
-                    "AND started_ts >= ? AND started_ts < ?",
+                    "AND started_ts >= ? AND started_ts < ? "
+                    "GROUP BY primary_state, direction, read_label, period",
                     (start, end),
                 ):
-                    periods.setdefault(_signal_key(row), set()).add(row["period"])
+                    signal = counts.setdefault(_signal_key(row), Counter())
+                    signal[row["period"]] += row["graded"]
                 start = end
         finally:
             conn.close()
         with self._lock:
-            self._periods = periods
-            self._resume_ts = resume_ts
+            self._counts = counts
+            self._resume_period = resume_ts // MARKET_PERIOD_SECONDS
 
 
 class SignalOutcomeStore:
@@ -895,35 +902,65 @@ class SignalOutcomeStore:
         )
         return cards
 
-    def scorecard(self, *, min_samples: int = 5) -> dict[str, Any]:
+    def _pending_after(self, now_ts: int | None) -> int:
+        """Open windows that started by this time are overdue, not pending.
+
+        The grader should have closed them already, so they finish interrupted.
+        """
+        return int(now_ts or time.time()) - self.horizon_seconds - self._gaps.seconds
+
+    def scorecard(
+        self, *, min_samples: int = 5, now_ts: int | None = None
+    ) -> dict[str, Any]:
+        """Every coin's signals: published rates, plus how much has been graded.
+
+        Loads publishable rows only. The list of signals and the graded counts
+        come from the background count, and are missing until its first pass
+        ends. Loading every finished row for them took 700 MB a request on a
+        store of a million, and 7 s with the whole file already cached.
+        """
+        rows: list[Any] = []
         conn = self._connect()
         try:
-            rows = conn.execute(
-                """
-                SELECT primary_state, direction, read_label, outcome,
-                       return_5m, return_15m, return_30m, return_60m,
-                       max_favorable_pct, max_adverse_pct, started_ts,
-                       methodology_version
-                FROM signal_outcomes
-                WHERE complete = 1 AND outcome != 'interrupted'
-                ORDER BY started_ts DESC
-                """
-            ).fetchall()
+            publishing = self.publication_enabled(conn)
+            controls_active = self.controls_active(conn)
+            if publishing:
+                # The unary plus keeps this on the methodology index. Without it
+                # SQLite walks every finished row to get them in order.
+                rows = conn.execute(
+                    """
+                    SELECT primary_state, direction, read_label, outcome,
+                           return_5m, return_15m, return_30m, return_60m,
+                           max_favorable_pct, max_adverse_pct, started_ts,
+                           methodology_version
+                    FROM signal_outcomes
+                    WHERE complete = 1 AND outcome != 'interrupted'
+                      AND methodology_version = ?
+                    ORDER BY +started_ts DESC
+                    """,
+                    (self.publishable_methodology,),
+                ).fetchall()
+            pending = conn.execute(
+                "SELECT COUNT(*) FROM signal_outcomes "
+                "WHERE complete = 0 AND started_ts > ?",
+                (self._pending_after(now_ts),),
+            ).fetchone()[0]
         finally:
             conn.close()
 
-        publishing = self.publication_enabled()
-        publishable = [
-            r
-            for r in rows
-            if publishing and r["methodology_version"] == self.publishable_methodology
-        ]
-        total = len(publishable)
-        total_wins = sum(1 for r in publishable if r["outcome"] == "followed_through")
-        periods = len(
-            {int(r["started_ts"]) // MARKET_PERIOD_SECONDS for r in publishable}
+        total = len(rows)
+        total_wins = sum(1 for r in rows if r["outcome"] == "followed_through")
+        starts = [int(r["started_ts"]) for r in rows]
+        gate_met = self._evidence_gate_met(rows)
+
+        cards = self._cards_from_rows(rows, min_samples, publishing=publishing)
+        listed = {(c["state"], c["direction"], c["label"]) for c in cards}
+        graded = self._market_periods.latest()
+        cards.extend(
+            self._learning_card(*key)
+            for key in sorted(graded or {})
+            if key not in listed
         )
-        gate_met = self._evidence_gate_met(publishable)
 
         return {
             "measurement_status": "measured" if (total and gate_met) else "learning",
@@ -937,13 +974,23 @@ class SignalOutcomeStore:
             "adverse_pct": self.adverse_pct,
             "horizon_minutes": int(self.horizon_seconds / 60),
             "publishable_methodology": self.publishable_methodology,
-            "research_only_rows_excluded": len(rows) - total,
-            "market_periods": periods,
-            "required_market_periods": EVIDENCE_GATE_MARKET_PERIODS,
-            "required_span_days": EVIDENCE_GATE_SPAN_DAYS,
-            "signal_types": self._cards_from_rows(
-                rows, min_samples, publishing=publishing
+            # The count can be a few minutes older than the rows just read.
+            "research_only_rows_excluded": (
+                None
+                if graded is None
+                else max(0, sum(sum(n.values()) for n in graded.values()) - total)
             ),
+            "market_periods": len({ts // MARKET_PERIOD_SECONDS for ts in starts}),
+            "required_market_periods": EVIDENCE_GATE_MARKET_PERIODS,
+            "span_days": (max(starts) - min(starts)) // 86400 if starts else 0,
+            "required_span_days": EVIDENCE_GATE_SPAN_DAYS,
+            "market_period_minutes": MARKET_PERIOD_SECONDS // 60,
+            "matched_controls_active": controls_active,
+            "market_wide_graded_periods": (
+                None if graded is None else len(set().union(*graded.values()))
+            ),
+            "pending_open_windows": pending,
+            "signal_types": cards,
         }
 
     def coin_scorecard(
@@ -956,7 +1003,6 @@ class SignalOutcomeStore:
         not. They show that collection is working. They are never evidence for
         a rate, which still comes from publishable rows only.
         """
-        now_ts = int(now_ts or time.time())
         conn = self._connect()
         try:
             # The unary plus keeps both reads on the (product_id, complete)
@@ -974,12 +1020,10 @@ class SignalOutcomeStore:
                 """,
                 (product_id,),
             ).fetchall()
-            # A window the grader should have closed by now is overdue, not
-            # pending: it finishes as interrupted.
             open_rows = conn.execute(
                 "SELECT primary_state, direction, read_label FROM signal_outcomes "
                 "WHERE product_id = ? AND complete = 0 AND +started_ts > ?",
-                (product_id, now_ts - self.horizon_seconds - self._gaps.seconds),
+                (product_id, self._pending_after(now_ts)),
             ).fetchall()
             publishing = self.publication_enabled(conn)
             controls_active = self.controls_active(conn)
@@ -1008,7 +1052,7 @@ class SignalOutcomeStore:
             card["market_wide_graded_periods"] = (
                 None
                 if market_periods is None
-                else len(own | market_periods.get(key, set()))
+                else len(own.union(market_periods.get(key, ())))
             )
         cards.sort(
             key=lambda c: (
