@@ -6,6 +6,7 @@ from decimal import Context, Decimal, ROUND_CEILING, ROUND_FLOOR
 
 MAX_DISTANCE = 0.08
 MAX_LARGE_RISK_USD = 120.0
+LARGE_DEFENSE_VALUE_USD = 1000.0
 
 # How far the sell limit rests under the stop trigger, so a fast candle can
 # still fill it. The less a coin trades, the more room it needs.
@@ -39,10 +40,19 @@ def stop_limit(stop, volume_24h_usd=None, step=None):
     return float(limit)
 
 
+def uses_dollar_cap(value, tier):
+    """The protection cap uses position value as well as the alert tier."""
+    return tier == "large" or value >= LARGE_DEFENSE_VALUE_USD
+
+
 def loss_ceiling(spot, qty, tier):
     """Furthest the stop may sit below spot, per coin."""
     room = spot * MAX_DISTANCE
-    return min(room, MAX_LARGE_RISK_USD / qty) if tier == "large" else room
+    return (
+        min(room, MAX_LARGE_RISK_USD / qty)
+        if uses_dollar_cap(qty * spot, tier)
+        else room
+    )
 
 
 def risk_capped(entry, spot):
@@ -84,8 +94,9 @@ def next_stop(entry, spot):
     qty = entry.get("quantity") or 0
     tier = entry.get("tier") or position_tier(qty * spot, entry.get("share_pct"))
     cap = price * Decimal(str(MAX_DISTANCE))
-    if tier == "large" and qty > 0:
-        cap = min(cap, Decimal(str(MAX_LARGE_RISK_USD)) / Decimal(str(qty)))
+    units = Decimal(str(qty))
+    if units > 0 and uses_dollar_cap(price * units, tier):
+        cap = min(cap, Decimal(str(MAX_LARGE_RISK_USD)) / units)
     step = entry.get("price_increment")
     tick = Decimal(str(step)) if step else Decimal(0)
     gap = max(tick, price * Decimal(str(LIMIT_BUFFER)))

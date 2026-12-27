@@ -25,6 +25,12 @@ describe("guardStop", () => {
     expect(guardStop(QNT)).toMatchObject({ state: "passed", level: 118.65, pair: { trigger: 114.87, limit: 114.41 } });
   });
 
+  it("honors the dollar cap on a holding above $1,000 in the medium alert tier", () => {
+    const guard = guardStop({ level: 696.38, price: 690, live: true, floor: 575.0986,
+      fastAtr: 12.20142857, slowAtr: 19.98625, units: 3.5, tier: "medium", step: "0.01" });
+    expect(guard.pair).toMatchObject({ trigger: 655.71, basis: "$120 loss cap" });
+  });
+
   // backend/tests/test_holding_defense.py holds next_stop to the same table.
   it.each([
     ["the ATR room under the price", {}, 114.87, 114.41, /2\.5x hourly ATR/],
