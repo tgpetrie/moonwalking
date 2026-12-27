@@ -27,9 +27,10 @@ small      anything smaller                  page only, except a stop hit (urgen
 
 Stop and trim alerts default to structural states from
 :mod:`holding_proximity`: one message per state change, never on a timer.
-The flat bands and repeats described here apply to ``MW_WATCH_PROXIMITY_MODE=
-legacy`` and, for sharp moves and volume, always. Three or more coins slipping
-inside 15 minutes fold into one digest message (:mod:`holding_digest`).
+:mod:`holding_breach` decides when a stop hit may message again. The flat bands
+and repeats described here apply to ``MW_WATCH_PROXIMITY_MODE=legacy`` and, for
+sharp moves and volume, always. Three or more coins slipping inside 15 minutes
+fold into one digest message (:mod:`holding_digest`).
 
 Not spammy: one alert per coin and event, then a cooldown (30 minutes by
 default). Inside the cooldown a second message goes out only if the event got
@@ -55,6 +56,7 @@ import holding_levels as levels
 import holding_defense
 import holding_feed as feed
 import holding_proximity as proximity
+import holding_breach as breach
 import holding_digest as digest
 import holding_alert_context as alert_context
 import context_enrichment as context
@@ -278,6 +280,7 @@ def evaluate(
             "deep_structure_floor": entry.get("deep_structure_floor"),
             "defense_peak": entry.get("defense_peak"),
             "hourly_atr": entry.get("hourly_atr"),
+            "price_increment": entry.get("price_increment"),
             "orders_known": entry.get("orders_known"),
             "stop_orders": entry.get("stop_orders"),
             "orders_as_of": entry.get("orders_as_of"),
@@ -307,20 +310,17 @@ def evaluate(
             lines = entry.get("proximity_lines")
             if observations is not None and lines:
                 observations.append(
-                    dict(symbol=symbol, price=price, lines=lines, tier=tier, base=base)
-                )
-            # A v2 breach follow-up is its own structural event.
-            if (
-                stop
-                and price <= stop
-                and entry.get("active_mode") == "v2"
-                and not entry.get("deep_structure_floor")
-                and entry.get("episode_signal") == "continuation"
-            ):
-                add(
-                    "stop_hit",
-                    2.0 + (stop - price) / stop * 100.0,
-                    episode_signal="continuation",
+                    dict(
+                        symbol=symbol,
+                        price=price,
+                        lines=lines,
+                        tier=tier,
+                        base=base,
+                        # The v2 breach follow-up asks to message like any breach.
+                        followup=entry.get("active_mode") == "v2"
+                        and not entry.get("deep_structure_floor")
+                        and entry.get("episode_signal") == "continuation",
+                    )
                 )
         elif stop and price <= stop:
             signal = (
@@ -423,6 +423,7 @@ def transition_events(
                 "severity": round(severity, 4),
                 "urgent": is_urgent(kind, base["tier"]),
                 "transition": True,
+                "breach": move.get("breach"),
                 "state_from": move["from"],
                 "state_to": move["to"],
             }
@@ -526,6 +527,11 @@ def format_message(
         "<i>Sell-level formula, not proven to predict. Alert only: no orders placed.</i>",
     ]
     return "\n".join(lines)
+
+
+def plain_message(event: dict[str, Any]) -> str:
+    """The alert alone, for when bad data breaks :func:`format_message`."""
+    return html.escape(f"{_headline(event)} · ${hb.fmt_price(event['price'])}")
 
 
 def optional(scope, action, default=None):
@@ -633,7 +639,7 @@ def deliver(events, *, store, sender, now, market=None):
         for event in events:
             symbol, kind = event["symbol"], event["kind"]
             signal = event.get("episode_signal")
-            escalation = signal == "continuation"
+            escalation = signal == "continuation" or event.get("breach") == "deeper"
             last = optional("cooldown read", lambda: store.last_alert(symbol, kind))
             for prior, t, *_ in reversed(recent):
                 if prior["symbol"] == symbol and prior["kind"] == kind:
@@ -646,7 +652,8 @@ def deliver(events, *, store, sender, now, market=None):
                 and event.get("transition")
             )
             if (
-                not defense_crossing
+                not event.get("breach")  # holding_breach has already decided
+                and not defense_crossing
                 and not signal
                 and last
                 and now - last["ts"] < cooldown_seconds()
@@ -675,18 +682,20 @@ def deliver(events, *, store, sender, now, market=None):
         for index, (event, escalation) in enumerate(queue):
             symbol, kind = event["symbol"], event["kind"]
             held_back = index in held
-            text = format_message(
-                event,
-                escalation=escalation,
-                context_lines=(
-                    None
-                    if held_back
-                    else optional(
-                        "alert context",
-                        lambda: alert_context.lines(store, event, market, now),
-                    )
-                ),
+            context_lines = (
+                None
+                if held_back
+                else optional(
+                    "alert context",
+                    lambda: alert_context.lines(store, event, market, now),
+                )
             )
+            text = optional(
+                "message layout",
+                lambda: format_message(
+                    event, escalation=escalation, context_lines=context_lines
+                ),
+            ) or plain_message(event)
             receipt = None
             bundle = (
                 digest_id
@@ -702,7 +711,9 @@ def deliver(events, *, store, sender, now, market=None):
             elif not sender.configured():
                 delivery = "skipped:not_configured"
             elif not (
-                event.get("deep_structure_floor") and kind in ("near_stop", "stop_hit")
+                event.get("deep_structure_floor")
+                and kind in ("near_stop", "stop_hit")
+                and event.get("breach") != "deeper"  # a slide can send many
             ) and at_cap(store, event["urgent"], now):
                 delivery = (
                     "skipped:urgent_hourly_cap"
@@ -742,6 +753,8 @@ def deliver(events, *, store, sender, now, market=None):
                     feed.warn("telegram", exc)
                     delivery = "failed:transport"
                 recent.pop()
+            if event.get("breach"):
+                breach.settle(store, event, delivery, now)
             item = (event, now, delivery, receipt, bundle, escalation, text)
             recent.append(item)
             store.pending_alerts.append(item)
@@ -759,9 +772,11 @@ def deliver(events, *, store, sender, now, market=None):
 
 
 class HoldingsWatcher:
-    """Keeps the price tape between ticks."""
+    """Keeps the price tape between ticks, and the last levels read: a locked or
+    full database must not end the watch."""
 
     def __init__(self) -> None:
+        self.latest: dict[str, Any] | None = None
         self.tape = PriceTape()
         # BTC and ETH for the dip digest's market read; an hour plus slack.
         self.market = PriceTape(keep_seconds=3900)
@@ -779,7 +794,7 @@ class HoldingsWatcher:
     ) -> dict[str, Any]:
 
         raw_prices = dict(prices or {})
-        latest = store.latest()
+        latest = self.latest = optional("snapshot read", store.latest, self.latest)
         if not latest or not latest["entries"]:
             return {
                 "skipped": (
@@ -826,10 +841,15 @@ class HoldingsWatcher:
             ),
             (entries, volume_ratios),
         )
+        rows = optional(
+            "protective stops",
+            lambda: holding_defense.watch_rows(store, latest["id"], entries, prices),
+        )
+        if rows is None:
+            rows = holding_defense.remembered_rows(store, entries)
         observations: list[dict[str, Any]] = []
-        entries = holding_defense.watch_rows(store, latest["id"], entries, prices)
         events = evaluate(
-            entries,
+            rows,
             prices,
             tape=self.tape,
             now=now,
@@ -843,6 +863,12 @@ class HoldingsWatcher:
                 lambda: proximity.update(store, observations, now),
                 [],
             )
+            # If the gate fails, its input still alerts under the older rules.
+            moves = optional(
+                "stop breach gate",
+                lambda: breach.gate(store, observations, moves, now),
+                moves,
+            )
             events = sort_events(events + transition_events(moves, observations))
         sent = deliver(
             events,
@@ -851,6 +877,7 @@ class HoldingsWatcher:
             now=now,
             market=digest.market_context(self.market, now),
         )
+        optional("stop breach state", lambda: breach.save(store))
         return {"events": len(events), "recorded": sent}
 
 

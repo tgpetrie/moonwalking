@@ -29,6 +29,12 @@ def _market_movers_off(monkeypatch):
     monkeypatch.setenv("MW_MARKET_MOVERS_ENABLED", "0")
 
 
+@pytest.fixture(autouse=True)
+def _disk_watch_off(monkeypatch):
+    """Nor does it warn the real chat about the developer's own disk."""
+    monkeypatch.setenv("MW_DISK_WATCH_ENABLED", "0")
+
+
 @pytest.fixture
 def macro_scan_state(monkeypatch):
     import app as backend_app

@@ -137,6 +137,7 @@ def test_a_slow_brief_never_pauses_the_watch(monkeypatch):
     monkeypatch.setattr(backend_app, "_holdings_brief_cycle", cycle)
     monkeypatch.setattr(backend_app, "_holdings_watch_tick", tick)
     monkeypatch.setattr(holdings_brief, "next_run_ts", lambda now, interval: 0)
+    monkeypatch.setattr(backend_app, "_holdings_levels_recent", lambda: False)
     monkeypatch.setenv("MW_HOLDINGS_WATCH_ENABLED", "1")
     try:
         backend_app._holdings_brief_loop(Loop())

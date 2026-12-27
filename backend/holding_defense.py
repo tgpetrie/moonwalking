@@ -145,7 +145,7 @@ def watch_rows(store, snapshot_id, entries, prices):
             != snapshot_id
         ):
             return []
-        return [
+        rows = [
             advance(
                 db,
                 e,
@@ -157,3 +157,13 @@ def watch_rows(store, snapshot_id, entries, prices):
             )
             for e in entries
         ]
+        stops = db.execute("SELECT * FROM holding_defense_state").fetchall()
+    store._defense_stops = {r["symbol"]: r for r in stops}
+    return rows
+
+
+def remembered_rows(store, entries):
+    """:func:`watch_rows` from the last good tick's stops, for a tick that cannot
+    use the database. A coin without one keeps the stop its brief saved."""
+    stops = getattr(store, "_defense_stops", {})
+    return [project(e, stops.get(e["symbol"])) for e in entries]

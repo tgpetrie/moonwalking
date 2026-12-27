@@ -354,8 +354,15 @@ def test_volume_is_in_dollars_from_either_coinbase_field():
     assert volume({"approximate_quote_24h_volume": ""}, price) is None
 
 
-def test_failed_orders_leave_balances_up_and_protection_unknown():
-    error = portfolio_module.CoinbaseRequestError("Coinbase did not respond in time.")
+@pytest.mark.parametrize(
+    "error",
+    [
+        portfolio_module.CoinbaseRequestError("Coinbase did not respond in time."),
+        TimeoutError(),
+        ValueError("unexpected reply"),
+    ],
+)
+def test_failed_orders_leave_balances_up_and_protection_unknown(error):
     snapshot, btc = _btc(OrdersClient(error=error))
     assert snapshot["status"] == "live"
     assert btc["market_value_usd"] == 300.0

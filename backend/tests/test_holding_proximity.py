@@ -326,7 +326,7 @@ def test_stop_hit_is_sent_on_the_first_tick(store):
     tick(1000, AMP_STOP * 0.998)
     assert len(sender.sent) == 1 and "at or below its stop" in sender.sent[0]
     for t in range(1008, 1008 + 3 * 3600, 60):
-        tick(t, AMP_STOP * 0.990)  # deeper, hours later: still one stop message
+        tick(t, AMP_STOP * 0.995)  # hours later, less than one ATR lower
     assert len(sender.sent) == 1
 
 

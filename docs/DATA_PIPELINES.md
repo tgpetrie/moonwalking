@@ -42,9 +42,17 @@ The board is **read-only** from the browser’s perspective: no writes from the 
 
 ```json
 {
-  "status": "ok"
+  "status": "ok",
+  "uptime_seconds": 86400.0,
+  "errors_5xx": 0,
+  "disk_free_gb": 42.12
 }
 ```
+
+`disk_free_gb` is the free space on the disk that holds the databases (1 GB = 10^9
+bytes), or `null` if it cannot be read. `status` stays `ok` when space is low, so that
+alone never fails a deploy check. See "Low disk space" in
+[deploy/homeserver/README.md](../deploy/homeserver/README.md).
 
 Used only for smoke tests and basic monitoring.
 
