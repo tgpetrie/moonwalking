@@ -255,6 +255,75 @@ def test_a_coin_that_only_trades_against_usdc_is_priced(desk):
     }
 
 
+def test_a_halted_usd_pair_does_not_halt_a_coin_that_trades_against_usdc(
+    desk, monkeypatch
+):
+    now = time.time()
+    before = {"ZEC": 610.0, "QNT": 117.87, "SOL": 142.5}
+    halted = {f"{s}-USD": ("offline", now) for s in before}
+    monkeypatch.setattr(holding_feed, "statuses", halted)
+    # ZEC still trades against USDC, and has fallen under its stop at 549. The
+    # product list has not caught up with SOL's halt, so its price is not used.
+    desk.coinbase.rows = [
+        _row("ZEC-USD", 610.0, status="offline"),
+        _row("ZEC-USDC", 540.0),
+        _row("QNT-USD", 117.87, status="offline"),
+        _row("SOL-USD", 142.5),
+        _row("SOL-USDC", 142.5),
+    ]
+
+    def seen():
+        rows, _ = desk.page()
+        return {s: (rows[s]["feed_state"], rows[s]["price"]) for s in before}
+
+    # The last prices before the halt are recent, but nothing trades at them.
+    desk.shared_round(30, before)
+    stopped = {s: ("PAIR_HALTED", p) for s, p in before.items()}
+    assert seen() == stopped
+
+    backend_app._refresh_held_prices(now)
+    assert seen() == {**stopped, "ZEC": ("LIVE", 540.0)}
+    # So the watch sends ZEC's stop alert, and calls only the others halted.
+    holdings_watch.HoldingsWatcher().tick(
+        store=desk.store,
+        sender=Mock(configured=Mock(return_value=False)),
+        prices=backend_app._live_price_map(),
+        prices_ts=now - 30,
+        now=now,
+    )
+    sent = {(a["symbol"], a["kind"]) for a in desk.store.recent_alerts()}
+    assert sent == {
+        ("ZEC", "stop_hit"),
+        ("QNT", "pair_halted"),
+        ("SOL", "pair_halted"),
+    }
+
+
+def test_a_halt_counts_only_against_the_pair_a_price_came_from(monkeypatch):
+    monkeypatch.setattr(holding_feed, "statuses", {"ZEC-USD": ("offline", 1000)})
+
+    def seen(now, *shared):
+        prices, ts = shared or ({}, None)
+        rows, live = holding_feed.merge([{"symbol": "ZEC"}], prices, ts, now)
+        return rows[0]["product_status"], live.get("ZEC")
+
+    holding_feed.remember({"ZEC": 610.0}, 990)
+    assert seen(1000) == ("offline", 610.0)
+    holding_feed.remember({"ZEC": 609.0}, 1010, {"ZEC": "ZEC-USDC"})
+    assert seen(1011) == (None, 609.0)
+    # The shared round only prices USD pairs.
+    assert seen(1013, {"ZEC": 610.0}, 1012) == ("offline", 610.0)
+    # Once that price is old, all that is known is that the USD pair is halted.
+    assert seen(1071) == ("offline", None)
+    # The USDC pair can be halted as well.
+    holding_feed.statuses["ZEC-USDC"] = ("offline", 1012)
+    assert seen(1013) == ("offline", 609.0)
+    # The USD pair trades again, and its next price brings its own status back.
+    holding_feed.statuses["ZEC-USD"] = ("online", 1020)
+    holding_feed.remember({"ZEC": 611.0}, 1021)
+    assert seen(1022) == ("online", 611.0)
+
+
 def test_a_failed_request_keeps_the_last_prices_and_asks_again(desk):
     now = time.time()
     desk.shared_round(600, {})
@@ -305,8 +374,8 @@ def test_a_round_that_took_minutes_does_not_replace_a_newer_price():
     holding_feed.remember({"QNT": 118.0}, now - 5)
     # The shared round was asked for long before that, and answers only now.
     holding_feed.remember({"QNT": 117.0, "SOL": 142.5}, now - 200)
-    assert holding_feed.newest("QNT", {}, None, now) == (118.0, now - 5)
-    assert holding_feed.newest("SOL", {}, None, now) == (142.5, now - 200)
+    assert holding_feed.newest("QNT", {}, None, now)[:2] == (118.0, now - 5)
+    assert holding_feed.newest("SOL", {}, None, now)[:2] == (142.5, now - 200)
 
 
 def test_a_clock_that_is_set_back_does_not_freeze_prices(monkeypatch):
@@ -342,8 +411,9 @@ def test_each_shared_round_is_remembered(monkeypatch):
     monkeypatch.setattr(backend_app, "get_coinbase_prices", lambda: {"SOL": 142.5})
     before = time.time()
     assert backend_app.get_current_prices() == {"SOL": 142.5}
-    price, stamp = holding_feed.spot["SOL"]
+    price, stamp, product = holding_feed.spot["SOL"]
     assert price == 142.5 and before <= stamp <= time.time()
+    assert product == "SOL-USD"
 
 
 def test_the_order_preview_and_the_watch_use_the_same_price(desk):

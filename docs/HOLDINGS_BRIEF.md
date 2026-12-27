@@ -357,7 +357,7 @@ whichever request got it.
 | `LIVE` | This coin's own newest price is at most 60 seconds old |
 | `STALE_FEED` | It is older. Distances are hidden until it recovers |
 | `NO_MARKET` | Coinbase has no open USD or USDC pair for it (often delisted dust). Asked about once a minute; it never makes other coins or the feed stale |
-| `PAIR_HALTED` | Coinbase's status feed says trading is halted |
+| `PAIR_HALTED` | Coinbase's status feed says its USD pair is halted, and there is no live price from its USDC pair. An order on a halted pair is always refused |
 
 The page header has a clock for each: **Prices** (the held coins' newest live
 price), **Balances** (the last Coinbase sync; the page re-reads it every 10

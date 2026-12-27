@@ -352,6 +352,48 @@ def test_a_halted_pair_is_refused(desk, monkeypatch):
     refused(preview(desk), 409, "market_halted")
 
 
+def _only_usdc_trades(monkeypatch, price):
+    """BTC-USD is halted, and the app has a live price from BTC-USDC."""
+    import holding_feed
+
+    now = time.time()
+    monkeypatch.setitem(holding_feed.statuses, "BTC-USD", ("offline", now))
+    backend_app.last_current_prices["data"] = {"ETH-USD": 1.0}
+    holding_feed.remember({"BTC": price}, now, {"BTC": "BTC-USDC"})
+
+
+def test_a_live_usdc_price_does_not_open_a_halted_usd_pair(desk, monkeypatch):
+    ready = signed_off(desk)
+    desk.posts.clear()
+    _only_usdc_trades(monkeypatch, 100.0)
+    # Coinbase's product list has not caught up: it still calls BTC-USD open.
+    refused(preview(desk), 409, "market_halted")
+    refused(preview(desk, product_id="BTC-USD"), 409, "market_halted")
+    refused(desk.http.post(SUBMIT, json=ready), 409, "market_halted")
+    assert desk.posts == []
+    # The pair that trades takes the order.
+    answer = preview(desk, product_id="BTC-USDC").get_json()
+    assert answer["product_id"] == "BTC-USDC"
+    desk.listed["BTC-USD"] = desk.product(trading_disabled=True)
+    assert preview(desk).get_json()["product_id"] == "BTC-USDC"
+
+
+def test_a_usdc_order_is_checked_against_the_live_usdc_price(desk, monkeypatch):
+    # The bid is still 100, but trades print under the stop at 90.
+    _only_usdc_trades(monkeypatch, 88.0)
+    answer = preview(desk, product_id="BTC-USDC")
+    refused(answer, 422, "invalid_stop_price")
+    assert "Stop already breached" in answer.get_json()["error"]
+
+
+def test_a_halted_usdc_pair_is_refused_too(desk, monkeypatch):
+    import holding_feed
+
+    monkeypatch.setitem(holding_feed.statuses, "BTC-USDC", ("offline", time.time()))
+    refused(preview(desk, product_id="BTC-USDC"), 409, "market_halted")
+    assert preview(desk).status_code == 200  # BTC-USD still trades
+
+
 @pytest.mark.parametrize(
     "body,code",
     [
@@ -667,6 +709,8 @@ def test_a_blocked_retry_still_says_the_first_order_may_exist(
 
 
 def test_a_halted_usd_pair_does_not_block_an_open_usdc_book(desk, monkeypatch):
+    # BTC-USD last traded under the stop, but nothing trades at that price now.
+    backend_app.last_current_prices["data"] = {"BTC-USD": 88.0}
     _halted(desk, monkeypatch)
     desk.listed["BTC-USD"] = desk.product(status="offline")
     ready = signed_off(desk)

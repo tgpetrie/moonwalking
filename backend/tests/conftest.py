@@ -25,9 +25,9 @@ def _held_prices_start_empty(monkeypatch):
 
     remember = holding_feed.remember
 
-    def from_this_test(prices, ts):
+    def from_this_test(*args):
         if threading.current_thread() is threading.main_thread():
-            remember(prices, ts)
+            remember(*args)
 
     monkeypatch.setenv("MW_HELD_PRICE_REFRESH_ENABLED", "0")
     monkeypatch.setattr(holding_feed, "remember", from_this_test)

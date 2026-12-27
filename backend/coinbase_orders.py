@@ -179,7 +179,7 @@ def _order_client() -> CoinbaseOrderClient:
 # app.py owns the live price feed and the intel cache. Until it calls
 # configure(), there is no live price and every order is refused.
 
-_live_price: Callable[[str], dict[str, Any]] | None = None
+_live_price: Callable[[str, str | None], dict[str, Any]] | None = None
 _forget_intel: Callable[[Any], None] | None = None
 
 
@@ -329,21 +329,21 @@ def _stale(message: str) -> OrderError:
 def _require_app_price(symbol: str, product_id: str | None = None) -> Decimal | None:
     """The app's own live price, by the rule behind its stop alerts.
 
-    The feed follows USD pairs only. A coin it does not carry, or whose USD pair
-    is halted, may pass only for a USDC book, where the Coinbase quote below is
-    then the live price, and this returns None. ``product_id`` is None until the
-    book is chosen.
+    A halted book is refused, whatever the coin's other one does. A coin that has
+    no live price because the feed does not carry it, or its USD pair is halted,
+    may pass only for a USDC book, where the Coinbase quote below is then the live
+    price, and this returns None. ``product_id`` is None until the book is chosen.
     """
-    quote = _live_price(symbol) if _live_price else {}
+    quote = _live_price(symbol, product_id) if _live_price else {}
     state = str(quote.get("state") or "")
     if state == "LIVE":
         return _positive(quote.get("price"))
-    if state in ("UNTRACKED", "PAIR_HALTED") and (
-        product_id is None or product_id.endswith("-USDC")
-    ):
-        return None
     if state == "PAIR_HALTED":
-        raise OrderError("market_halted", f"{symbol} is not trading right now.", 409)
+        raise OrderError(
+            "market_halted", f"{product_id} is not trading right now.", 409
+        )
+    if state == "UNTRACKED" and (product_id is None or product_id.endswith("-USDC")):
+        return None
     raise _stale(f"The live {symbol} price is stale. Wait for a fresh price.")
 
 

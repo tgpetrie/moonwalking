@@ -18414,12 +18414,13 @@ def _refresh_held_prices(now=None):
     )
     if answer is None:
         raise ConnectionError("no answer from market/products")
-    prices = {}
+    prices, used = {}, {}
     for symbol, pair in pairs.items():
-        found = [answer[p]["price"] for p in pair if answer.get(p, {}).get("price")]
+        found = [p for p in pair if answer.get(p, {}).get("price")]
         if found:
-            prices[symbol] = found[0]
-    holding_feed.remember(prices, now)
+            used[symbol] = found[0]
+            prices[symbol] = answer[found[0]]["price"]
+    holding_feed.remember(prices, now, used)
     holding_feed.without_market(set(pairs) - set(prices), now)
 
 
@@ -18470,22 +18471,26 @@ def _live_price_map():
     return out
 
 
-def _order_live_price(symbol):
+def _order_live_price(symbol, product_id=None):
     """Whether the live feed has a trusted price for ``symbol`` right now.
 
     Uses the holdings watch's own rule: a price older than 60 s is stale and a
-    pair that is not online is halted. UNTRACKED means the feed itself is
-    fresh but does not carry this coin.
+    pair that is not online is halted. PAIR_HALTED is about ``product_id``, the
+    pair an order is for: a live price from the coin's other pair does not open
+    it. UNTRACKED means the feed has no live price for the coin and will not get
+    one soon: it does not carry the coin, or the coin's USD pair is halted.
     """
     import holdings_watch
     from portfolio_risk import timestamp
 
+    if holdings_watch.feed.halted(product_id):
+        return {"state": "PAIR_HALTED"}
     now = time.time()
     as_of = timestamp(last_current_prices.get("timestamp"))
     prices = _live_price_map()
     entries, live = holdings_watch.feed.merge([{"symbol": symbol}], prices, as_of, now)
     if entries[0]["product_status"] not in (None, "", "online"):
-        return {"state": "PAIR_HALTED"}
+        return {"state": "UNTRACKED"}
     price = live.get(symbol)
     if price and math.isfinite(price) and price > 0:
         return {"state": "LIVE", "price": price}
@@ -18545,7 +18550,7 @@ def _holdings_brief_rows():
         if holding.get("is_cash"):
             continue
         symbol = str(holding.get("symbol") or "").upper().split("-")[0]
-        price, priced_at = holding_feed.newest(symbol, prices, prices_ts, now)
+        price, priced_at, _ = holding_feed.newest(symbol, prices, prices_ts, now)
         if not price or (symbol not in prices and now - priced_at > 60):
             # The feed no longer has this coin, so go by the balances. They have
             # no price for it either once it is delisted.
