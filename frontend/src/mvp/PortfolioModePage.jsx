@@ -21,7 +21,7 @@ import {
 } from "./portfolioSignals.js";
 import { consistentProximityState, portfolioRiskSummary } from "./portfolioRisk.js";
 import { dateTime, money, percent, signClass, unitPrice } from "./portfolioFormat.js";
-import { MATERIAL_USD, marketTrend, stopRollup } from "./postureResolver.js";
+import { MATERIAL_USD, knownCosts, marketTrend, stopRollup } from "./postureResolver.js";
 import OrderPreviewModal from "./OrderPreviewModal.jsx";
 import PortfolioTriage from "./PortfolioTriage.jsx";
 import StopSweepModal from "./StopSweepModal.jsx";
@@ -817,7 +817,7 @@ export default function PortfolioModePage({ owner }) {
         onSetStops={(symbols) => setSweep({ symbols })} focusedSymbol={focusedSymbol} />
       {order && <OrderPreviewModal holding={positionWithPlan(orderRow, order.plan)} initialIntent={order.intent} initialTier={order.tier}
         onClose={() => setOrder(null)} onPlaced={() => load({ force: true })} />}
-      {sweep && <StopSweepModal owner={owner} symbols={sweep.symbols} onClose={() => setSweep(null)} onPlaced={() => load({ force: true })} />}
+      {sweep && <StopSweepModal owner={owner} symbols={sweep.symbols} costs={knownCosts(displayedHoldings)} onClose={() => setSweep(null)} onPlaced={() => load({ force: true })} />}
       <CleanZoneRadar />
       <details className="desk-more"><summary>Portfolio metrics, cost basis &amp; open orders</summary>
       <PortfolioPulseBar holdings={displayedHoldings} summary={summary} total={portfolioTotal} marketContext={marketContext} />

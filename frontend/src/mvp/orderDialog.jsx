@@ -25,6 +25,15 @@ export function cash(value) {
   return number.gt(0) && number.lt(0.01) ? "Under $0.01" : `$${exact(number.toFixed(2), 2)}`;
 }
 
+export function Notice({ tone = "caution", title, children, ...rest }) {
+  return (
+    <section className="order-preview__notice" data-tone={tone} role={tone === "danger" ? "alert" : undefined} {...rest}>
+      {title ? <strong>{title}</strong> : null}
+      {children}
+    </section>
+  );
+}
+
 /** Whole seconds until `deadline`, or null without one. Read from the clock, so a throttled tab is never wrong. */
 export function useSecondsLeft(deadline) {
   const [, tick] = useState(0);

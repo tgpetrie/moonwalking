@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Picker, cash, note, price, useDialogKeys, useSecondsLeft } from "./orderDialog.jsx";
+import { Notice, note, price, useDialogKeys, useSecondsLeft } from "./orderDialog.jsx";
 import { dateTime } from "./portfolioFormat.js";
-import { haltStops, planStops, startStops, stopsStatus } from "./stopSweepClient.js";
-import { TIERS, TIER_OPTIONS, saveTier, savedTier, tierInfo, tierLabel } from "./stopTiers.js";
+import { useMovingStops } from "./RestingStops.jsx";
+import StopPlan from "./StopPlan.jsx";
+import { backShare, feeOf, hitShare, kept, stepAt, tooClose, withSteps } from "./stopScale.js";
+import { HISTORY_COINS, haltStops, planStops, startStops, stopHistories, stopsStatus } from "./stopSweepClient.js";
+import { savePlace, savedPlace, tierLabel } from "./stopTiers.js";
 import "../styles/order-preview.css";
 import "../styles/stop-sweep.css";
 
@@ -104,13 +107,37 @@ function useSweep(onPlaced) {
   return { view, check, start, halt };
 }
 
-function Notice({ tone = "caution", title, children, ...rest }) {
-  return (
-    <section className="order-preview__notice" data-tone={tone} role={tone === "danger" ? "alert" : undefined} {...rest}>
-      {title ? <strong>{title}</strong> : null}
-      {children}
-    </section>
-  );
+/**
+ * What past prices say about each coin: { symbol: history }. A few coins at a
+ * time, the biggest first, because the server has to fetch them.
+ */
+function useHistories(plan, symbols) {
+  const [histories, setHistories] = useState({});
+  const now = useRef({});
+  now.current = { histories, symbols };
+  const planId = plan?.plan_id;
+  useEffect(() => {
+    if (!planId) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const add = (more) => { if (!signal.aborted) setHistories((all) => ({ ...all, ...more })); };
+    (async () => {
+      const missing = now.current.symbols.filter((symbol) => !now.current.histories[symbol]?.available);
+      // One that failed for an earlier plan is being read again.
+      add(Object.fromEntries(missing.map((symbol) => [symbol, undefined])));
+      while (missing.length && !signal.aborted) {
+        const next = missing.splice(0, HISTORY_COINS);
+        try {
+          add((await stopHistories(next, { signal })).coins);
+        } catch {
+          const reason = "Past prices did not load.";
+          add(Object.fromEntries([...next, ...missing.splice(0)].map((symbol) => [symbol, { available: false, reason }])));
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, [planId]);
+  return histories;
 }
 
 function LastRun({ run }) {
@@ -122,104 +149,6 @@ function LastRun({ run }) {
       {left.length ? <ul>{left.map((coin) => <li key={coin.symbol}>{coin.symbol}: {coin.error || STATUS[coin.status]}</li>)}</ul> : null}
     </Notice>
   );
-}
-
-/** One coin: whether it gets a stop, at which tier, and exactly where. */
-function PlanRow({ row, disabled, onTick, onTier }) {
-  const { coin, tier, level, on } = row;
-  const { symbol, tiers } = coin;
-  // The saved stop is already near the price, so Normal leaves less room than it usually does.
-  const near = level && ["normal", "aggressive"].includes(tier) && level.stop_price === tiers.very_aggressive?.stop_price;
-  const roomier = near && tiers.conservative && tiers.conservative.stop_price !== level.stop_price;
-  return (
-    <li data-off={!on || undefined}>
-      <label className="stop-sweep__pick">
-        <input type="checkbox" aria-label={`Set a stop on ${symbol}`} checked={on} disabled={disabled || !level} onChange={(event) => onTick(event.target.checked)} />
-      </label>
-      <p className="stop-sweep__coin"><b>{symbol}</b> {cash(coin.value_usd)}</p>
-      <select aria-label={`${symbol} tier`} value={tier} disabled={disabled} onChange={(event) => onTier(event.target.value)}>
-        {TIERS.map(({ key, label }) => (
-          <option key={key} value={key} disabled={!tiers[key]}>{label}{tiers[key] ? ` ${tiers[key].distance_pct.toFixed(1)}%` : ""}</option>
-        ))}
-      </select>
-      <div className="stop-sweep__level">
-        {level ? <>
-          <p><b>Stop {price(level.stop_price)}</b> · limit {price(level.limit_price)}</p>
-          <p>{[
-            `${level.distance_pct.toFixed(2)}% under ${price(coin.price)}`, `${cash(level.risk_usd)} at risk`,
-            coin.protects_pct < 99.5 && `covers ${coin.protects_pct}% of your ${symbol}, the rest is in other Coinbase orders`,
-          ].filter(Boolean).join(" · ")}</p>
-          {level.too_close ? <p data-tone="caution">This close to the price it could sell right away. Tick it only if you want that, or pick a wider tier.</p>
-            : near ? <p data-tone="caution">As close as Very aggressive on this coin, so an ordinary dip could hit it.{roomier ? " Conservative gives it more room." : ""}</p> : null}
-        </> : <p>No {tierLabel(tier)} stop fits under this price. Pick another tier.</p>}
-      </div>
-    </li>
-  );
-}
-
-const QUIET = new Set(["already_covered", "size_too_small", "stablecoin"]);
-
-/** The coins that get no stop. Those that may need the owner come first. */
-function LeftOut({ coins }) {
-  if (!coins.length) return null;
-  const by = (code) => coins.filter((coin) => coin.skip.code === code);
-  const names = (list) => list.map((coin) => coin.symbol).join(", ");
-  const covered = by("already_covered");
-  const small = by("size_too_small");
-  const stable = by("stablecoin");
-  return (
-    <section className="stop-sweep__left" aria-label="Left out">
-      <h3>Left out</h3>
-      <ul>
-        {coins.filter((coin) => !QUIET.has(coin.skip.code)).map((coin) => (
-          <li key={coin.symbol}><b>{coin.symbol}</b>{coin.value_usd === null ? "" : ` ${cash(coin.value_usd)}`}: {coin.skip.error}</li>
-        ))}
-        {covered.length ? <li>Already protected, and left as they are: {covered.map((coin) => `${coin.symbol} (stop ${price(coin.resting_stop)})`).join(", ")}</li> : null}
-        {stable.length ? <li>Stablecoins need no stop: {names(stable)}</li> : null}
-        {small.length ? <li>Too small for a Coinbase order: {small.length > 6 ? `${small.length} coins` : names(small)}</li> : null}
-      </ul>
-    </section>
-  );
-}
-
-function Plan({ view, coins, rows, tier, onTier, onOwnTier, onTicks }) {
-  const { plan, why, last } = view;
-  const busy = view.kind === "starting";
-  const info = tierInfo(tier);
-  const chosen = rows.filter((row) => row.on);
-  return <>
-    {why ? <Notice role="status"><p>{why}</p></Notice> : null}
-    {plan.placing.allowed ? null : (
-      <Notice title="You can look, but not place yet" role="status">
-        <p>{plan.placing.error} These are the stops it would set.</p>
-      </Notice>
-    )}
-    {plan.levels_stale ? <Notice><p>BHABIT&apos;s levels are overdue for an update, so these stops may be off.</p></Notice> : null}
-    <LastRun run={last} />
-    <section className="stop-sweep__tier" aria-label="How close to the price">
-      <Picker label="Stop tier" options={TIER_OPTIONS} value={tier} disabled={busy} onChange={onTier} />
-      <p className="order-preview__message">{info.note} In past prices, about {info.hit} of these stops were hit within 8 hours. Your pick is remembered.</p>
-    </section>
-    {rows.length ? (
-      <section aria-label="Stops to set">
-        <header className="stop-sweep__sum">
-          <p role="status">{chosen.length
-            ? <><b>{chosen.length} of {rows.length} coin{rows.length === 1 ? "" : "s"}</b> · about {cash(chosen.reduce((sum, row) => sum + row.level.risk_usd, 0))} less than now if every stop is hit</>
-            : "No coins ticked"}</p>
-          <button type="button" className="mw-button mw-button--ghost mw-button--sm" disabled={busy}
-            onClick={() => onTicks(chosen.length ? Object.fromEntries(rows.map((row) => [row.coin.symbol, false])) : {})}>{chosen.length ? "Untick all" : "Tick all"}</button>
-        </header>
-        <ul className="stop-sweep__list">
-          {rows.map((row) => (
-            <PlanRow key={row.coin.symbol} row={row} disabled={busy}
-              onTick={(on) => onTicks((all) => ({ ...all, [row.coin.symbol]: on }))} onTier={(key) => onOwnTier(row.coin.symbol, key)} />
-          ))}
-        </ul>
-        <p className="order-preview__message">A stop stays where it is put. It does not follow the price up.</p>
-      </section>
-    ) : <p className="order-preview__message" role="status">None of these coins needs or can take a stop right now.</p>}
-    <LeftOut coins={coins.filter((coin) => coin.skip)} />
-  </>;
 }
 
 const STATUS = { waiting: "Waiting", placing: "Placing…", placed: "Placed", failed: "Not placed", unknown: "Not confirmed", not_sent: "Not sent" };
@@ -241,11 +170,13 @@ function Run({ run, offline }) {
     <ul className="stop-sweep__list">
       {run.coins.map((coin) => (
         <li key={coin.symbol} data-status={coin.status}>
-          <p className="stop-sweep__coin"><b>{coin.symbol}</b> {tierLabel(coin.tier)}</p>
+          <p className="stop-sweep__coin"><b>{coin.symbol}</b> {coin.tier ? tierLabel(coin.tier) : ""}</p>
           <span className="stop-sweep__status" data-tone={TONE[coin.status]}>{STATUS[coin.status]}</span>
           <div className="stop-sweep__level">
             <p><b>Stop {price(coin.stop_price)}</b> · limit {price(coin.limit_price)}</p>
             {coin.error ? <p>{coin.error}</p> : null}
+            {coin.following ? <p>Moves up as {coin.symbol} rises.</p> : null}
+            {coin.following === false ? <p data-tone="caution">It rests on Coinbase, but does not move up. Open this window again to switch that on.</p> : null}
             {(coin.warnings || []).map((code) => <p key={code}>{note(code)}</p>)}
           </div>
         </li>
@@ -263,17 +194,22 @@ function TimeLeft({ seconds }) {
   );
 }
 
+const NO_COSTS = {};
+
 /**
  * Puts a stop on many coins at once: a list to look over, then one button.
- * `symbols` limits the list to those coins. The server works out every price
- * and does the placing, so this can be closed as soon as it has begun.
+ * `symbols` limits the list to those coins, and `costs` has what the owner paid
+ * for one of each, where that is known. The server works out every price and does
+ * the placing, so this can be closed as soon as it has begun.
  */
-export default function StopSweepModal({ owner, symbols = null, onClose, onPlaced }) {
+export default function StopSweepModal({ owner, symbols = null, costs = NO_COSTS, onClose, onPlaced }) {
   const title = useId();
   const panel = useRef(null);
-  const [tier, setTier] = useState(() => savedTier(owner));
-  const [ownTiers, setOwnTiers] = useState({}); // coins with a tier of their own
+  const [place, setPlace] = useState(() => savedPlace(owner)); // of the slider for all coins
+  const [own, setOwn] = useState({}); // places of the coins with a setting of their own
   const [ticks, setTicks] = useState({}); // coins ticked or unticked by hand
+  const [opened, setOpened] = useState(null); // the coin whose own slider shows
+  const [moveUp, setMoveUp] = useState(false);
   const { view, check, start, halt } = useSweep(onPlaced);
   const { kind, plan, run } = view;
   const secondsLeft = useSecondsLeft(kind === "plan" ? view.deadline : null);
@@ -285,14 +221,38 @@ export default function StopSweepModal({ owner, symbols = null, onClose, onPlace
   };
   useDialogKeys(panel, close);
 
-  const coins = plan ? plan.coins.filter((coin) => !symbols || symbols.has(coin.symbol)) : [];
-  const rows = coins.filter((coin) => !coin.skip).map((coin) => {
-    const key = ownTiers[coin.symbol] ?? tier;
-    const level = coin.tiers[key] ?? null;
-    return { coin, tier: key, level, on: Boolean(level) && (ticks[coin.symbol] ?? !level.too_close) };
+  const coins = useMemo(() => (plan ? plan.coins.filter((coin) => !symbols || symbols.has(coin.symbol)) : []), [plan, symbols]);
+  const open = useMemo(() => coins.filter((coin) => !coin.skip).map(withSteps), [coins]);
+  const histories = useHistories(plan, open.map((coin) => coin.symbol));
+  const resting = useMovingStops(plan?.plan_id);
+  // What the drawing over the slider is about. A coin left out by hand is not in it.
+  const entries = useMemo(() => {
+    const all = open.map((coin) => ({ coin, own: own[coin.symbol], history: histories[coin.symbol] }));
+    const wanted = all.filter(({ coin }) => ticks[coin.symbol] !== false);
+    return wanted.length ? wanted : all;
+  }, [open, own, histories, ticks]);
+  const fee = plan ? feeOf(plan) : null;
+  const rows = open.map((coin) => {
+    const { symbol } = coin;
+    const step = stepAt(coin, own[symbol] ?? place);
+    const history = histories[symbol];
+    const paid = costs[symbol] ?? null;
+    const keeps = kept(coin, step, fee);
+    return {
+      coin, step, history, paid, own: own[symbol], on: ticks[symbol] ?? !tooClose(step), kept: keeps,
+      gain: paid === null ? null : keeps - paid * Number(coin.base_size),
+      hit: hitShare(history, step.under), back: backShare(history, step.under), days: history?.days ?? 0,
+    };
   });
   const chosen = rows.filter((row) => row.on);
-  const pickTier = (key) => { setTier(key); saveTier(owner, key); };
+  const picks = chosen.map(({ coin: { symbol }, step: { rung, tier } }) => (
+    { symbol, rung, ...(tier ? { tier } : {}), ...(moveUp && plan.can_move ? { moving: true } : {}) }
+  ));
+  const choose = {
+    place: (at) => { setPlace(at); savePlace(owner, at); },
+    own: (symbol, at) => setOwn((all) => ({ ...all, [symbol]: at })),
+    ticks: setTicks, open: setOpened, moveUp: setMoveUp,
+  };
   const unplaced = kind === "run" && run.coins.some((coin) => coin.status !== "placed");
 
   return createPortal(
@@ -309,8 +269,17 @@ export default function StopSweepModal({ owner, symbols = null, onClose, onPlace
               {view.again.planId ? <p>It may already be placing your stops. Try again to see.</p> : null}
             </Notice>
           ) : null}
-          {plan ? <Plan view={view} coins={coins} rows={rows} tier={tier} onTier={pickTier} onTicks={setTicks}
-            onOwnTier={(symbol, key) => setOwnTiers((all) => ({ ...all, [symbol]: key }))} /> : null}
+          {plan ? <>
+            {view.why ? <Notice role="status"><p>{view.why}</p></Notice> : null}
+            {plan.placing.allowed ? null : (
+              <Notice title="You can look, but not place yet" role="status">
+                <p>{plan.placing.error} These are the stops it would set.</p>
+              </Notice>
+            )}
+            <LastRun run={view.last} />
+            <StopPlan disabled={kind === "starting"} reading={open.some((coin) => !histories[coin.symbol])}
+              {...{ plan, coins, rows, entries, place, fee, opened, moveUp, resting, choose }} />
+          </> : null}
           {kind === "run" ? <Run run={run} offline={view.offline} /> : null}
         </div>
         <footer>
@@ -319,7 +288,7 @@ export default function StopSweepModal({ owner, symbols = null, onClose, onPlace
             {kind === "plan" ? <TimeLeft seconds={secondsLeft} /> : null}
             <button type="button" className="mw-button mw-button--ghost" disabled={kind === "starting"} onClick={() => check()}>Check prices again</button>
             <button type="button" className="mw-button mw-button--primary" disabled={kind === "starting" || !plan.placing.allowed || !chosen.length || secondsLeft === 0}
-              onClick={() => start(chosen.map((row) => ({ symbol: row.coin.symbol, tier: row.tier })))}>
+              onClick={() => start(picks)}>
               {kind === "starting" ? "Starting…" : `Place ${stops(chosen.length)} on Coinbase`}
             </button>
           </> : null}

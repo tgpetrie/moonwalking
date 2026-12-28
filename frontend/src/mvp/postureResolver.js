@@ -35,6 +35,17 @@ export function levelPrice(value) {
     : { maximumSignificantDigits: 5 })}`;
 }
 
+/** What one of each coin cost on average, { SYMBOL: price }. Null where that is not known for all of it. */
+export function knownCosts(holdings) {
+  const costs = {};
+  for (const { symbol, cost_basis: basis } of holdings) {
+    // Held in two places, each has its own average, and neither is the whole.
+    const known = !(symbol in costs) && VERIFIED_BASIS.has(basis?.status) && basis.average_price > 0;
+    costs[symbol] = known ? basis.average_price : null;
+  }
+  return costs;
+}
+
 /** How every view names a stop that price has already fallen through. */
 export const breachedLabel = (level) => `Stop already breached (${levelPrice(level)} passed)`;
 

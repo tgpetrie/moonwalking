@@ -44,15 +44,15 @@ const previewed = (body) => json(200, {
   best_bid: "100", balance: null, estimated_fee: "1", commission_rate_pct: 0.4, gross_proceeds: "900", net_proceeds: "899", ...body,
 });
 
-const tiers = Object.fromEntries(["conservative", "normal", "aggressive", "very_aggressive"].map((tier) => [
-  tier, { stop_price: "85", limit_price: "84.66", distance_pct: 5.5, risk_usd: 54, too_close: false },
-]));
+// One stop for each tier, the furthest first.
+const rungs = ["83 82.66", "85 84.66", "86 85.65", "87 86.65"];
+const tiers = { conservative: { rung: 0 }, normal: { rung: 1 }, aggressive: { rung: 2 }, very_aggressive: { rung: 3 } };
 /** The server's list for the stop sweep, one line per holding. */
 const planned = () => json(200, {
-  status: "planned", plan_id: "plan-1", expires_in_seconds: 180, placing: { allowed: true }, levels_stale: false,
+  status: "planned", plan_id: "plan-1", expires_in_seconds: 180, placing: { allowed: true }, can_move: true, fee_rate: 0.006, levels_stale: false,
   coins: holdings.map(({ symbol, price_usd, market_value_usd }) => ({
     symbol, product_id: `${symbol}-USD`, price: String(price_usd), value_usd: market_value_usd, total: "10", base_size: "10",
-    protects_pct: 100, covered_pct: 0, resting_stop: null, tiers, skip: null,
+    protects_pct: 100, covered_pct: 0, resting_stop: null, resting: [], hour_swing_pct: 0.8, spread_pct: 0.1, rungs, tiers, skip: null,
   })),
 });
 const placed = (coins) => ({
@@ -94,6 +94,8 @@ beforeEach(() => {
     if (url === PREVIEW) return onPreview(JSON.parse(init.body));
     if (url === `${STOPS}status`) return json(200, { status: "ok", run: null });
     if (url === `${STOPS}plan`) return planned();
+    if (url === `${STOPS}history`) return json(200, { status: "ok", coins: {} });
+    if (url === `${STOPS}moving`) return json(200, { status: "ok", enabled: true, awake: true, stops: [], log: [] });
     if (url === `${STOPS}start`) return json(202, { status: "started", run: placed(JSON.parse(init.body).coins) });
     if (url === SUBMIT) return json(200, { status: "submitted", order_id: "venue-order-9", symbol: "PRESS", product_id: "PRESS-USD", base_size: "10", stop_price: "90", limit_price: "89.64" });
     if (url.startsWith("https://api.exchange.coinbase.com/")) return json(200, { quote_increment: "0.01", base_increment: "0.001" });
@@ -243,7 +245,7 @@ describe("Set stops", () => {
     expect(requests("/api/portfolio/intel?refresh=1")).toHaveLength(0);
     click("Place 2 stops on Coinbase");
     expect(await screen.findByText("2 of 2 stops placed")).toBeInTheDocument();
-    expect(starts()).toEqual([{ plan_id: "plan-1", coins: [{ symbol: "PRESS", tier: "normal" }, { symbol: "BARE", tier: "normal" }] }]);
+    expect(starts()).toEqual([{ plan_id: "plan-1", coins: [{ symbol: "PRESS", rung: 1, tier: "normal" }, { symbol: "BARE", rung: 1, tier: "normal" }] }]);
     await waitFor(() => expect(requests("/api/portfolio/intel?refresh=1")).toHaveLength(1));
     click("Done");
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -262,6 +264,15 @@ describe("Set stops", () => {
     click("Set stops on these 2");
     await listed();
     expect(coins()).toEqual(["PRESS", "BARE"]);
+  });
+
+  it("says which of the stops sell above what the coin cost", async () => {
+    holdings = [press(), row("BARE", 108, { cost_basis: { status: "complete", average_price: 90 } }), row("AIR", 108, { cost_basis: { status: "unavailable" } })];
+    openPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Set stops" }));
+    await listed();
+    // Each brings $84.66 less the fee. PRESS cost $80.
+    expect(screen.getByText("Sold above what you paid").nextSibling).toHaveTextContent("1 of 2 cost not known for 1");
   });
 
   it("remembers the tier for single orders too, which never change it back", async () => {

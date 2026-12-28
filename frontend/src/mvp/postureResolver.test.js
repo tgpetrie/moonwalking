@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { levelPrice, marketTrend, orderAction, postureFacts, resolvePosture, sortByPosture } from "./postureResolver.js";
+import { knownCosts, levelPrice, marketTrend, orderAction, postureFacts, resolvePosture, sortByPosture } from "./postureResolver.js";
 
 // Stop 90, support 95-98, trim 120. Mid-range at 108.
 const coin = (overrides = {}) => ({
@@ -232,5 +232,20 @@ describe("orderAction", () => {
     const result = row(overrides);
     expect(result.label).toBe(label);
     expect(orderAction(result)).toBeNull();
+  });
+});
+
+describe("knownCosts", () => {
+  const held = (symbol, status, average_price) => ({ symbol, cost_basis: status && { status, average_price } });
+
+  it("has a price only where the whole holding's cost is known", () => {
+    expect(knownCosts([
+      held("SOL", "complete", 80), held("ETH", "manual", 3000), held("QNT", "blended", 114),
+      held("ADA", "partial", 0.7), held("AIR", "complete", 0), held("NEW", null),
+    ])).toEqual({ SOL: 80, ETH: 3000, QNT: 114, ADA: null, AIR: null, NEW: null });
+  });
+
+  it("does not pass one account's average off as the average of both", () => {
+    expect(knownCosts([held("SOL", "complete", 80), held("SOL", "complete", 95), held("SOL", "complete", 70)])).toEqual({ SOL: null });
   });
 });
