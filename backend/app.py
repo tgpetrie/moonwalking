@@ -122,6 +122,7 @@ except ImportError as e:
 from watchlist import watchlist_bp, watchlist_db
 from portfolio_mode import portfolio_bp
 import coinbase_orders
+import stop_sweep
 
 try:
     from position_intel import enrich_portfolio
@@ -1012,6 +1013,13 @@ try:
 except Exception:
     logging.exception(
         "Skipping order blueprint registration during test or mocked environment"
+    )
+
+try:
+    app.register_blueprint(stop_sweep.stops_bp)
+except Exception:
+    logging.exception(
+        "Skipping stop sweep blueprint registration during test or mocked environment"
     )
 
 # User-scoped alert rules / recommendations / history. Separate blueprint so
@@ -18511,6 +18519,47 @@ def _order_live_price(symbol, product_id=None):
 coinbase_orders.configure(
     live_price=_order_live_price, forget_intel=_forget_portfolio_intel
 )
+
+
+def _stop_sweep_levels(coins):
+    """The levels the Portfolio page shows, for coins held right now.
+
+    A coin the half-hourly brief has not seen yet, or has no current level for,
+    gets fresh ones here: it may have been bought minutes ago.
+    """
+    import holding_levels
+    import holdings_brief
+
+    store, now = holdings_brief.get_store(), time.time()
+    latest = store.latest() or {"entries": [], "meta": {}, "created_ts": 0}
+    total = latest["meta"].get("portfolio_total_usd")
+    entries = {
+        entry["symbol"]: entry
+        for entry in holding_levels.rows(
+            store, holdings_brief.expire_carried(latest["entries"], now)
+        )
+    }
+    missing = [
+        coin for coin in coins if not entries.get(coin["symbol"], {}).get("available")
+    ]
+    if missing:
+        board = _portfolio_risk_payload(
+            missing,
+            source="portfolio",
+            quote_as_of=now,
+            include_chart=False,
+            fetch_all=True,
+        )
+        for entry in holdings_brief.entries_from_rows(board["rows"], total_usd=total):
+            entries[entry["symbol"]] = entry
+    return {
+        "entries": entries,
+        "total_usd": total,
+        "stale": holdings_brief.is_stale(latest["created_ts"], now),
+    }
+
+
+stop_sweep.configure(levels=_stop_sweep_levels)
 
 
 def _holdings_brief_rows():

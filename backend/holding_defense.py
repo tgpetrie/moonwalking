@@ -145,6 +145,33 @@ def next_stop(entry, spot):
     return float(trigger), limit
 
 
+def resize(entry, quantity, share_pct, spot):
+    """``entry`` for the size held now, which may have changed since its brief.
+
+    Does what the next brief and tick would do about it: a coin that is no longer
+    small starts a swing stop, and the loss cap follows a bigger position up.
+    """
+    from holdings_brief import position_tier
+
+    grown = quantity > (entry.get("quantity") or 0) * 1.01
+    row = {k: v for k, v in entry.items() if k != "tier"}
+    row.update(quantity=quantity, share_pct=share_pct)
+    if not (entry.get("available") and entry.get("stop_trigger") and spot):
+        return row
+    price = Decimal(str(spot))
+    if not entry.get("deep_structure_floor"):
+        if position_tier(quantity * float(spot), share_pct) == "small":
+            return row
+        row["deep_structure_floor"] = entry["stop_trigger"]
+        started = next_stop(row, spot)
+        return dict(row, active_stop=started[0]) if started else row
+    saved = Decimal(str(entry.get("active_stop") or entry["stop_trigger"]))
+    if grown and saved < price:
+        capped = _step_down(price - _loss_room(row, price), _tick(row))
+        row["active_stop"] = float(max(saved, capped))
+    return row
+
+
 def _normal_stop(entry, price):
     """The published stop on a price step, or a new one once price has passed it."""
     saved = Decimal(str(entry.get("active_stop") or entry.get("stop_trigger") or 0))

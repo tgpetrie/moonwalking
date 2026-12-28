@@ -1043,6 +1043,15 @@ def submit(
     return answer_for(lambda: _submit(user, preview_id, client_order_id))
 
 
+def look_up(
+    user: dict[str, Any], preview_id: str, client_order_id: str
+) -> tuple[dict[str, Any], int]:
+    """What became of an order whose answer was lost. Never sends anything."""
+    return answer_for(
+        lambda: _submit(user, preview_id, client_order_id, may_send=False)
+    )
+
+
 def _strings(value: Any) -> list[str]:
     if isinstance(value, str):
         return [value] if value else []
@@ -1157,7 +1166,11 @@ def _preview(user: dict[str, Any], ticket: Ticket) -> tuple[dict[str, Any], int]
 
 
 def _submit(
-    user: dict[str, Any], preview_id: str, client_order_id: str
+    user: dict[str, Any],
+    preview_id: str,
+    client_order_id: str,
+    *,
+    may_send: bool = True,
 ) -> tuple[dict[str, Any], int]:
     require_order_access(user)
     record, previous = _claim(preview_id, client_order_id, user["id"])
@@ -1175,8 +1188,10 @@ def _submit(
                 if found[1] == 200:
                     _bust_caches(user["id"])
                 return found
-            if time.monotonic() >= record.expires_at:
+            if not may_send or time.monotonic() >= record.expires_at:
                 raise _unknown_outcome(record)
+        elif not may_send:
+            raise OrderError("order_not_placed", "This order was never sent.", 409)
         spot = _require_app_price(ticket.symbol, record.product_id)
         require_trade_key(client)
         _require_open_book(client, ticket.symbol, record.product_id)
@@ -1348,6 +1363,15 @@ class Position:
     @property
     def price_tick(self) -> Decimal | None:
         return _price_tick(self.product or {})
+
+    @property
+    def value(self) -> Decimal:
+        return self.balance.total * (self.price or 0)
+
+    @property
+    def minimum_usd(self) -> Decimal:
+        """The smallest order its book takes."""
+        return _positive((self.product or {}).get("quote_min_size")) or Decimal("0")
 
     @property
     def volume_24h_usd(self) -> float | None:

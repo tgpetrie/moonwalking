@@ -428,3 +428,50 @@ def test_tiers_never_cross_and_always_rest_under_spot():
                             assert 0 < levels[0] and levels[-1] < spot
                             assert all(0 < low < high for high, low in found.values())
     assert offered > 3000
+
+
+# --- a size that changed since the last brief -------------------------------
+
+SWING = {
+    "available": True,
+    "quantity": 10,
+    "stop_trigger": 100.0,
+    "active_stop": 100.0,
+    "deep_structure_floor": 95.0,
+    "hourly_atr": 1.0,
+    "atr_48h": 1.2,
+    "price_increment": "0.01",
+}
+
+
+def test_an_unchanged_size_keeps_the_saved_stop():
+    row = defense.resize(SWING, 10, 5, 117.87)
+    assert row["active_stop"] == 100.0
+    assert (row["quantity"], row["share_pct"]) == (10, 5)
+    # A smaller position never moves its stop down either.
+    assert defense.resize(SWING, 2, 1, 117.87)["active_stop"] == 100.0
+
+
+def test_a_bigger_position_pulls_the_stop_up_to_its_loss_cap():
+    # $120 over 40 coins is $3 a coin.
+    assert defense.resize(SWING, 40, 5, 117.87)["active_stop"] == 114.87
+    # A saved stop above that stays.
+    high = dict(SWING, active_stop=116.0)
+    assert defense.resize(high, 40, 5, 117.87)["active_stop"] == 116.0
+
+
+def test_a_coin_that_is_no_longer_small_starts_a_swing_stop():
+    small = {k: v for k, v in SWING.items() if k not in SMALL_ONLY}
+    assert "active_stop" not in defense.resize(small, 2, 0.5, 117.87)
+    for quantity, share in ((20, 0.5), (2, 3)):
+        row = defense.resize(small, quantity, share, 117.87)
+        assert row["deep_structure_floor"] == 100.0
+        assert row["active_stop"] == defense.next_stop(row, 117.87)[0]
+
+
+def test_a_coin_without_a_level_stays_without_one():
+    row = defense.resize({"available": False, "reason": "none"}, 20, 5, 117.87)
+    assert defense.tier_stops(row, 117.87) == {}
+
+
+SMALL_ONLY = ("active_stop", "deep_structure_floor")
