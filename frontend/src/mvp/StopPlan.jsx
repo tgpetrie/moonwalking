@@ -190,7 +190,7 @@ function MoveUp({ checked, disabled, onChange }) {
     <label className="stop-sweep__move">
       <input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
       <span><b>Move these stops up as prices rise</b>
-        <span>When an hour closes far enough above its last high, the stop goes up to keep its distance. It never moves down. In a year of past prices this did about as well as leaving stops alone, or slightly better. It sold sooner, and more often just before price came back.</span></span>
+        <span>When an hour closes far enough above its last high, the stop goes up to keep its distance. It never moves down. In a year of past prices this did about as well as leaving stops alone, or slightly better. Nearly all of them sold within a week, more often just before price came back.</span></span>
     </label>
   );
 }

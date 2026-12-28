@@ -338,6 +338,7 @@ in the same chat.
 | `MW_TELEGRAM_CHAT_ID` | — | Your chat id (from the helper script) |
 | `MW_HOLDINGS_TELEGRAM_ENABLED` | `1` | `0` stops holdings messages |
 | `MW_HOLDINGS_BRIEF_ENABLED` | `1` | `0` stops the brief and the watch |
+| `MW_MOVING_STOPS_ENABLED` | `1` | `0` stops moving stops and their message (see `PORTFOLIO_MODE.md`) |
 | `MW_HOLDINGS_WATCH_ENABLED` | `1` | `0` stops the live watch only |
 | `MW_HOLDINGS_WATCH_INTERVAL_SECONDS` | `8` | Seconds between live checks |
 | `MW_HOLDINGS_BRIEF_INTERVAL_SECONDS` | `1800` | Seconds between briefs |
