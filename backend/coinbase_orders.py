@@ -19,11 +19,14 @@ above the market) and ``protect`` (a stop-limit below it).
 One preview can become at most one order. When Coinbase's answer is lost, the
 order is looked up by its client_order_id, and until that settles no other
 order for the same coin can be previewed or sent.
+
+``stop_sweep.py`` puts stops on many coins with ``survey``, ``shape_stop``,
+``preview`` and ``submit``. Each of its orders passes every check above.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import (
     ROUND_CEILING,
@@ -63,6 +66,11 @@ PREVIEW_TTL_SECONDS = 30.0
 # A finished submit is remembered so a repeated click gets the same answer.
 RESULT_RETENTION_SECONDS = 600.0
 MAX_QUOTE_AGE_SECONDS = 60.0
+# A quote carries the time its book last changed. On a quiet coin that is often
+# minutes ago, and the quote is still the current one if this book, which changes
+# many times a second, is fresh in the same answer.
+CLOCK_BOOK = "BTC-USD"
+MAX_QUIET_QUOTE_AGE_SECONDS = 1800.0
 MAX_CLOCK_SKEW_SECONDS = 5.0
 WIDE_SPREAD_PCT = Decimal("1")
 # A stop's limit rests at least this many price ticks under its trigger, so
@@ -196,10 +204,24 @@ def _email(value: Any) -> str:
     return str(value or "").strip().lower()
 
 
-def _require_order_access() -> dict[str, Any]:
+def signed_in_user() -> dict[str, Any]:
     user = get_authenticated_user()
     if not user:
         raise OrderError("unauthorized", "Authentication required.", 401)
+    return user
+
+
+def require_portfolio_owner(user: dict[str, Any]) -> None:
+    """For reading the account. Ordering needs :func:`require_order_access`."""
+    owner = _email(os.environ.get("COINBASE_PORTFOLIO_OWNER_EMAIL"))
+    if not owner or _email(user.get("email")) != owner:
+        raise OrderError(
+            "orders_owner_only", "This portfolio is private to its owner.", 403
+        )
+
+
+def require_order_access(user: dict[str, Any]) -> None:
+    """The server switch, then the owner. Checked again for every single order."""
     # Said first: a server that never set up orders has no owner setting either,
     # and its real owner must see "off", not "private to the account owner".
     if not portfolio.live_orders_enabled():
@@ -216,10 +238,9 @@ def _require_order_access() -> dict[str, Any]:
         raise OrderError(
             "orders_owner_only", "Orders are private to the account owner.", 403
         )
-    return user
 
 
-def _require_trade_key(client) -> None:
+def require_trade_key(client) -> None:
     raw = client.get_key_permissions()
     # "is" on purpose: a missing or odd answer counts as unsafe.
     if raw.get("can_transfer") is not False:
@@ -282,14 +303,6 @@ class Ticket:
     limit_price: Decimal
     stop_price: Decimal | None
     product_id: str | None = None
-
-
-def _json_body() -> dict[str, Any]:
-    # Requiring JSON also keeps plain cross-site form posts out.
-    data = request.get_json(silent=True) if request.is_json else None
-    if not isinstance(data, dict):
-        raise OrderError("invalid_request", "A JSON object is required.", 400)
-    return data
 
 
 def _parse_ticket(data: dict[str, Any]) -> Ticket:
@@ -361,32 +374,48 @@ def _timestamp(value: Any) -> float | None:
     return stamp.timestamp()
 
 
+def _changed_within(book: dict[str, Any] | None, seconds: float) -> bool:
+    stamp = _timestamp((book or {}).get("time"))
+    return (
+        stamp is not None and -MAX_CLOCK_SKEW_SECONDS <= time.time() - stamp <= seconds
+    )
+
+
+def _pricebooks(client, product_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Each book's best bid and ask. ``live`` is True when the answer itself is
+    known to be a current one."""
+    found = {}
+    for start in range(0, len(product_ids), 49):
+        asked = [*product_ids[start : start + 49], CLOCK_BOOK]
+        payload = client.get(
+            "/api/v3/brokerage/best_bid_ask",
+            params={"product_ids": list(dict.fromkeys(asked))},
+        )
+        books = {
+            book.get("product_id"): book
+            for book in payload.get("pricebooks") or []
+            if isinstance(book, dict)
+        }
+        live = _changed_within(books.get(CLOCK_BOOK), MAX_QUOTE_AGE_SECONDS)
+        found.update({key: {**book, "live": live} for key, book in books.items()})
+    return found
+
+
 def _venue_quote(client, product_id: str) -> tuple[Decimal, Decimal]:
-    payload = client.get(
-        "/api/v3/brokerage/best_bid_ask", params={"product_ids": [product_id]}
-    )
-    book = next(
-        (
-            b
-            for b in payload.get("pricebooks") or []
-            if isinstance(b, dict) and b.get("product_id") == product_id
-        ),
-        {},
-    )
+    return _read_quote(_pricebooks(client, [product_id]), product_id)
+
+
+def _read_quote(
+    books: dict[str, dict[str, Any]], product_id: str
+) -> tuple[Decimal, Decimal]:
+    book = books.get(product_id) or {}
     try:
         bid = _positive(book["bids"][0]["price"])
         ask = _positive(book["asks"][0]["price"])
     except (KeyError, IndexError, TypeError):
         bid = ask = None
-    stamp = _timestamp(book.get("time"))
-    age = None if stamp is None else time.time() - stamp
-    if (
-        bid is None
-        or ask is None
-        or bid > ask
-        or age is None
-        or not -MAX_CLOCK_SKEW_SECONDS <= age <= MAX_QUOTE_AGE_SECONDS
-    ):
+    oldest = MAX_QUIET_QUOTE_AGE_SECONDS if book.get("live") else MAX_QUOTE_AGE_SECONDS
+    if bid is None or ask is None or bid > ask or not _changed_within(book, oldest):
         raise _stale(f"Coinbase has no fresh {product_id} quote. Try again shortly.")
     return bid, ask
 
@@ -430,19 +459,28 @@ def _market_unavailable(symbol: str, books: dict[str, str]) -> OrderError:
 def _resolve_product(
     client, ticket: Ticket, sells: list[dict[str, Any]]
 ) -> tuple[str, dict[str, Any]]:
+    ids = [ticket.product_id] if ticket.product_id else _book_ids(ticket.symbol)
+    return _pick_book(ticket.symbol, ids, client.list_products(ids), sells)
+
+
+def _pick_book(
+    symbol: str,
+    ids: list[str],
+    listed: dict[str, dict[str, Any]],
+    sells: list[dict[str, Any]],
+) -> tuple[str, dict[str, Any]]:
     """The book asked for. Otherwise the one this coin's open sells already
     use, then USD, then USDC."""
-    ids = [ticket.product_id] if ticket.product_id else _book_ids(ticket.symbol)
     used = [sell["product_id"] for sell in sells]
-    ids.sort(key=used.count, reverse=True)  # stable, so USD stays first on a tie
-    listed = client.list_products(ids)
+    # Stable, so USD stays first on a tie.
+    ids = sorted(ids, key=used.count, reverse=True)
     books: dict[str, str] = {}
     for product_id in ids:
         reason = _closed_because(listed.get(product_id))
         if reason is None:
             return product_id, listed[product_id]
         books[product_id] = reason
-    raise _market_unavailable(ticket.symbol, books)
+    raise _market_unavailable(symbol, books)
 
 
 def _require_open_book(client, symbol: str, product_id: str) -> None:
@@ -456,16 +494,21 @@ def _require_open_book(client, symbol: str, product_id: str) -> None:
 
 def _open_sells(client, symbol: str) -> tuple[list[dict[str, Any]], bool]:
     """This coin's resting spot sells, and whether all of them are known."""
+    sells, known = _all_open_sells(client)
+    return sells.get(symbol, []), known
+
+
+def _all_open_sells(client) -> tuple[dict[str, list[dict[str, Any]]], bool]:
     try:
         page = client.list_open_orders()
     except portfolio.PortfolioModeError:
-        return [], False
-    sells = []
+        return {}, False
+    sells: dict[str, list[dict[str, Any]]] = {}
     for order in page.items:
         product_id = str(order.get("product_id") or "").upper()
         base, _, quote = product_id.partition("-")
         if (
-            base != symbol
+            not base
             or not quote
             or "-" in quote  # futures ids start with the coin too
             or str(order.get("side") or "").upper() != "SELL"
@@ -473,7 +516,7 @@ def _open_sells(client, symbol: str) -> tuple[list[dict[str, Any]], bool]:
             continue
         size = _positive(portfolio._order_value(order, ("base_size",)))
         filled = _positive(order.get("filled_size")) or Decimal("0")
-        sells.append(
+        sells.setdefault(base, []).append(
             {
                 "order_id": order.get("order_id"),
                 "product_id": product_id,
@@ -512,7 +555,17 @@ class Balance:
         listed = sum((s["remaining"] for s in self.sells), Decimal("0"))
         return min(self.locked, listed)
 
+    def loss_stops(self, bid: Decimal | None) -> tuple[list[dict], list[dict]]:
+        """Resting stops under the price, and stranded ones: reached, but the coins
+        are still unsold, so they lock them without protecting them."""
+        stops = [s for s in self.sells if s["stop_price"] and s["stops_loss"]]
+        stranded = [
+            s for s in stops if s["triggered"] or (bid and bid <= s["stop_price"])
+        ]
+        return [s for s in stops if s not in stranded], stranded
+
     def as_json(self, bid: Decimal | None = None) -> dict[str, Any]:
+        stranded = self.loss_stops(bid)[1]
         return {
             "total": _amount(self.total),
             "free": _amount(self.free),
@@ -529,13 +582,7 @@ class Balance:
                     "size": _amount(sell["remaining"]),
                     "stop_price": sell["stop_price"] and _text(sell["stop_price"]),
                     "limit_price": sell["limit_price"] and _text(sell["limit_price"]),
-                    # The stop was reached but the coins are still unsold, so
-                    # it locks them without protecting them.
-                    "stranded": bool(
-                        sell["stop_price"]
-                        and sell["stops_loss"]
-                        and (sell["triggered"] or (bid and bid <= sell["stop_price"]))
-                    ),
+                    "stranded": sell in stranded,
                 }
                 for sell in self.sells
             ],
@@ -543,22 +590,26 @@ class Balance:
 
 
 def _free_and_locked(client, symbol: str) -> tuple[Decimal, Decimal]:
+    return _all_free_and_locked(client).get(symbol, (Decimal("0"), Decimal("0")))
+
+
+def _all_free_and_locked(client) -> dict[str, tuple[Decimal, Decimal]]:
     page = client.list_accounts(require_complete=True)
     if not page.complete:
         raise OrderError(
             "holding_unavailable", "Coinbase balances could not be confirmed.", 503
         )
-    free = locked = Decimal("0")
+    found: dict[str, tuple[Decimal, Decimal]] = {}
     for account in page.items:
-        if (
-            str(account.get("currency") or "").upper() == symbol
-            and account.get("active") is not False
-            and account.get("ready") is not False
-        ):
+        if account.get("active") is not False and account.get("ready") is not False:
+            symbol = str(account.get("currency") or "").upper()
             balance, hold = account.get("available_balance"), account.get("hold")
-            free += _positive((balance or {}).get("value")) or Decimal("0")
-            locked += _positive((hold or {}).get("value")) or Decimal("0")
-    return free, locked
+            free, locked = found.get(symbol, (Decimal("0"), Decimal("0")))
+            found[symbol] = (
+                free + (_positive((balance or {}).get("value")) or Decimal("0")),
+                locked + (_positive((hold or {}).get("value")) or Decimal("0")),
+            )
+    return found
 
 
 def _balance(client, symbol: str) -> Balance:
@@ -567,7 +618,7 @@ def _balance(client, symbol: str) -> Balance:
     return Balance(free, locked, sells, known)
 
 
-def _locked_sentence(symbol: str, balance: Balance) -> str:
+def locked_sentence(symbol: str, balance: Balance) -> str:
     text = (
         f"{_amount(balance.free)} of your {_amount(balance.total)} {symbol} is free "
         "to sell."
@@ -600,7 +651,7 @@ def _require_free(
             "order would sell.",
             **details,
         )
-    raise OrderError("balance_locked", _locked_sentence(symbol, balance), **details)
+    raise OrderError("balance_locked", locked_sentence(symbol, balance), **details)
 
 
 def _is_funds_error(reasons: list[str]) -> bool:
@@ -620,7 +671,7 @@ def _explain_funds(
         return {}
     found: dict[str, Any] = {"balance": balance.as_json(bid)}
     if balance.locked > 0:
-        found.update(code="balance_locked", error=_locked_sentence(symbol, balance))
+        found.update(code="balance_locked", error=locked_sentence(symbol, balance))
     return found
 
 
@@ -972,36 +1023,45 @@ def _bust_caches(user_id: Any) -> None:
         log.exception("[Orders] portfolio cache could not be cleared")
 
 
-# --- routes -----------------------------------------------------------------
+# --- preview and submit -----------------------------------------------------
+# These return (payload, status), so a route and a sweep share every check.
 
 
-def _answer(payload: dict[str, Any], status: int = 200):
-    response = jsonify(payload)
-    response.status_code = status
-    response.headers["Cache-Control"] = "private, no-store"
-    response.headers["Vary"] = "Cookie"
-    return response
-
-
-def _guarded(handler):
+def answer_for(step: Callable[[], tuple[dict[str, Any], int]]):
+    """What ``step`` returns, or the answer that explains why it was refused."""
     try:
-        return handler()
+        return step()
     except OrderError as error:
-        return _answer(
-            {
-                # A lost answer is not a "no": the order may be resting.
-                "status": "unknown" if error.code == UNKNOWN_OUTCOME else "rejected",
-                "code": error.code,
-                "error": str(error),
-                **error.details,
-            },
-            error.status,
-        )
+        payload = {
+            # A lost answer is not a "no": the order may be resting.
+            "status": "unknown" if error.code == UNKNOWN_OUTCOME else "rejected",
+            "code": error.code,
+            "error": str(error),
+            **error.details,
+        }
+        return payload, error.status
     except portfolio.PortfolioModeError as error:
-        return _answer(
-            {"status": "unavailable", "code": error.code, "error": str(error)},
-            error.http_status,
-        )
+        payload = {"status": "unavailable", "code": error.code, "error": str(error)}
+        return payload, error.http_status
+
+
+def preview(user: dict[str, Any], ticket: Ticket) -> tuple[dict[str, Any], int]:
+    return answer_for(lambda: _preview(user, ticket))
+
+
+def submit(
+    user: dict[str, Any], preview_id: str, client_order_id: str
+) -> tuple[dict[str, Any], int]:
+    return answer_for(lambda: _submit(user, preview_id, client_order_id))
+
+
+def look_up(
+    user: dict[str, Any], preview_id: str, client_order_id: str
+) -> tuple[dict[str, Any], int]:
+    """What became of an order whose answer was lost. Never sends anything."""
+    return answer_for(
+        lambda: _submit(user, preview_id, client_order_id, may_send=False)
+    )
 
 
 def _strings(value: Any) -> list[str]:
@@ -1010,14 +1070,13 @@ def _strings(value: Any) -> list[str]:
     return [str(item) for item in value or []]
 
 
-def _preview():
-    user = _require_order_access()
-    ticket = _parse_ticket(_json_body())
+def _preview(user: dict[str, Any], ticket: Ticket) -> tuple[dict[str, Any], int]:
+    require_order_access(user)
     sends = _SENDS.get(ticket.symbol, 0)
     _require_app_price(ticket.symbol)
 
     client = _order_client()
-    _require_trade_key(client)
+    require_trade_key(client)
     _require_settled(client, ticket.symbol)
     balance = _balance(client, ticket.symbol)
     product_id, product = _resolve_product(client, ticket, balance.sells)
@@ -1085,53 +1144,51 @@ def _preview():
         expires_at=time.monotonic() + PREVIEW_TTL_SECONDS,
     )
     _remember(record, preview_id, sends)
-    return _answer(
-        {
-            "status": "previewed",
-            "preview_id": preview_id,
-            "client_order_id": record.client_order_id,
-            "expires_in_seconds": int(PREVIEW_TTL_SECONDS),
-            "intent": ticket.intent,
-            "symbol": ticket.symbol,
-            "product_id": product_id,
-            "side": "SELL",
-            "order_type": INTENTS[ticket.intent],
-            "base_size": _text(ticket.base_size),
-            "limit_price": _text(ticket.limit_price),
-            "stop_price": _text(ticket.stop_price) if ticket.stop_price else None,
-            "best_bid": _text(bid),
-            "best_ask": _text(ask),
-            "spread_pct": float(round(spread_pct, 4)),
-            "slippage": venue.get("slippage"),
-            "limit_buffer": buffer,
-            "price_increment": _text(tick),
-            "base_increment": _text(_positive(product.get("base_increment"))),
-            "balance": balance.as_json(bid),
-            "gross_proceeds": _text(gross),
-            "estimated_fee": _text(fee),
-            "commission_rate_pct": float(round(fee / gross * 100, 4)),
-            # If the whole order fills at its limit price.
-            "net_proceeds": _text(gross - fee),
-            "venue_order_total": venue.get("order_total"),
-            "warnings": warnings,
-            "adjustments": adjustments,
-        }
-    )
+    payload = {
+        "status": "previewed",
+        "preview_id": preview_id,
+        "client_order_id": record.client_order_id,
+        "expires_in_seconds": int(PREVIEW_TTL_SECONDS),
+        "intent": ticket.intent,
+        "symbol": ticket.symbol,
+        "product_id": product_id,
+        "side": "SELL",
+        "order_type": INTENTS[ticket.intent],
+        "base_size": _text(ticket.base_size),
+        "limit_price": _text(ticket.limit_price),
+        "stop_price": _text(ticket.stop_price) if ticket.stop_price else None,
+        "best_bid": _text(bid),
+        "best_ask": _text(ask),
+        "spread_pct": float(round(spread_pct, 4)),
+        "slippage": venue.get("slippage"),
+        "limit_buffer": buffer,
+        "price_increment": _text(tick),
+        "base_increment": _text(_positive(product.get("base_increment"))),
+        "balance": balance.as_json(bid),
+        "gross_proceeds": _text(gross),
+        "estimated_fee": _text(fee),
+        "commission_rate_pct": float(round(fee / gross * 100, 4)),
+        # If the whole order fills at its limit price.
+        "net_proceeds": _text(gross - fee),
+        "venue_order_total": venue.get("order_total"),
+        "warnings": warnings,
+        "adjustments": adjustments,
+    }
+    return payload, 200
 
 
-def _submit():
-    user = _require_order_access()
-    data = _json_body()
-    preview_id = str(data.get("preview_id") or "")
-    client_order_id = str(data.get("client_order_id") or "")
-    if not preview_id or not client_order_id:
-        raise OrderError(
-            "invalid_request", "preview_id and client_order_id are required.", 400
-        )
+def _submit(
+    user: dict[str, Any],
+    preview_id: str,
+    client_order_id: str,
+    *,
+    may_send: bool = True,
+) -> tuple[dict[str, Any], int]:
+    require_order_access(user)
     record, previous = _claim(preview_id, client_order_id, user["id"])
     if previous == "done":
         payload, status = record.result
-        return _answer({**payload, "replayed": True}, status)
+        return {**payload, "replayed": True}, status
 
     sent = False
     try:
@@ -1142,11 +1199,13 @@ def _submit():
             if found is not None:
                 if found[1] == 200:
                     _bust_caches(user["id"])
-                return _answer(*found)
-            if time.monotonic() >= record.expires_at:
+                return found
+            if not may_send or time.monotonic() >= record.expires_at:
                 raise _unknown_outcome(record)
+        elif not may_send:
+            raise OrderError("order_not_placed", "This order was never sent.", 409)
         spot = _require_app_price(ticket.symbol, record.product_id)
-        _require_trade_key(client)
+        require_trade_key(client)
         _require_open_book(client, ticket.symbol, record.product_id)
         bid, _ask = _venue_quote(client, record.product_id)
         _check_prices(ticket.intent, ticket.limit_price, ticket.stop_price, bid, spot)
@@ -1200,7 +1259,9 @@ def _placed(record: PreviewRecord, order_id: Any) -> dict[str, Any]:
     }
 
 
-def _send_order(client, record: PreviewRecord, user_id: Any, *, resend: bool):
+def _send_order(
+    client, record: PreviewRecord, user_id: Any, *, resend: bool
+) -> tuple[dict[str, Any], int]:
     ticket = record.ticket
     trail = (
         f"{record.product_id} {ticket.intent} size={_text(ticket.base_size)} "
@@ -1264,33 +1325,167 @@ def _send_order(client, record: PreviewRecord, user_id: Any, *, resend: bool):
             **_explain_funds(client, ticket.symbol, [reason]),
         }
         _settle(record, "done", (payload, 422))
-        return _answer(payload, 422)
+        return payload, 422
 
     log.info("[Orders] accepted order_id=%s %s", order_id, trail)
     payload = _placed(record, order_id)
     _settle(record, "done", (payload, 200))
     _bust_caches(user_id)
-    return _answer(payload)
+    return payload, 200
 
 
-def _after_lost_answer(client, record: PreviewRecord, user_id: Any, cause: Exception):
+def _after_lost_answer(
+    client, record: PreviewRecord, user_id: Any, cause: Exception
+) -> tuple[dict[str, Any], int]:
     """The order may or may not exist. Look for it before saying "unknown"."""
     for wait in RECONCILE_WAITS:
         time.sleep(wait)
         found = _reconcile(client, record)
         if found is not None:
             _bust_caches(user_id)
-            return _answer(*found)
+            return found
     _settle(record, "unknown")
     _bust_caches(user_id)
     raise _unknown_outcome(record) from cause
 
 
+# --- every holding at once --------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Position:
+    """One held coin as Coinbase has it now, and whether it can take a sell."""
+
+    symbol: str
+    balance: Balance
+    product_id: str | None = None
+    product: dict[str, Any] | None = None
+    # Coinbase's best bid, and the app's live price (None when it carries none).
+    bid: Decimal | None = None
+    spot: Decimal | None = None
+    problem: OrderError | None = None
+
+    @property
+    def price(self) -> Decimal | None:
+        """What a stop has to start under."""
+        if self.bid is not None:
+            return min(self.bid, self.spot or self.bid)
+        return _positive((self.product or {}).get("price"))
+
+    @property
+    def price_tick(self) -> Decimal | None:
+        return _price_tick(self.product or {})
+
+    @property
+    def value(self) -> Decimal:
+        return self.balance.total * (self.price or 0)
+
+    @property
+    def minimum_usd(self) -> Decimal:
+        """The smallest order its book takes."""
+        return _positive((self.product or {}).get("quote_min_size")) or Decimal("0")
+
+    @property
+    def volume_24h_usd(self) -> float | None:
+        return portfolio._quote_volume_24h(self.product or {}, self.price or 0)
+
+
+def survey(client) -> list[Position]:
+    """Every coin in the account. Reads only, each list once."""
+    held = {
+        symbol: amounts
+        for symbol, amounts in _all_free_and_locked(client).items()
+        if symbol and symbol not in portfolio.USD_EQUIVALENTS and sum(amounts) > 0
+    }
+    if not held:
+        return []
+    sells, known = _all_open_sells(client)
+    listed = client.list_products([i for symbol in held for i in _book_ids(symbol)])
+    found = []
+    for symbol, (free, locked) in held.items():
+        balance = Balance(free, locked, sells.get(symbol, []), known)
+        try:
+            product_id, product = _pick_book(
+                symbol, _book_ids(symbol), listed, balance.sells
+            )
+        except OrderError as error:
+            # Still worth a price, so the owner sees what the closed coin is worth.
+            product = next(filter(None, map(listed.get, _book_ids(symbol))), None)
+            found.append(Position(symbol, balance, None, product, problem=error))
+            continue
+        found.append(Position(symbol, balance, product_id, product))
+    books = _pricebooks(client, [p.product_id for p in found if p.product_id])
+    return [_priced(position, books) for position in found]
+
+
+def _priced(position: Position, books: dict[str, dict[str, Any]]) -> Position:
+    if position.problem is not None:
+        return position
+    try:
+        spot = _require_app_price(position.symbol, position.product_id)
+        bid, _ask = _read_quote(books, position.product_id)
+    except OrderError as error:
+        return replace(position, problem=error)
+    return replace(position, bid=bid, spot=spot)
+
+
+def shape_stop(position: Position, stop: Decimal, limit: Decimal) -> Ticket:
+    """A stop-limit for all that is free, exactly as :func:`preview` would shape
+    it. Raises the OrderError that would refuse it."""
+    if position.problem is not None:
+        raise position.problem
+    size = position.balance.free
+    ticket = Ticket(position.symbol, "protect", size, limit, stop, position.product_id)
+    return _snap_ticket(ticket, position.product, position.bid, position.spot)
+
+
+# --- routes -----------------------------------------------------------------
+
+
+def private_json(payload: dict[str, Any], status: int = 200):
+    response = jsonify(payload)
+    response.status_code = status
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Cookie"
+    return response
+
+
+def json_body() -> dict[str, Any]:
+    # Requiring JSON also keeps plain cross-site form posts out.
+    data = request.get_json(silent=True) if request.is_json else None
+    if not isinstance(data, dict):
+        raise OrderError("invalid_request", "A JSON object is required.", 400)
+    return data
+
+
+def _owner_request() -> tuple[dict[str, Any], dict[str, Any]]:
+    """The owner and the request body. A stranger is refused before it is read."""
+    user = signed_in_user()
+    require_order_access(user)
+    return user, json_body()
+
+
+def _preview_request() -> tuple[dict[str, Any], int]:
+    user, data = _owner_request()
+    return _preview(user, _parse_ticket(data))
+
+
+def _submit_request() -> tuple[dict[str, Any], int]:
+    user, data = _owner_request()
+    preview_id = str(data.get("preview_id") or "")
+    client_order_id = str(data.get("client_order_id") or "")
+    if not preview_id or not client_order_id:
+        raise OrderError(
+            "invalid_request", "preview_id and client_order_id are required.", 400
+        )
+    return _submit(user, preview_id, client_order_id)
+
+
 @orders_bp.route("/api/portfolio/orders/preview", methods=["POST"])
 def preview_order():
-    return _guarded(_preview)
+    return private_json(*answer_for(_preview_request))
 
 
 @orders_bp.route("/api/portfolio/orders/submit", methods=["POST"])
 def submit_order():
-    return _guarded(_submit)
+    return private_json(*answer_for(_submit_request))

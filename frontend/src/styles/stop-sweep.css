@@ -1,0 +1,55 @@
+/* The stop sweep: many stops on one screen. It builds on order-preview.css.
+   The list scrolls; the title and the buttons stay in view. */
+.stop-sweep { overflow: hidden; }
+.stop-sweep .order-preview__panel {
+  max-width: 640px; max-height: calc(100vh - 2 * var(--space-4)); max-height: calc(100dvh - 2 * var(--space-4));
+  grid-template-rows: auto minmax(0, 1fr) auto; box-sizing: border-box; font-variant-numeric: lining-nums tabular-nums;
+}
+.stop-sweep footer { padding-top: var(--space-3); border-top: 1px solid var(--mw-line); }
+.stop-sweep__body { display: grid; align-content: start; gap: var(--space-4); min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.stop-sweep :where(h3, p, ul) { margin: 0; }
+.stop-sweep :is(.stop-sweep__list, .stop-sweep__left ul) { padding: 0; list-style: none; }
+
+.stop-sweep__tier { display: grid; gap: var(--space-2); }
+.stop-sweep__sum { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px var(--space-3); padding-bottom: var(--space-2); }
+.stop-sweep__sum > p { flex: 1 1 200px; }
+.stop-sweep__sum .order-preview__message { flex-basis: 100%; }
+
+.stop-sweep__list > li {
+  display: grid; grid-template: "pick coin side" auto "pick level level" auto / 32px minmax(0, 1fr) auto;
+  gap: 4px var(--space-2); align-items: center; padding: 10px 0; border-top: 1px solid var(--mw-line);
+}
+.stop-sweep__list > li[data-status] { grid-template: "coin side" auto "level level" auto / minmax(0, 1fr) auto; }
+.stop-sweep__pick { grid-area: pick; align-self: stretch; display: grid; align-content: start; padding-top: 11px; cursor: pointer; }
+.stop-sweep__pick input { width: 20px; height: 20px; margin: 0; accent-color: var(--mw-signal); cursor: inherit; }
+.stop-sweep__coin { grid-area: coin; color: var(--mw-muted); overflow-wrap: anywhere; }
+.stop-sweep__coin b { margin-right: 4px; color: var(--mw-text); font-size: 15px; }
+.stop-sweep__list select {
+  grid-area: side; width: 170px; min-height: 40px; padding: 0 8px; font: inherit; font-size: 13px; font-weight: 700; color: var(--mw-text);
+  background: #0c0912; border: 1px solid var(--mw-line); border-radius: var(--r-2);
+}
+.stop-sweep__level { grid-area: level; display: grid; gap: 2px; color: var(--mw-muted); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.stop-sweep__level b { color: var(--mw-text); font-size: 14px; }
+.stop-sweep__list [data-off] :is(.stop-sweep__coin b, .stop-sweep__level b) { color: var(--mw-muted); }
+.stop-sweep [data-tone="caution"]:is(p, span) { color: var(--caution); }
+.stop-sweep__status { grid-area: side; color: var(--mw-muted); font-size: 13px; font-weight: 700; }
+.stop-sweep__status[data-tone="ok"] { color: var(--status-ok); }
+.stop-sweep__status[data-tone="danger"] { color: var(--danger); }
+.stop-sweep :is(input, select):focus-visible { outline: 2px solid var(--mw-signal); outline-offset: 2px; }
+
+.stop-sweep__left { display: grid; gap: 6px; padding-top: var(--space-3); border-top: 1px solid var(--mw-line); color: var(--mw-muted); font-size: 13px; line-height: 1.45; }
+.stop-sweep__left h3 { color: var(--mw-text); font-size: 14px; }
+.stop-sweep__left ul { display: grid; gap: 4px; }
+.stop-sweep__left li { overflow-wrap: anywhere; }
+.stop-sweep__left b { color: var(--mw-text); }
+
+@media (max-width: 480px) {
+  .stop-sweep .order-preview__panel { max-height: 100vh; max-height: 100dvh; }
+  .stop-sweep footer { position: static; padding-bottom: max(var(--space-3), env(safe-area-inset-bottom)); }
+  /* iPhones may zoom the page in on a menu with smaller text than this. */
+  .stop-sweep__list select { width: 200px; padding: 0 4px 0 8px; font-size: 16px; }
+}
+@media (max-width: 374px) {
+  .stop-sweep__list > li:not([data-status]) { grid-template: "pick coin" auto "pick side" auto "pick level" auto / 32px minmax(0, 1fr); }
+  .stop-sweep__pick { padding-top: 0; }
+}

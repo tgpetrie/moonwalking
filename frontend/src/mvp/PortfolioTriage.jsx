@@ -215,7 +215,7 @@ const withKey = (keys, key, on) => {
 };
 
 /** Every holding on one page: temperature, posture, one-line brief, details on demand. */
-export default function PortfolioTriage({ owner, observationsReady, holdings, market, onOpen, onPreviewOrder, focusedSymbol }) {
+export default function PortfolioTriage({ owner, observationsReady, holdings, market, onOpen, onPreviewOrder, onSetStops, focusedSymbol }) {
   const [bucket, setBucket] = useState("all");
   const [showDust, setShowDust] = useState(false);
   const [sort, setSort] = useState("urgency");
@@ -306,7 +306,13 @@ export default function PortfolioTriage({ owner, observationsReady, holdings, ma
         })}</tbody>
       </table>
       {!rows.length && <p className="triage-empty">{material.length ? "No holdings in this group right now." : "No material holdings"}</p>}
-      {count > 0 && <footer>{count} selected · {totalText(selection)}</footer>}
+      {count > 0 && <footer>
+        <span>{count} selected · {totalText(selection)}</span>
+        {onSetStops && <button type="button" className="desk-focus" aria-haspopup="dialog"
+          onClick={() => onSetStops(new Set(rows.filter((row) => selected.has(rowKey(row.holding))).map((row) => row.holding.symbol)))}>
+          Set stops on {count === 1 ? "this coin" : `these ${count}`}
+        </button>}
+      </footer>}
     </section>
   );
 }

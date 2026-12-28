@@ -17,6 +17,7 @@ vi.mock("../components/ChartReadPanel.jsx", () => ({ default: () => null }));
 
 const PREVIEW = "/api/portfolio/orders/preview";
 const SUBMIT = "/api/portfolio/orders/submit";
+const STOPS = "/api/portfolio/stops/";
 const levels = { stop: 90, support_low: 95, support_high: 98, trim: 120, hourly_atr: 1 };
 const row = (symbol, price_usd, overrides = {}) => ({
   account_id: `${symbol}-id`, symbol, name: symbol, quantity: 10, available_quantity: 10, held_quantity: 0,
@@ -41,6 +42,25 @@ const json = (status, payload) => new Response(JSON.stringify(payload), { status
 const previewed = (body) => json(200, {
   status: "previewed", preview_id: "preview-1", client_order_id: "client-1", expires_in_seconds: 30, product_id: `${body.symbol}-USD`,
   best_bid: "100", balance: null, estimated_fee: "1", commission_rate_pct: 0.4, gross_proceeds: "900", net_proceeds: "899", ...body,
+});
+
+const tiers = Object.fromEntries(["conservative", "normal", "aggressive", "very_aggressive"].map((tier) => [
+  tier, { stop_price: "85", limit_price: "84.66", distance_pct: 5.5, risk_usd: 54, too_close: false },
+]));
+/** The server's list for the stop sweep, one line per holding. */
+const planned = () => json(200, {
+  status: "planned", plan_id: "plan-1", expires_in_seconds: 180, placing: { allowed: true }, levels_stale: false,
+  coins: holdings.map(({ symbol, price_usd, market_value_usd }) => ({
+    symbol, product_id: `${symbol}-USD`, price: String(price_usd), value_usd: market_value_usd, total: "10", base_size: "10",
+    protects_pct: 100, covered_pct: 0, resting_stop: null, tiers, skip: null,
+  })),
+});
+const placed = (coins) => ({
+  run_id: "run-1", plan_id: "plan-1", state: "done", halted: false, reason: null, started_at: 1, finished_at: 2,
+  coins: coins.map((coin) => ({
+    ...coin, product_id: `${coin.symbol}-USD`, base_size: "10", stop_price: "85", limit_price: "84.66",
+    status: "placed", code: null, error: null, order_id: "x", warnings: [],
+  })),
 });
 
 const requests = (path) => fetch.mock.calls.filter(([url]) => String(url).startsWith(path));
@@ -72,6 +92,9 @@ beforeEach(() => {
     if (url.startsWith("/api/portfolio/intel")) return json(200, { status: "live", permissions, holdings });
     if (url.startsWith("/api/holdings-brief")) return json(403, { error: "owner only" });
     if (url === PREVIEW) return onPreview(JSON.parse(init.body));
+    if (url === `${STOPS}status`) return json(200, { status: "ok", run: null });
+    if (url === `${STOPS}plan`) return planned();
+    if (url === `${STOPS}start`) return json(202, { status: "started", run: placed(JSON.parse(init.body).coins) });
     if (url === SUBMIT) return json(200, { status: "submitted", order_id: "venue-order-9", symbol: "PRESS", product_id: "PRESS-USD", base_size: "10", stop_price: "90", limit_price: "89.64" });
     if (url.startsWith("https://api.exchange.coinbase.com/")) return json(200, { quote_increment: "0.01", base_increment: "0.001" });
     if (url.includes("risk-levels")) return json(200, { plan });
@@ -80,6 +103,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  localStorage.clear();
   window.history.replaceState({}, "", "/");
 });
 
@@ -200,5 +224,67 @@ describe("Preview on Coinbase", () => {
     fireEvent.click(within(playbook).getByRole("button", { name: "Preview on Coinbase" }));
     await previewReady();
     expect(orders()).toEqual([{ symbol: "NEWCOIN", intent: "protect", base_size: "10", stop_price: "99", limit_price: "98.6" }]);
+  });
+});
+
+describe("Set stops", () => {
+  const listed = () => screen.findByRole("region", { name: "Stops to set" });
+  const coins = () => screen.getAllByRole("checkbox", { name: /^Set a stop on/ }).map((box) => box.getAttribute("aria-label").split(" ").at(-1));
+  const starts = () => requests(`${STOPS}start`).map(([, init]) => JSON.parse(init.body));
+
+  it("covers every coin from the top of the page, then rereads the portfolio once", async () => {
+    openPage();
+    const button = await screen.findByRole("button", { name: "Set stops" });
+    button.focus();
+    fireEvent.click(button);
+    await listed();
+    expect(coins()).toEqual(["PRESS", "BARE"]);
+    expect(starts()).toEqual([]);
+    expect(requests("/api/portfolio/intel?refresh=1")).toHaveLength(0);
+    click("Place 2 stops on Coinbase");
+    expect(await screen.findByText("2 of 2 stops placed")).toBeInTheDocument();
+    expect(starts()).toEqual([{ plan_id: "plan-1", coins: [{ symbol: "PRESS", tier: "normal" }, { symbol: "BARE", tier: "normal" }] }]);
+    await waitFor(() => expect(requests("/api/portfolio/intel?refresh=1")).toHaveLength(1));
+    click("Done");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button).toHaveFocus();
+    expect(requests("/api/portfolio/intel?refresh=1")).toHaveLength(1);
+  });
+
+  it("covers only the ticked coins from the list", async () => {
+    openPage();
+    fireEvent.click(await screen.findByLabelText("Select BARE"));
+    click("Set stops on this coin");
+    await listed();
+    expect(coins()).toEqual(["BARE"]);
+    click("Close");
+    fireEvent.click(screen.getByLabelText("Select PRESS"));
+    click("Set stops on these 2");
+    await listed();
+    expect(coins()).toEqual(["PRESS", "BARE"]);
+  });
+
+  it("remembers the tier for single orders too, which never change it back", async () => {
+    openPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Set stops" }));
+    await listed();
+    click("Very aggressive");
+    click("Close");
+    fireEvent.click(await rowButton("PRESS, Set stop"));
+    await previewReady();
+    expect(screen.getByRole("button", { name: "Very aggressive" })).toHaveAttribute("aria-pressed", "true");
+    click("Normal");
+    await waitFor(() => expect(orders()).toHaveLength(2));
+    click("Close order preview");
+    fireEvent.click(await rowButton("PRESS, Set stop"));
+    await waitFor(() => expect(orders()).toHaveLength(3));
+    expect(screen.getByRole("button", { name: "Very aggressive" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("is not offered with nothing to protect", async () => {
+    holdings = [];
+    openPage();
+    await screen.findByRole("button", { name: "Refresh Coinbase" });
+    expect(screen.queryByRole("button", { name: "Set stops" })).toBeNull();
   });
 });

@@ -132,8 +132,7 @@ class Coinbase:
             if order.get("client_order_id") == body["client_order_id"]:
                 return self.accepted(order)
         size = next(iter(body["order_configuration"].values()))["base_size"]
-        self.held = str(Decimal(self.held) + Decimal(size))
-        self.balance = str(Decimal(self.balance) - Decimal(size))
+        self.lock(body["product_id"], Decimal(size))
         order = {
             "order_id": f"order-{len(self.open_orders) + 1}",
             "client_order_id": body["client_order_id"],
@@ -145,6 +144,10 @@ class Coinbase:
         self.open_orders.append(order)
         return self.accepted(order)
 
+    def lock(self, product_id, size):
+        self.held = str(Decimal(self.held) + size)
+        self.balance = str(Decimal(self.balance) - size)
+
     @staticmethod
     def accepted(order):
         return Response(
@@ -154,8 +157,11 @@ class Coinbase:
 
 @pytest.fixture
 def desk(monkeypatch):
+    return open_desk(monkeypatch, Coinbase())
+
+
+def open_desk(monkeypatch, venue):
     """The owner is signed in, live orders are on and every price is live."""
-    venue = Coinbase()
     monkeypatch.setenv("ACCOUNT_OWNER_EMAIL", OWNER["email"])
     monkeypatch.setenv("COINBASE_PORTFOLIO_OWNER_EMAIL", OWNER["email"])
     monkeypatch.setenv("ENABLE_LIVE_COINBASE_ORDERS", "true")
@@ -651,6 +657,23 @@ def test_a_lost_answer_is_never_reported_as_failed_or_sent_as_a_new_order(desk, 
     assert desk.http.post(SUBMIT, json=ready).status_code == 200
     first, second = desk.submits
     assert first == second  # same client_order_id: Coinbase will not duplicate it
+
+
+def test_looking_up_an_order_never_sends_one(desk, monkeypatch):
+    ready = signed_off(desk)
+    ids = ready["preview_id"], ready["client_order_id"]
+    answer, status = orders.look_up(OWNER, *ids)
+    assert (status, answer["code"]) == (409, "order_not_placed")
+    desk.submit_answers = [requests.Timeout("slow")]
+    refused(desk.http.post(SUBMIT, json=ready), 502, "order_outcome_unknown")
+    # Well inside the lifetime of the preview, where submit would send it again.
+    answer, status = orders.look_up(OWNER, *ids)
+    assert (status, answer["code"]) == (502, "order_outcome_unknown")
+    assert len(desk.submits) == 1
+    desk.place(desk.submits[0])
+    answer, status = orders.look_up(OWNER, *ids)
+    assert (status, answer["order_id"]) == (200, "order-1")
+    assert len(desk.submits) == 1
 
 
 @pytest.mark.parametrize(

@@ -5,6 +5,10 @@ order route, an order preview, or a non-GET Coinbase request is added anywhere
 else, whether or not anything calls it yet. Building a Coinbase-shaped order
 payload locally (the paper ticket previews do this) is allowed; sending one is
 not. How ``coinbase_orders.py`` itself behaves is in test_coinbase_orders.py.
+
+``stop_sweep.py`` is the one module that may use the order module: it places many
+stops from one request of the owner. The tests below keep that request the only
+way in.
 """
 
 import ast
@@ -151,24 +155,79 @@ def test_the_order_module_can_only_post_to_preview_and_create():
     assert len(writes) == 1 and writes[0] in inside
 
 
-def test_paper_and_automation_code_never_imports_the_order_module():
-    importers = {
+def _mentions(module):
+    return {
         path.relative_to(REPO).as_posix()
         for path in _python_sources()
-        if path != ORDER_MODULE
-        and re.search(r"\bcoinbase_orders\b", path.read_text(encoding="utf-8-sig"))
+        if path.stem != module
+        and re.search(rf"\b{module}\b", path.read_text(encoding="utf-8-sig"))
     }
-    # app.py registers the routes; portfolio_mode.py only mentions it in its docs.
-    assert importers == {"backend/app.py", "backend/portfolio_mode.py"}
-    tree = _parse(REPO / "backend" / "app.py")
-    used = {
+
+
+def _used_from(tree, name):
+    return {
         node.attr
         for node in ast.walk(tree)
         if isinstance(node, ast.Attribute)
         and isinstance(node.value, ast.Name)
-        and node.value.id == "coinbase_orders"
+        and node.value.id == name
     }
-    assert used == {"orders_bp", "configure"}
+
+
+def test_paper_and_automation_code_never_imports_the_order_module():
+    # app.py registers the routes; portfolio_mode.py only mentions it in its docs.
+    assert _mentions("coinbase_orders") == {
+        "backend/app.py",
+        "backend/portfolio_mode.py",
+        "backend/stop_sweep.py",
+    }
+    app = _parse(REPO / "backend" / "app.py")
+    assert _used_from(app, "coinbase_orders") == {"orders_bp", "configure"}
+
+
+def test_nothing_but_the_owners_request_can_start_a_sweep():
+    # The order module only mentions it in its docs.
+    assert _mentions("stop_sweep") == {"backend/app.py", "backend/coinbase_orders.py"}
+    order_module = _parse(ORDER_MODULE)
+    assert not any(
+        "stop_sweep" in alias.name
+        for node in ast.walk(order_module)
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in node.names
+    )
+    app = _parse(REPO / "backend" / "app.py")
+    assert _used_from(app, "stop_sweep") == {"stops_bp", "configure"}
+
+    sweep = _parse(REPO / "backend" / "stop_sweep.py")
+    functions = {n.name: n for n in sweep.body if isinstance(n, ast.FunctionDef)}
+
+    def users_of(name):
+        """The functions that name ``name``, themselves or on the order module."""
+        return {
+            function
+            for function, node in functions.items()
+            if function != name
+            for part in ast.walk(node)
+            if getattr(part, "id", getattr(part, "attr", None)) == name
+        }
+
+    # Orders are sent in one place, which only leads back to the start route.
+    assert users_of("submit") == users_of("preview") == {"_place"}
+    assert users_of("_place") == {"_place_all"}
+    assert users_of("_place_all") == {"_work"}
+    assert users_of("_work") == {"_start"}
+    assert users_of("_start") == {"start_stops"}
+    route = functions["start_stops"].decorator_list[0]
+    assert route.args[0].value == "/api/portfolio/stops/start"
+    assert [m.value for k in route.keywords for m in k.value.elts] == ["POST"]
+    # And it asks for the owner and the server switch before anything else.
+    first = functions["_start"].body[1].value
+    assert first.func.attr == "require_order_access"
+    # The plan reads with the client that can only GET.
+    assert users_of("CoinbaseAdvancedTradeClient") == {"_read_client"}
+    assert not {"send", "CoinbaseOrderClient", "_order_client"} & (
+        _used_from(sweep, "orders") | _used_from(sweep, "client")
+    )
 
 
 def _class(tree, name):

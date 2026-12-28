@@ -2,7 +2,8 @@ import Decimal from "decimal.js";
 import { getBackendBase } from "../config/api.js";
 import { DEFAULT_ASSUMPTIONS, buildPlaybook, loadProductRules } from "./levelPlaybook.js";
 import { decimal, quantize } from "./portfolioPlan.js";
-import { passedNote } from "./stopGuard.js";
+import { passedNote, tiersFor } from "./stopGuard.js";
+import { tierLabel } from "./stopTiers.js";
 
 // Talks to backend/coinbase_orders.py and builds the ticket it is asked to
 // preview. The server rechecks and re-rounds everything: numbers worked out
@@ -30,7 +31,8 @@ export class OrderApiError extends Error {
   }
 }
 
-async function post(path, body, { signal, timeoutMs }) {
+/** The server's answer, { status, payload }. Throws when there is none in time. */
+export async function ask(path, { method = "POST", body, signal, timeoutMs }) {
   const controller = new AbortController();
   const stop = () => controller.abort();
   const timer = setTimeout(stop, timeoutMs);
@@ -38,10 +40,11 @@ async function post(path, body, { signal, timeoutMs }) {
   signal?.addEventListener("abort", stop, { once: true });
   try {
     const response = await fetch(`${getBackendBase()}${path}`, {
-      method: "POST",
+      method,
       credentials: "include",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      ...(method === "GET" ? { headers: { Accept: "application/json" } } : {
+        headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body),
+      }),
       signal: controller.signal,
     });
     // An HTML error page from a proxy reads as an empty answer.
@@ -57,7 +60,7 @@ async function post(path, body, { signal, timeoutMs }) {
 export async function previewOrder(body, { signal } = {}) {
   let answer;
   try {
-    answer = await post("/api/portfolio/orders/preview", body, { signal, timeoutMs: PREVIEW_TIMEOUT_MS });
+    answer = await ask("/api/portfolio/orders/preview", { body, signal, timeoutMs: PREVIEW_TIMEOUT_MS });
   } catch {
     throw new OrderApiError("The server did not answer. No order was sent.");
   }
@@ -78,7 +81,7 @@ export async function previewOrder(body, { signal } = {}) {
 export async function submitOrder({ preview_id, client_order_id }, { retry = false } = {}) {
   let answer;
   try {
-    answer = await post("/api/portfolio/orders/submit", { preview_id, client_order_id }, { timeoutMs: SUBMIT_TIMEOUT_MS });
+    answer = await ask("/api/portfolio/orders/submit", { body: { preview_id, client_order_id }, timeoutMs: SUBMIT_TIMEOUT_MS });
   } catch {
     return { outcome: "unknown", code: "unreachable", message: "The server did not answer.", payload: {} };
   }
@@ -126,13 +129,16 @@ export function snapSize(size, baseIncrement) {
   return snapped?.gt(0) ? snapped : null;
 }
 
-const BASIS = ({ level, preset }) => {
-  if (preset === "tight") return `Tight stop: ${level.basis}`;
-  if (level.breached) return `New level: ${level.fallback.basis}`;
+function normalBasis({ level, stop }) {
+  if (level.breached) return `New level: ${stop.basis}`;
   if (level.estimated) return "Estimate: support minus 1 ATR";
   if (level.capped) return "Swing stop, tightened by your loss cap";
   return level.defended ? "Swing stop: 48h, 2.5x hourly ATR" : "Your swing stop level";
-};
+}
+/** Where the stop comes from. A tier with nowhere of its own to go rests at Normal. */
+const stopBasis = ({ level, stop, normal, tier }) => (stop === normal
+  ? `${tier === "normal" ? "" : "Same as Normal for this coin. "}${normalBasis({ level, stop })}`
+  : `${tierLabel(tier)}: ${stop.basis}`);
 
 /** What is free, when an open order already holds coins this share would need. Otherwise null. */
 export function freeSize(holding, slicePct) {
@@ -156,9 +162,12 @@ function trimLimit(target, { price, bid, tick }) {
   };
 }
 
-const levelFor = (holding, { rules, intent, preset }) => {
-  const { price, trim, lock, protect } = buildPlaybook({ holding, slicePct: 100, rules: rules || {} });
-  return { price, level: intent === "trim" ? trim : preset === "tight" ? lock : protect };
+/** The playbook's level, and for a stop the pair to place at this tier. */
+const levelFor = (holding, { rules, intent, tier }) => {
+  const { price, trim, protect } = buildPlaybook({ holding, slicePct: 100, rules: rules || {} });
+  if (intent === "trim") return { price, level: trim };
+  const tiers = tiersFor(holding, { step: rules?.price_increment });
+  return { price, level: protect, stop: tiers?.[tier] ?? null, normal: tiers?.normal ?? null };
 };
 
 /**
@@ -168,16 +177,15 @@ const levelFor = (holding, { rules, intent, preset }) => {
  * under the live price: once the saved one is passed the ticket takes the new
  * level under it, and `warning` says so.
  */
-export function buildOrderTicket({ holding, rules, intent, preset, slicePct, size = null, bid = null }) {
-  let { price, level } = levelFor(holding, { rules, intent, preset });
+export function buildOrderTicket({ holding, rules, intent, tier, slicePct, size = null, bid = null }) {
+  let { price, level, stop: placed, normal } = levelFor(holding, { rules, intent, tier });
   // The live bid in the server's last answer can already be under a stop worked out at the page's price.
-  if (intent !== "trim" && price !== null && decimal(bid)?.lte((level.fallback ?? level).trigger ?? 0)) {
-    ({ price, level } = levelFor({ ...holding, price_usd: Number(bid) }, { rules, intent, preset }));
+  if (price !== null && decimal(bid)?.lte(placed?.trigger ?? 0)) {
+    ({ price, level, stop: placed, normal } = levelFor({ ...holding, price_usd: Number(bid) }, { rules, intent, tier }));
   }
   if (price === null) return { unavailable: "There is no live price for this coin right now. Refresh to try again." };
   if (level.unavailable) return { unavailable: level.unavailable };
-  if (level.breached && !level.fallback) return { unavailable: passedNote(level.guard) };
-  const placed = level.fallback ?? level;
+  if (intent !== "trim" && !placed) return { unavailable: passedNote(level.guard) };
 
   const quantity = decimal(holding.quantity);
   const amount = snapSize(size ?? quantity?.times(slicePct).div(100), rules?.base_increment);
@@ -198,7 +206,7 @@ export function buildOrderTicket({ holding, rules, intent, preset, slicePct, siz
       symbol: holding.symbol, intent, base_size: amount.toFixed(), limit_price: limit.toFixed(),
       ...(stop ? { stop_price: stop.toFixed() } : {}),
     },
-    basis: trim?.basis ?? BASIS({ level, preset }),
+    basis: trim?.basis ?? stopBasis({ level, stop: placed, normal, tier }),
     bufferPct: level.bufferPct ?? null,
     warning: level.breached ? passedNote(level.guard) : null,
     // The server's field names, so the modal reads an estimate and a preview alike.

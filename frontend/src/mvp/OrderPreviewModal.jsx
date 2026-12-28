@@ -1,35 +1,16 @@
-import { useEffect, useId, useReducer, useRef, useState } from "react";
+import { useEffect, useId, useReducer, useRef } from "react";
 import { createPortal } from "react-dom";
 import { buildOrderTicket, freeSize, loadOrderRules, previewOrder, rowBalance, snapSize, submitOrder } from "./coinbaseOrdersClient.js";
+import { Picker, cash, exact, note, price, useDialogKeys, useSecondsLeft } from "./orderDialog.jsx";
 import { decimal } from "./portfolioPlan.js";
 import { postureFacts } from "./postureResolver.js";
 import { LIMIT_BUFFER_PCT, MID_LIMIT_BUFFER_PCT } from "./stopLimit.js";
+import { TIER_OPTIONS, USUAL_TIER } from "./stopTiers.js";
 import "../styles/order-preview.css";
 
 const INTENTS = [["protect", "Protect / Stop-Limit"], ["trim", "Trim / Limit Sell"]];
-const PRESETS = [["swing", "Swing 2.5x ATR"], ["tight", "Tight Lock-Gains"]];
 const SHARES = [25, 50, 100].map((share) => [share, `${share}%`]);
 
-const NOTES = {
-  WIDE_SPREAD: "The gap between buyers and sellers is wide right now, over 1%.",
-  WIDE_LIMIT_BUFFER: "This coin's price steps are coarse, so the limit sits more than 5% under the stop.",
-  LIMIT_LOWERED_TO_KEEP_GAP: "The limit was lowered to stay 2 price steps under the stop.",
-};
-const note = (code) => NOTES[code] || `Coinbase says: ${String(code).replace(/_/g, " ").toLowerCase()}`;
-
-/** Every digit that will be sent, grouped for reading. Rounding here could hide a wrong price. */
-function exact(value, minPlaces = 0) {
-  const number = decimal(value);
-  if (!number) return "Unavailable";
-  const [whole, part] = number.toFixed(Math.max(minPlaces, number.decimalPlaces())).split(".");
-  return whole.replace(/\B(?=(\d{3})+$)/g, ",") + (part ? `.${part}` : "");
-}
-const price = (value) => (decimal(value) ? `$${exact(value, 2)}` : "Unavailable");
-function cash(value) {
-  const number = decimal(value);
-  if (!number) return "Unavailable";
-  return number.gt(0) && number.lt(0.01) ? "Under $0.01" : `$${exact(number.toFixed(2), 2)}`;
-}
 const share = (value) => `${Number(value).toFixed(2)}%`;
 
 // One reducer, so a preview can never be shown next to a ticket it was not for.
@@ -63,57 +44,6 @@ function reducer(state, action) {
     default:
       return state;
   }
-}
-
-/** Whole seconds until `deadline`, or null without one. Read from the clock, so a throttled tab is never wrong. */
-function useSecondsLeft(deadline) {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (!deadline) return undefined;
-    const timer = setInterval(() => tick((n) => n + 1), 250);
-    return () => clearInterval(timer);
-  }, [deadline]);
-  return deadline ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) : null;
-}
-
-/** Focus starts in the dialog, stays there, and goes back where it was. */
-function useDialogKeys(panel, close) {
-  const closing = useRef(close);
-  closing.current = close;
-  useEffect(() => {
-    const before = document.activeElement;
-    panel.current?.focus();
-    const onKey = (event) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        closing.current();
-      } else if (event.key === "Tab") {
-        const stops = [...(panel.current?.querySelectorAll("button:not(:disabled)") ?? [])];
-        const [from, to] = event.shiftKey ? [stops[0], stops.at(-1)] : [stops.at(-1), stops[0]];
-        const active = document.activeElement;
-        // A button that was just disabled drops focus to the page behind.
-        if (!panel.current?.contains(active) || active === from || (active === panel.current && event.shiftKey)) {
-          event.preventDefault();
-          to?.focus();
-        }
-      }
-    };
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("keydown", onKey, true);
-      before?.focus?.();
-    };
-  }, [panel]);
-}
-
-function Picker({ label, options, value, onChange, disabled }) {
-  return (
-    <div className="order-preview__picker" role="group" aria-label={label}>
-      {options.map(([key, text]) => (
-        <button key={key} type="button" aria-pressed={key === value} disabled={disabled} onClick={() => onChange(key)}>{text}</button>
-      ))}
-    </div>
-  );
 }
 
 const Rows = ({ rows }) => (
@@ -192,7 +122,7 @@ function BlockedOrder({ error }) {
   );
 }
 
-function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced }) {
+function OrderDialog({ holding, initialIntent, initialTier, onClose, onPlaced }) {
   const { symbol } = holding;
   const title = useId();
   const panel = useRef(null);
@@ -204,7 +134,7 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
   const [state, dispatch] = useReducer(reducer, null, () => ({
     holding, rules: undefined, ticket: null, readOnly: false, phase: { kind: "loading" },
     choice: {
-      intent: initialIntent, preset: initialPreset, shares: USUAL_SHARE, size: freeSize(holding, USUAL_SHARE[initialIntent]),
+      intent: initialIntent, tier: initialTier, shares: USUAL_SHARE, size: freeSize(holding, USUAL_SHARE[initialIntent]),
     },
   }));
   const { choice, ticket, phase, readOnly, rules } = state;
@@ -282,7 +212,7 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
           <div className="order-preview__choices">
             <Picker label="Order type" options={INTENTS} value={choice.intent} disabled={locked}
               onChange={(intent) => choose({ intent, size: freeSize(latest.current, choice.shares[intent]) })} />
-            {protect ? <Picker label="Stop preset" options={PRESETS} value={choice.preset} disabled={locked} onChange={(preset) => choose({ preset })} /> : null}
+            {protect ? <Picker label="Stop tier" options={TIER_OPTIONS} value={choice.tier} disabled={locked} onChange={(tier) => choose({ tier })} /> : null}
             <Picker label="Share of position" options={SHARES} value={choice.size ? null : choice.shares[choice.intent]} disabled={locked} onChange={setShare} />
           </div>
 
@@ -361,12 +291,12 @@ function OrderDialog({ holding, initialIntent, initialPreset, onClose, onPlaced 
  * Keep it mounted until `onClose`, even if the coin or its sheet goes away: it
  * may be holding the answer about a real order.
  */
-export default function OrderPreviewModal({ holding, initialIntent = "protect", initialPreset = "swing", onClose, onPlaced }) {
+export default function OrderPreviewModal({ holding, initialIntent = "protect", initialTier = USUAL_TIER, onClose, onPlaced }) {
   // A coin that sells out leaves the page's list. The answer about its order
   // must not leave the screen with it, so the last row stays until it is closed.
   const last = useRef(null);
   if (holding) last.current = holding;
   if (!last.current) return null;
   const close = () => { last.current = null; onClose?.(); };
-  return <OrderDialog key={last.current.symbol} holding={last.current} onClose={close} {...{ initialIntent, initialPreset, onPlaced }} />;
+  return <OrderDialog key={last.current.symbol} holding={last.current} onClose={close} {...{ initialIntent, initialTier, onPlaced }} />;
 }
