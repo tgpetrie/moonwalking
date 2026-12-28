@@ -111,6 +111,16 @@ def test_a_thinner_market_never_lowers_what_the_owner_keeps(desk, stop):  # noqa
     assert planned("90.5") == terms("90.5", "89.65")
 
 
+def test_a_limit_right_under_its_stop_waits_for_a_bigger_rise(desk, stop):  # noqa: F811
+    shown(stop)["limit_price"] = "90"
+    # The limit has to go up too, and stay two steps under the stop.
+    with pytest.raises(orders.OrderError) as error:
+        planned("90.02")
+    assert error.value.code == "stop_high_enough"
+    assert planned("90.03") == terms("90.03", "90.01")
+    assert planned("94") == terms("94", "93.62")
+
+
 # --- what may be moved ------------------------------------------------------
 
 

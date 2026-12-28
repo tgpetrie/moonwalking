@@ -1653,7 +1653,10 @@ def plan_raise(now: Terms, market: Position, target: Decimal) -> Terms:
     )
     limit = _snap(min(limit, stop - MIN_STOP_LIMIT_TICKS * tick), tick, ROUND_FLOOR)
     # Less volume asks for a lower limit, but what the owner keeps never shrinks.
-    new = Terms(now.size, stop, max(limit, now.limit + tick))
+    limit = max(limit, now.limit + tick)
+    if stop - limit < MIN_STOP_LIMIT_TICKS * tick:
+        raise _high_enough()  # its limit is right under it: wait for a bigger rise
+    new = Terms(now.size, stop, limit)
     _require_raise(now, new, market)
     return new
 
