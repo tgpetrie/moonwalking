@@ -28,8 +28,9 @@ portfolio triage, the brief and the live Telegram watch all read it.
 
 - It trails the highest price seen while held by 2.5 × the average of the last
   48 completed hourly true ranges, and never by less than 2 × the usual hourly ATR.
-- It is never more than 8% below spot when set or raised. Large holdings also
-  stay within about $120 of loss. This cap wins over the 2 ATR minimum, and the
+- It is never more than 8% below spot when set or raised. Holdings worth
+  $1,000 or more and holdings in the Large alert tier also stay within about
+  $120 of loss. This cap wins over the 2 ATR minimum, and the
   card and the alert say so when it does.
 - It only moves up. Selling the whole position clears it.
 - The support-based stop stays on the page as **Deep structure floor**.

@@ -130,6 +130,15 @@ def test_trail_volatility_excludes_incomplete_and_missing_hours():
     assert compute_levels(rows[1:], 150, as_of=49 * 3600 + 10)["atr_48h"] is None
 
 
+def test_dollar_cap_applies_before_the_large_alert_tier(tmp_path):
+    store = brief.HoldingsBriefStore(tmp_path / "brief.db")
+    entry = _cycle(store, 1, zec_row(qty=3.5))
+    assert entry["tier"] == "medium"
+    assert entry["active_stop"] == 696.38
+    assert (730.66 - entry["active_stop"]) * entry["quantity"] <= 120
+    assert defense.next_stop(entry, 690)[0] == 655.71
+
+
 def test_order_status_distinguishes_unknown_partial_and_triggered():
     e = {"quantity": 2, "orders_known": False}
     assert "status unknown" in brief.risk_text(e, 730, 680)

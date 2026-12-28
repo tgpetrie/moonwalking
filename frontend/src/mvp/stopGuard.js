@@ -11,6 +11,7 @@ import { LIMIT_BUFFER_PCT, limitUnder } from "./stopLimit.js";
 // The loss caps in backend/holding_defense.py: a share of price, and dollars for a large position.
 const MAX_DISTANCE = 0.08;
 const MAX_LARGE_RISK_USD = 120;
+const LARGE_DEFENSE_VALUE_USD = 1000;
 
 export const positive = (value) => {
   const parsed = Number(value);
@@ -36,7 +37,8 @@ function nextStop({ price, floor, fastAtr, slowAtr, units, tier, volumeUsd, step
   if (positive(floor) !== null && spot.minus(fast ?? 0).gte(floor) && spot.gt(floor)) anchors.push([new Decimal(floor), "Deep structure floor"]);
   if (!anchors.length) return null;
   const share = spot.times(MAX_DISTANCE);
-  const dollars = tier === "large" && units > 0 ? new Decimal(MAX_LARGE_RISK_USD).div(units) : null;
+  const dollarCap = units > 0 && (tier === "large" || spot.times(units).gte(LARGE_DEFENSE_VALUE_USD));
+  const dollars = dollarCap ? new Decimal(MAX_LARGE_RISK_USD).div(units) : null;
   anchors.push(dollars?.lt(share) ? [spot.minus(dollars), `$${MAX_LARGE_RISK_USD} loss cap`] : [spot.minus(share), "8% loss cap"]);
   const [level, basis] = anchors.reduce((best, next) => (next[0].gt(best[0]) ? next : best));
   const gap = Decimal.max(positive(step) ?? 0, spot.times(LIMIT_BUFFER_PCT).div(100));
