@@ -180,11 +180,13 @@ class TelegramSender:
         enabled_env: str = "MW_HOLDINGS_TELEGRAM_ENABLED",
         test_text: str | None = None,
         topic: str = "DIGEST",
+        loud: bool = False,
     ):
         self._post = post or _post_json
         self.enabled_env = enabled_env
         self._test_text = test_text or _TEST_TEXT
         self.topic = topic
+        self.loud = loud
         self.local = threading.local()
 
     def configured(self) -> bool:
@@ -209,10 +211,11 @@ class TelegramSender:
             "chat_last4": chat[-4:] if chat else None,
         }
 
-    def send_html(self, text: str) -> tuple[bool, str]:
-        return self.dispatch(text, self.topic)
+    def send_html(self, text: str, *, loud: bool = False) -> tuple[bool, str]:
+        return self.dispatch(text, self.topic, loud=loud)
 
-    def dispatch(self, text, topic, edit=None, markup=None):
+    def dispatch(self, text, topic, edit=None, markup=None, *, loud=False):
+        """A message arrives without sound unless it, or its sender, is ``loud``."""
         self.local.receipt = None
         if not self.configured():
             return False, "not_configured"
@@ -227,6 +230,8 @@ class TelegramSender:
             "parse_mode": "HTML",
             "disable_web_page_preview": True,
         }
+        if not edit:
+            body["disable_notification"] = not (loud or self.loud)
         if markup and _buttons_enabled():
             body["reply_markup"] = markup
         thread = _env(f"TELEGRAM_TOPIC_{topic}_ID")

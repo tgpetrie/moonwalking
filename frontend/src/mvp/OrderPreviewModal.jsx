@@ -89,7 +89,7 @@ function LockedNotice({ balance, symbol, short }) {
   );
 }
 
-function PlacedOrder({ result, again }) {
+function PlacedOrder({ result, again, fee }) {
   const { payload: order } = result;
   return (
     <section className="order-preview__notice" data-tone="ok" role="status">
@@ -99,6 +99,7 @@ function PlacedOrder({ result, again }) {
         ["Sell", `${exact(order.base_size)} ${order.symbol} on ${order.product_id}`],
         order.stop_price && ["Stop", price(order.stop_price)],
         ["Limit", price(order.limit_price)],
+        fee != null && ["Coinbase fee if it sells", `about ${cash(fee)}`],
         again && ["Buy the same back at", `${price(again)} or lower`],
         order.venue_status && ["Status", String(order.venue_status).toLowerCase()],
         ["Order ID", <code key="id">{order.order_id}</code>],
@@ -314,7 +315,7 @@ function OrderDialog({ holding, initialIntent, initialPlace, onClose, onPlaced }
       ) : null}
     </Step>
     {terms ? (
-      <Outcome {...{ symbol, again }} keeps={terms.net_proceeds} now={worth} feeKnown={Boolean(preview) || fee.known} busy={phase.kind === "loading"}
+      <Outcome {...{ symbol, again }} keeps={terms.net_proceeds} fee={terms.estimated_fee} now={worth} feeKnown={Boolean(preview) || fee.known} busy={phase.kind === "loading"}
         what={protect ? stopText({ symbol, size: terms.base_size, stop: terms.stop_price, limit: terms.limit_price })
           : `Once one ${symbol} rises to ${price(terms.limit_price)}, this sells ${size}, never for less than that.`}
         odds={coin ? oddsText(history, step) : null} warnings={[coin && closeText(coin, step, fee), ...notes.map(note)]}>
@@ -336,7 +337,7 @@ function OrderDialog({ holding, initialIntent, initialPlace, onClose, onPlaced }
         </header>
 
         <div className="order-preview__body">
-          {phase.kind === "placed" ? <PlacedOrder result={phase.result} again={again} />
+          {phase.kind === "placed" ? <PlacedOrder result={phase.result} again={again} fee={preview?.estimated_fee} />
             : phase.kind === "unknown" ? <><UnknownOrder phase={phase} />{details}</> : steps}
         </div>
 

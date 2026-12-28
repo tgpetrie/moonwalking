@@ -170,7 +170,7 @@ def test_each_hourly_atr_further_down_sends_again_and_moves_the_reference(sol):
     assert len(play((0, 103.0), (1, 99.5))) == 1
     assert play((2, 98.7)) == []  # 0.8 lower, ATR is about 1
     (worse,) = play((3, 98.4))
-    assert "worse than the last alert" in worse
+    assert "Worse than the last alert." in worse
     assert play((4, 97.6)) == []  # 0.8 below that alert, not 1.9 below the first
     assert len(play((5, 97.4))) == 1
     assert play((6, 98.5), (7, 97.4)) == []  # back to a price already alerted

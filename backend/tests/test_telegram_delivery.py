@@ -42,7 +42,16 @@ def test_sends_html_to_the_configured_chat_only():
         "text": "<b>hi</b>",
         "parse_mode": "HTML",
         "disable_web_page_preview": True,
+        "disable_notification": True,
     }
+
+
+def test_a_message_is_silent_unless_it_or_its_sender_is_loud():
+    sender = _sender()
+    sender.send_html("now", loud=True)
+    sender.loud = True
+    sender.send_html("too")
+    assert [body["disable_notification"] for _, body in sender.calls] == [False, False]
 
 
 def test_send_has_no_recipient_parameter():
@@ -51,6 +60,7 @@ def test_send_has_no_recipient_parameter():
     assert list(inspect.signature(td.TelegramSender.send_html).parameters) == [
         "self",
         "text",
+        "loud",
     ]
 
 

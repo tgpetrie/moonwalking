@@ -168,7 +168,7 @@ class Sender:
     def configured(self):
         return True
 
-    def dispatch(self, text, topic, edit=None, markup=None):
+    def dispatch(self, text, topic, edit=None, markup=None, loud=False):
         self.sent.append(dict(text=text, topic=topic, markup=markup))
         self.local.receipt = ("1", None, len(self.sent))
         return True, "sent"
@@ -197,7 +197,7 @@ def _event(kind="support_broken", symbol="AMP"):
     )
 
 
-def test_alert_has_context_and_buttons(store, monkeypatch):
+def test_alert_is_short_and_has_buttons(store, monkeypatch):
     lows = [11, 10.2, 11, 10.1, 11]
     monkeypatch.setattr(
         hac, "candle_source", lambda s: _bars([11, 10.5, 11, 10.4, 11], lows)
@@ -205,9 +205,7 @@ def test_alert_has_context_and_buttons(store, monkeypatch):
     sender = Sender()
     hw.deliver([_event()], store=store, sender=sender, now=NOW)
     message = sender.sent[0]
-    assert "Support 10" in message["text"] and "held each time" in message["text"]
-    assert "No verified news" in message["text"]
-    assert "Why this alert" not in message["text"]
+    assert len(message["text"].splitlines()) <= 3
     assert message["markup"]["inline_keyboard"][0][0]["text"] == "Open AMP"
 
 

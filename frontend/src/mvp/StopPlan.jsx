@@ -3,7 +3,7 @@ import { Notice, Step, cash, price, sells } from "./orderDialog.jsx";
 import RestingStops from "./RestingStops.jsx";
 import { HitCurve, percentOf } from "./StopScale.jsx";
 import {
-  ColumnNames, Fact, Facts, Marks, More, Outcome, PriceHistory, StopColumns, StopLine, StopPicker, closeText, feeText, missing, oddsText, stopText,
+  ColumnNames, Fact, Facts, FeeLine, Marks, More, Outcome, PriceHistory, StopColumns, StopLine, StopPicker, closeText, feeText, missing, oddsText, stopText,
 } from "./StopPicker.jsx";
 import { mostFrom, riskLine, roundTrip, tooClose, worth } from "./stopScale.js";
 import { tierNear } from "./stopTiers.js";
@@ -20,6 +20,9 @@ function rangeText(rows) {
   const range = near === far ? near : `${near} to ${far}`;
   return `${rows.length === 1 ? "The stop is" : "The stops are"} ${range} under the price now${near === far || rows.length < 3 ? "" : `, typically ${middle}`}.`;
 }
+
+/** What Coinbase charges if this stop sells: the sale at its limit, less what is kept. */
+const feeOn = ({ coin, step, kept }) => Number(coin.base_size) * step.limit - kept;
 
 /** The slider for every coin at once, and what it means for the ticked ones. */
 function AllCoins({ rows, place, fee, line, entries, reading, disabled, onPlace }) {
@@ -63,6 +66,7 @@ function AllCoins({ rows, place, fee, line, entries, reading, disabled, onPlace 
               ].filter(Boolean).join(" · ") : why}
             </Fact>
           </Facts>
+          <FeeLine fee={sum(chosen, feeOn)} many={many > 1} />
           <p>A stop may not sell if the price drops right past its limit.</p>
         </section>
         <More name="Show price history">
@@ -94,7 +98,7 @@ function OneCoin({ row, place, fee, reading, disabled, onPlace }) {
       said={`${tierNear(place).label}: stop ${price(step.stop)}, ${step.under.toFixed(2)}% under the price, keeps at least ${cash(kept)}`}>
       <StopLine {...{ coin, step, place }} />
     </StopPicker>
-    <Outcome {...{ symbol, again }} keeps={kept} now={worth(coin)} feeKnown={fee.known} what={stopText({ symbol, size, stop: step.stop, limit: step.limit })}
+    <Outcome {...{ symbol, again }} keeps={kept} fee={feeOn(row)} now={worth(coin)} feeKnown={fee.known} what={stopText({ symbol, size, stop: step.stop, limit: step.limit })}
       odds={oddsText(history, step)} warnings={[closeText(coin, step, fee)]} />
     <PriceHistory {...{ coin, step, place, history, reading, fee, paid, gain, disabled }} onChange={onPlace} />
   </>;

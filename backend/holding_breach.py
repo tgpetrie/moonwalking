@@ -151,7 +151,12 @@ def gate(store, observations, moves, now: float) -> list[dict[str, Any]]:
 def settle(store, event: dict[str, Any], delivery: str, now: float) -> None:
     """Record an alert the gate allowed, once its delivery is known."""
     # Without Telegram the Portfolio page's list is where alerts reach you.
-    reached = delivery in ("sent", "queued", "skipped:not_configured")
+    reached = delivery in (
+        "sent",
+        "queued",
+        "skipped:not_configured",
+        "skipped:small_holding",  # the page's list is where it was meant to go
+    )
     _records(store)[event["symbol"]] = dict(
         EMPTY, alert_ts=now if reached else None, alert_price=event["price"]
     )

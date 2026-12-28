@@ -30,6 +30,7 @@ AMP = dict(
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
+    monkeypatch.setenv("MW_WATCH_SMALL_TELEGRAM", "1")
     for name in (
         "MW_WATCH_SENSITIVITY",
         "MW_WATCH_COOLDOWN_SECONDS",
@@ -299,7 +300,6 @@ def test_amp_night_replay_sends_three_messages_not_thirty(store):
     assert sorted(kinds) == ["near_stop", "support_broken", "support_held"]
     assert len(sender.sent) == 3
     assert "slipped below its support zone" in sender.sent[0]
-    assert "LOOK NOW" in sender.sent[0]
 
 
 def test_reentering_same_state_inside_cooldown_stays_quiet(store):
@@ -334,7 +334,7 @@ def test_small_position_hears_trim_hit(store):
     sender, tick = _watch(store, dict(AMP, quantity=10_000), total=100_000)
     tick(990, 0.0004530)
     tick(1000, 0.0004712)
-    assert len(sender.sent) == 1 and "reached its first trim" in sender.sent[0]
+    assert len(sender.sent) == 1 and "reached its take-profit level" in sender.sent[0]
 
 
 def test_legacy_mode_restores_flat_bands(store, monkeypatch):

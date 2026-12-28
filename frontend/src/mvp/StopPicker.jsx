@@ -56,17 +56,23 @@ export const ColumnNames = (props) => (
 export const More = ({ name, children }) => <details className="order-more"><summary>{name}</summary><div>{children}</div></details>;
 
 /** What selling `size` of a coin comes to: the two numbers that matter, what the order does, and what to know about it. */
-export const Outcome = ({ symbol, keeps, now, again, feeKnown = true, what, odds = null, warnings = [], busy, children }) => (
+export const Outcome = ({ symbol, keeps, now, again, fee = null, feeKnown = true, what, odds = null, warnings = [], busy, children }) => (
   <section className="order-outcome" aria-label="What this does" aria-busy={busy}>
     <Facts big>
       <Fact name="You keep at least" value={cash(keeps)}>after the {feeKnown ? "" : "estimated "}fee.{now === null ? "" : ` Worth ${cash(now)} now.`}</Fact>
       <Fact name="Buy the same back at" value={again ? price(again) : "Unknown"}>{again ? `or lower for one ${symbol}, both fees counted.` : ""}</Fact>
     </Facts>
+    {fee === null ? null : <FeeLine fee={fee} />}
     <p>{what}</p>
     {odds ? <p>{odds}</p> : null}
     {warnings.filter(Boolean).map((text) => <p key={text} data-tone="caution">{text}</p>)}
     {children}
   </section>
+);
+
+/** What Coinbase charges for the sale, in dollars, where it can be seen without opening anything. */
+export const FeeLine = ({ fee, many = false }) => (
+  <p className="order-outcome__fee">Coinbase {many ? "fees if they sell" : "fee if it sells"}: <b>about {cash(fee)}</b>, already taken off what you keep.</p>
 );
 
 /** What a stop-limit does, in plain words. */

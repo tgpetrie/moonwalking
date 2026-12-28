@@ -723,34 +723,25 @@ def format_story(
     story: Story, *, urgent: bool, now: float, follow_up: bool = False
 ) -> str:
     spec = CATEGORY_RULES[story.category]
-    level = "URGENT" if urgent else "Heads up"
-    head = f"{spec['icon']} <b>{level} · {html.escape(spec['label'])}</b>"
-    if follow_up:
-        head += " · update"
-    names = [
-        _source_name(k) for k in sorted(story.outlets, key=lambda k: -story.outlets[k])
-    ]
-    where = html.escape(names[0]) + " · " + _ago(now - story.first_ts)
-    if len(names) > 1:
-        where += " · also " + html.escape(", ".join(names[1:4]))
-    lines = [head, "", f"<b>{html.escape(story.title[:280])}</b>", where]
-    if story.held:
-        lines.append("Mentions your holdings: " + html.escape(", ".join(story.held)))
-    lines += ["", html.escape(spec["why"])]
+    title = html.escape(story.title[:200])
     if story.url and story.url.startswith("https://"):
-        lines.append(
-            f'<a href="{html.escape(story.url, quote=True)}">Read the source</a>'
-        )
-    lines += ["", "<i>Headline alert, not advice. Check the source before acting.</i>"]
+        title = f'<a href="{html.escape(story.url, quote=True)}">{title}</a>'
+    names = sorted(story.outlets, key=lambda k: -story.outlets[k])
+    more = f" +{len(names) - 1} more" if len(names) > 1 else ""
+    where = f"{spec['label']} · {_source_name(names[0])}{more} · {_ago(now - story.first_ts)}"
+    if urgent:
+        where = "Urgent · " + where
+    if follow_up:
+        where += " · update"
+    lines = [f"{spec['icon']} <b>{title}</b>", html.escape(where)]
+    if story.held:
+        lines.append("You hold: " + html.escape(", ".join(story.held)))
     return "\n".join(lines)
 
 
 def format_buzz(title: str, lines: list[str]) -> str:
-    body = "\n".join("• " + html.escape(line[:200]) for line in lines[:4])
-    return (
-        f"🔥 <b>Buzz · {html.escape(title)}</b>\n\n{body}\n\n"
-        "<i>Attention is not direction. Check the chart before acting.</i>"
-    )
+    body = "\n".join(html.escape(line[:160]) for line in lines[:2])
+    return f"🔥 <b>Buzz · {html.escape(title)}</b>\n{body}"
 
 
 # ---------------------------------------------------------------------- watcher

@@ -14,6 +14,7 @@ import holdings_watch as hw
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
+    monkeypatch.setenv("MW_WATCH_SMALL_TELEGRAM", "1")
     for name in (
         "MW_WATCH_COOLDOWN_SECONDS",
         "MW_WATCH_MAX_MINOR_PER_DAY",
@@ -46,7 +47,7 @@ class Sender:
     def configured(self):
         return True
 
-    def dispatch(self, text, topic, edit=None, markup=None):
+    def dispatch(self, text, topic, edit=None, markup=None, loud=False):
         self.local.receipt = None
         if edit:
             self.edits.append((edit[2], text))
@@ -264,7 +265,7 @@ def test_watcher_sell_off_sends_one_digest_with_btc_context(store):
     alone = [text for _, text in sender.sent if "PORTFOLIO DIP" not in text]
     assert len(digests) == 1
     # Only the first two coins had messages of their own (a drop and a break).
-    assert {text.split("<b>")[2].split()[0] for text in alone} == {"AAA", "BBB"}
+    assert {text.split("<b>")[1].split()[0] for text in alone} == {"AAA", "BBB"}
     assert "Market-wide" in (sender.edits[-1][1] if sender.edits else digests[0])
     assert "BTC -" in digests[0]
     assert hd.snapshot(store)["members"] == list(coins)
