@@ -1652,7 +1652,7 @@ def plan_raise(now: Terms, market: Position, target: Decimal) -> Terms:
     )
     limit = _snap(min(limit, stop - MIN_STOP_LIMIT_TICKS * tick), tick, ROUND_FLOOR)
     # Less volume asks for a lower limit, but what the owner keeps never shrinks.
-    new = Terms(now.size, stop, max(limit, now.limit))
+    new = Terms(now.size, stop, max(limit, now.limit + tick))
     _require_raise(now, new, market)
     return new
 
@@ -1665,7 +1665,9 @@ def _require_raise(now: Terms, new: Terms, market: Position) -> None:
     tick = market.price_tick
     if new.size != now.size:
         raise ValueError("a move never changes how much a stop sells")
-    if new.stop <= now.stop or new.limit < now.limit:
+    # The limit has to rise as well. Coinbase lists an edit without its stop, so
+    # read_stop could not tell two moves with the same limit apart.
+    if new.stop <= now.stop or new.limit <= now.limit:
         raise _high_enough()
     room = new.stop - new.limit
     if new.stop % tick or new.limit % tick or room < MIN_STOP_LIMIT_TICKS * tick:

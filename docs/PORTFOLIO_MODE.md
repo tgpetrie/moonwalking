@@ -197,14 +197,17 @@ up, when placing it or later under `Stops on Coinbase`
 - **When price has fallen back** to where the stop would go before it could
   move, the distance counts from the current price instead.
 - **How it moves:** with Coinbase's edit order call, on the order that rests
-  there. Nothing is cancelled or placed, and the size stays the same. If Coinbase
-  refuses, the old stop stays. After a lost answer the server reads the order
-  before it does anything else.
+  there. Nothing is cancelled or placed, and the size stays the same. The limit
+  goes up with the stop, by at least one price step. If Coinbase refuses, the old
+  stop stays. After a lost answer the server reads the order before it does
+  anything else.
 - **Practice:** while live orders are off, a switch sends nothing and shows where
   the stop would be. Practice never turns into a live stop, nor back.
-- **When it stops moving:** three refusals in a row, live orders switched off, a
-  key without Trade, a day without an answer, or a stop changed on Coinbase. The
-  owner gets one Telegram message (topic `STOPS`), and the stop stays.
+- **When it stops moving:** at once when Coinbase does not let that order be
+  changed (any more), when it was changed on Coinbase, when live orders are
+  switched off, or when the key has no Trade. Otherwise after three refusals in a
+  row or a day without an answer. The owner gets one Telegram message (topic
+  `STOPS`), and the stop stays.
 - **Which stops can:** plain good-till-cancelled stop-limits. Switching one on
   first asks Coinbase's edit preview, which changes nothing.
 
@@ -218,7 +221,8 @@ accepts the edit on this account shows with the first small one.
 
 The same 116,525 test positions as above, each held for up to 7 days
 (`scripts/calibration/moving_tiers.py`). Each cell has the stop left alone, then
-the one that moved:
+the one that moved. The second column counts the stops that were hit, the first
+and third all positions:
 
 | Tier | Hit within 7 days | Price back above its high within a day of the hit | Sold for more than it cost, after fees | Moves |
 |---|---|---|---|---|
@@ -247,8 +251,9 @@ back. This is one year of past prices, not a forecast.
 
 There is no order cancelling, buying, transfer, withdrawal, or direct action
 links from notifications. The only order that changes without a click is a stop
-the owner let move up. Protection levels, targets, and historical probabilities stay in `NOT ENOUGH
-PROOF` until the comparable-event store has an adequate asset-specific sample.
+the owner let move up. Protection levels, targets, and historical probabilities
+stay in `NOT ENOUGH PROOF` until the comparable-event store has an adequate
+asset-specific sample.
 
 The separate owner-only paper execution controls store local modes and paper
 tickets in SQLite (`MW_PAPER_EXECUTION_DB` can override the default location).

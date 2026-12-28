@@ -658,6 +658,29 @@ def test_a_lost_answer_is_settled_five_minutes_later(live, monkeypatch, arrived)
     assert len(live.venue.edits) == (1 if arrived else 2)
 
 
+@pytest.mark.parametrize(
+    "answer", [reason("INVALID_EDITED_STOP_PRICE"), requests.Timeout("slow")]
+)
+def test_a_move_that_failed_never_counts_as_one_that_worked(tape, answer):
+    order = tape.venue.order("stop-1")
+    shown(order).update(stop_price="97", limit_price="96.61")
+    tape.on()
+    tape.close("101")
+    assert tape.venue.edits == [("97.97", "97.57", "2")]
+    # Coinbase lists that move without its stop, so only the limit tells it from the
+    # next one. And with hardly any trading the usual limit is lower than this one.
+    order["edit_history"] = [edit("97.57")]
+    tape.venue.listed["BTC-USD"]["approximate_quote_24h_volume"] = "1000"
+    tape.venue.edit_answers = [answer] * 9
+    tape.close("101.7")
+    tape.close("101.7")
+    assert len(tape.venue.edits) == 3
+    assert tape.rests_at == tape.one["resting_stop"] == "97.97"
+    assert (tape.one["moves"], tape.one["sent_stop"]) == (1, "98.64")
+    # The limit went up by the smallest step there is.
+    assert set(tape.venue.edits[1:]) == {("98.64", "97.58", "2")}
+
+
 def test_moves_that_never_show_up_pause_it(live):
     live.venue.edit_answers = [{"success": True, "errors": []}] * 9
     live.close("104")

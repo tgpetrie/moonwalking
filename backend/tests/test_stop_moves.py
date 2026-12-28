@@ -106,8 +106,9 @@ def test_the_numbers_come_from_the_target_in_price_steps(desk, stop):  # noqa: F
 
 def test_a_thinner_market_never_lowers_what_the_owner_keeps(desk, stop):  # noqa: F811
     desk.listed["BTC-USD"]["approximate_quote_24h_volume"] = "1000"
-    # 1.5% under 90.5 would be 89.14, less than the limit that rests there now.
-    assert planned("90.5") == terms("90.5", "89.64")
+    # 1.5% under 90.5 would be 89.14, less than the limit that rests there now. One
+    # step above that one, so that no two moves look the same.
+    assert planned("90.5") == terms("90.5", "89.65")
 
 
 # --- what may be moved ------------------------------------------------------
@@ -200,8 +201,9 @@ def test_the_open_order_list_says_which_stops_can_move(desk, stop):  # noqa: F81
     [
         (terms("90", "89.64"), "stop_high_enough"),
         (terms("89", "88.64"), "stop_high_enough"),
-        # Never a lower limit either, not even with a higher stop.
+        # The limit has to go up as well, not only the stop.
         (terms("94", "89"), "stop_high_enough"),
+        (terms("94", "89.64"), "stop_high_enough"),
         (terms("94.005", "93.62"), "numbers_changed"),
         (terms("94", "93.99"), "numbers_changed"),
         (terms("94", "94.5"), "numbers_changed"),
