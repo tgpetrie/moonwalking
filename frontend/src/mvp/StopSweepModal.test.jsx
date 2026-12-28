@@ -261,7 +261,8 @@ describe("the list", () => {
     open();
     expect(await screen.findByText("None of these coins needs or can take a stop right now.")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Left out" })).toBeNull();
-    expect(place(0)).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /^Place/ })).toBeNull();
+    expect(button("Check prices again")).toBeEnabled();
   });
 
   it("shows the stops but cannot place them while the server says so", async () => {

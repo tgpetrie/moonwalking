@@ -287,10 +287,12 @@ export default function StopSweepModal({ owner, symbols = null, costs = NO_COSTS
           {plan ? <>
             {kind === "plan" ? <TimeLeft seconds={secondsLeft} /> : null}
             <button type="button" className="mw-button mw-button--ghost" disabled={kind === "starting"} onClick={() => check()}>Check prices again</button>
-            <button type="button" className="mw-button mw-button--primary" disabled={kind === "starting" || !plan.placing.allowed || !chosen.length || secondsLeft === 0}
-              onClick={() => start(picks)}>
-              {kind === "starting" ? "Starting…" : `Place ${stops(chosen.length)} on Coinbase`}
-            </button>
+            {rows.length ? (
+              <button type="button" className="mw-button mw-button--primary" disabled={kind === "starting" || !plan.placing.allowed || !chosen.length || secondsLeft === 0}
+                onClick={() => start(picks)}>
+                {kind === "starting" ? "Starting…" : `Place ${stops(chosen.length)} on Coinbase`}
+              </button>
+            ) : null}
           </> : null}
           {kind === "run" && going ? <>
             <button type="button" className="mw-button mw-button--ghost" disabled={run.halted || view.halting || run.state !== "running"} onClick={halt}>Stop the rest</button>

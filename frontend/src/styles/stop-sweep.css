@@ -6,7 +6,12 @@
   grid-template-rows: auto minmax(0, 1fr) auto; box-sizing: border-box; font-variant-numeric: lining-nums tabular-nums;
 }
 .stop-sweep footer { padding-top: var(--space-3); border-top: 1px solid var(--mw-line); }
-.stop-sweep__body { display: grid; align-content: start; gap: var(--space-4); min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.stop-sweep__body {
+  display: grid; align-content: start; gap: var(--space-4); min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  /* Where a scrollbar takes up room, as on Windows, it stays clear of the text. */
+  margin-right: calc(-1 * var(--space-3)); padding-right: var(--space-3);
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.28) transparent; scrollbar-gutter: stable;
+}
 .stop-sweep :where(h3, p, ul) { margin: 0; }
 .stop-sweep :is(.stop-sweep__list, .stop-sweep__left ul) { padding: 0; list-style: none; }
 
