@@ -671,9 +671,10 @@ def test_a_lost_answer_is_settled_five_minutes_later(live, monkeypatch, arrived)
 
 
 @pytest.mark.parametrize(
-    "answer", [reason("INVALID_EDITED_STOP_PRICE"), requests.Timeout("slow")]
+    "answer, sent",
+    [(reason("INVALID_EDITED_STOP_PRICE"), None), (requests.Timeout("slow"), "98.64")],
 )
-def test_a_move_that_failed_never_counts_as_one_that_worked(tape, answer):
+def test_a_move_that_failed_never_counts_as_one_that_worked(tape, answer, sent):
     order = tape.venue.order("stop-1")
     shown(order).update(stop_price="97", limit_price="96.61")
     tape.on()
@@ -688,9 +689,21 @@ def test_a_move_that_failed_never_counts_as_one_that_worked(tape, answer):
     tape.close("101.7")
     assert len(tape.venue.edits) == 3
     assert tape.rests_at == tape.one["resting_stop"] == "97.97"
-    assert (tape.one["moves"], tape.one["sent_stop"]) == (1, "98.64")
+    assert (tape.one["moves"], tape.one["sent_stop"]) == (1, sent)
     # The limit went up by the smallest step there is.
     assert set(tape.venue.edits[1:]) == {("98.64", "97.58", "2")}
+
+
+def test_a_lost_move_that_never_happened_is_not_waited_for(live):
+    live.venue.edit_answers = [requests.Timeout("slow")]
+    live.close("104")
+    assert live.one["sent_stop"] == "93.6"
+    live.price("93.7")  # back down, so no other move is due
+    live.wait(300)
+    assert (live.one["sent_stop"], live.one["note"]) == (None, None)
+    assert (live.one["resting_stop"], len(live.venue.edits)) == ("90", 1)
+    live.close("104")
+    assert live.one["resting_stop"] == live.rests_at == "93.6"
 
 
 def test_moves_that_never_show_up_pause_it(live):

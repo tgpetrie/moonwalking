@@ -339,8 +339,11 @@ def _act(user: dict[str, Any], follow: Follow, now: float):
             "stop_changed", "This stop was changed on Coinbase.", 409
         )
     follow.exact, follow.seen_ts = found.exact, int(now)
-    if follow.live and found.terms == follow.wanted:
-        _moved(follow, now)  # the answer to the last move was lost
+    if follow.live and follow.wanted:
+        if found.terms == follow.wanted:
+            _moved(follow, now)  # only the answer to the last move was lost
+        else:
+            follow.new_stop = follow.new_limit = None  # it never happened
     if _target(follow) is None:
         return {"status": "waiting"}, 200
     market = orders.look_at(client, found)
@@ -404,6 +407,7 @@ def _settle(follow: Follow, answer: dict[str, Any], now: float) -> None:
         reasons = ", ".join(answer.get("errors") or [])
         _record(follow, "refused", now, note=f"{note} {reasons}".strip())
         if code in REFUSED and follow.asked:
+            follow.new_stop = follow.new_limit = None
             return  # the next closed hour brings other numbers
     if now - failed_ts >= LOST_SECONDS:
         follow.note = f"This stop could not be checked or moved for a day. {note}"
