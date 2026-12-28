@@ -384,6 +384,17 @@ def _closed(desk):
         desk.listed[f"QNT-{quote}"]["trading_disabled"] = True
 
 
+def _half_closed(desk):
+    # One of the two is still there, so this one may come back.
+    del desk.listed["QNT-USD"]
+    desk.listed["QNT-USDC"]["trading_disabled"] = True
+
+
+def _not_listed(desk):
+    for quote in ("USD", "USDC"):
+        del desk.listed[f"QNT-{quote}"]
+
+
 def _tiny(desk):
     desk.hold("QNT", "0.005", "117.87", QNT)
 
@@ -416,6 +427,8 @@ def _no_level(desk):
         # Too small says enough. The owner need not look into the rest.
         (_tiny_and_closed, "size_too_small", "$1"),
         (_closed, "market_unavailable", "cannot take a sell order"),
+        (_half_closed, "market_unavailable", "QNT-USD: not listed"),
+        (_not_listed, "not_listed", "no market"),
         (
             lambda desk: backend_app.last_current_prices.update(timestamp=1),
             "stale_price",
@@ -798,7 +811,7 @@ def test_a_coin_that_fell_through_its_stop_does_not_hold_up_the_rest(desk):
         "SOL": ("placed", None),
         "AURORA": ("placed", None),
     }
-    assert "already breached" in run["by"]["QNT"]["error"]
+    assert "Price has reached this stop" in run["by"]["QNT"]["error"]
 
 
 def test_a_changed_price_step_places_nothing_the_owner_did_not_see(desk):

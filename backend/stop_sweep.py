@@ -304,7 +304,12 @@ def _make_plan(user: dict[str, Any]) -> tuple[dict[str, Any], int]:
                 f"Worth less than Coinbase's ${position.minimum_usd:f} minimum order.",
             )
         elif position.problem is not None:
-            skip = _skip(position.problem.code, str(position.problem))
+            closed = set(position.problem.details.get("books", {}).values())
+            skip = (
+                _skip("not_listed", "Coinbase has no market for it.")
+                if closed == {"not_listed"}
+                else _skip(position.problem.code, str(position.problem))
+            )
         else:
             skip = _nothing_free(position)
         skips[position.symbol] = skip

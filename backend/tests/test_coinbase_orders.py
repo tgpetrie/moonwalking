@@ -434,7 +434,7 @@ def test_a_usdc_order_is_checked_against_the_live_usdc_price(desk, monkeypatch):
     _only_usdc_trades(monkeypatch, 88.0)
     answer = preview(desk, product_id="BTC-USDC")
     refused(answer, 422, "invalid_stop_price")
-    assert "Stop already breached" in answer.get_json()["error"]
+    assert "Price has reached this stop" in answer.get_json()["error"]
 
 
 def test_a_halted_usdc_pair_is_refused_too(desk, monkeypatch):
@@ -476,7 +476,7 @@ def test_a_stop_at_or_above_the_last_price_is_refused_even_under_the_bid(
         last_price(value)
         answer = preview(desk)
         refused(answer, 422, "invalid_stop_price")
-        assert "Stop already breached" in answer.get_json()["error"]
+        assert "Price has reached this stop" in answer.get_json()["error"]
         assert f"${value:g}" in answer.get_json()["error"]
         refused(desk.http.post(SUBMIT, json=ready), 422, "invalid_stop_price")
     assert desk.submits == []

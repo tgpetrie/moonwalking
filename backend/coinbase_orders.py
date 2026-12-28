@@ -740,8 +740,8 @@ def _check_prices(
     if stop >= live:
         raise OrderError(
             "invalid_stop_price",
-            f"Stop already breached: the live price is ${_text(live)}, at or below "
-            f"this stop at ${_text(stop)}. A sell stop has to start under the price.",
+            f"Price has reached this stop: it is ${_text(live)} now, and the stop is "
+            f"${_text(stop)}. A sell stop has to start under the price.",
             best_bid=_text(bid),
         )
 
