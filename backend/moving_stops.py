@@ -65,7 +65,7 @@ RETRY_SECONDS = 300
 # moves for every 1% it can go up.
 MOVE_SHARE = Decimal("0.2")
 MAX_STRIKES = 3
-# After this long without a look at the stop, the owner has to know.
+# When nothing has worked for this long, whatever the reason, the owner has to know.
 LOST_SECONDS = 24 * HOUR
 KEEP_SECONDS = 30 * 24 * HOUR
 LOG_LENGTH = 20
@@ -152,6 +152,10 @@ class Follow:
     note: str | None = None
     retry_ts: int = 0
     strikes: int = 0
+    # Since when every look has come to nothing. 0 while they work.
+    failed_ts: int = 0
+    # The owner has the message that this one no longer moves.
+    told: bool = True
     # Coinbase has said whether it would move this order at all.
     asked: bool = False
     # Coinbase has shown our last move itself, so any other stop is not ours.
@@ -263,9 +267,8 @@ def _due(follow: Follow, now: float) -> bool:
     return now >= follow.next_hour + HOUR + SETTLE_SECONDS
 
 
-class _Later(Exception):
-    def __init__(self, seconds: float):
-        self.seconds = seconds
+class _Late(Exception):
+    """The candle of the hour that just closed is not there yet."""
 
 
 def _closed_hours(follow: Follow, now: float, candles: dict[str, Any]) -> list[tuple]:
@@ -277,7 +280,9 @@ def _closed_hours(follow: Follow, now: float, candles: dict[str, Any]) -> list[t
         candles[follow.symbol] = _candles(follow.symbol)
     rows = candles[follow.symbol]
     if rows is None:
-        raise _Later(RETRY_SECONDS)
+        raise orders.OrderError(
+            "prices_unavailable", "Its hourly prices did not load.", 503
+        )
     found = sorted(
         (int(row[0]), Decimal(str(row[1])), Decimal(str(row[4])))
         for row in rows
@@ -285,7 +290,7 @@ def _closed_hours(follow: Follow, now: float, candles: dict[str, Any]) -> list[t
     )
     complete = found and found[-1][0] == last
     if not complete and now < last + HOUR + NO_TRADE_SECONDS:
-        raise _Later(WAKE_SECONDS)
+        raise _Late
     follow.next_hour = last + HOUR
     return found
 
@@ -383,6 +388,7 @@ def _settle(follow: Follow, answer: dict[str, Any], now: float) -> None:
         else:
             code = "move_unconfirmed"
             note = "Coinbase took the move, but still shows the old stop."
+    failed_ts, follow.failed_ts = follow.failed_ts or int(now), 0
     follow.code, follow.note, follow.retry_ts = code, note, 0
     if code is None or code in FINE:
         follow.code = follow.note = None
@@ -399,21 +405,38 @@ def _settle(follow: Follow, answer: dict[str, Any], now: float) -> None:
         _record(follow, "refused", now, note=f"{note} {reasons}".strip())
         if code in REFUSED and follow.asked:
             return  # the next closed hour brings other numbers
-    elif now - follow.seen_ts >= LOST_SECONDS:
-        follow.note = f"This stop could not be checked for a day. {note}"
+    if now - failed_ts >= LOST_SECONDS:
+        follow.note = f"This stop could not be checked or moved for a day. {note}"
         return _finish(follow, "paused", now)
-    follow.retry_ts = int(now + RETRY_SECONDS)
+    follow.failed_ts, follow.retry_ts = failed_ts, int(now + RETRY_SECONDS)
 
 
 def _finish(follow: Follow, state: str, now: float) -> None:
     follow.state = state
+    # Practice needs no message: nothing on Coinbase ever moved.
+    follow.told = state != "paused" or not follow.live
     _record(follow, state, now, note=follow.note)
 
 
-def _tell(paused: list[Follow]) -> None:
-    """One message for every stop that just stopped moving."""
-    if not paused or not sender.configured():
+def _tell(now: float) -> None:
+    """One message for all stops that no longer move. It is sent again until it gets
+    through: the outage that ended the moves can hold back the message as well."""
+    untold = []
+    for follow in _load("state='paused'"):
+        if follow.told or now < follow.retry_ts:
+            continue
+        follow.retry_ts = int(now + RETRY_SECONDS)
+        if _save(follow):  # or it was switched off, or a second server tells it
+            untold.append(follow)
+    if not untold:
         return
+    if not sender.configured() or sender.send_html(_message(untold))[0]:
+        for follow in untold:
+            follow.told = True
+            _save(follow)
+
+
+def _message(paused: list[Follow]) -> str:
     reasons: dict[str, list[str]] = {}
     for follow in paused:
         reasons.setdefault(follow.note or "", []).append(follow.symbol)
@@ -421,26 +444,25 @@ def _tell(paused: list[Follow]) -> None:
         f"<b>{html.escape(', '.join(symbols))}</b>: {html.escape(note)}"
         for note, symbols in reasons.items()
     )
-    sender.send_html(
+    return (
         f"<b>🟠 Stops that no longer move up</b>\n\n{lines}\n\n"
         "Nothing was cancelled. What rests on Coinbase stays there."
     )
 
 
-def _look(follow: Follow, now: float, candles: dict[str, Any]) -> bool:
-    """False when there was nothing to decide, or someone else did."""
+def _look(follow: Follow, now: float, candles: dict[str, Any]) -> None:
     try:
         hours = _closed_hours(follow, now, candles)
-    except _Later as later:
-        follow.retry_ts = int(now + later.seconds)
+    except _Late:
+        follow.retry_ts = int(now + WAKE_SECONDS)
         _save(follow)
-        return False
+        return
     follow.high = max([follow.high, *(close for _, _, close in hours)])
     # Saved first: this claims the hour, should a second server run, and has this
     # one look again soon if it stops halfway.
     follow.retry_ts = int(now + RETRY_SECONDS)
     if not _save(follow):
-        return False
+        return
     if _would_have_sold(follow, hours):
         follow.code = "practice_sold"
         follow.note = (
@@ -452,9 +474,23 @@ def _look(follow: Follow, now: float, candles: dict[str, Any]) -> bool:
         user = get_user(follow.user_id) or {"id": follow.user_id}
         answer, _ = orders.answer_for(lambda: _act(user, follow, now))
         if answer["status"] == "switched_off":
-            return False
+            return
         _settle(follow, answer, now)
-    return _save(follow)
+    _save(follow)
+
+
+def _failed(follow: Follow, error: Exception, now: float) -> None:
+    """A look that broke off. It counts as one that came to nothing."""
+    if isinstance(error, orders.OrderError):
+        code, note = error.code, str(error)
+    else:
+        log.error("[Moving] %s failed", follow.symbol, exc_info=error)
+        code, note = "server_error", "This server ran into a problem with it."
+    try:
+        _settle(follow, {"status": "failed", "code": code, "error": note}, now)
+        _save(follow)
+    except Exception:
+        log.exception("[Moving] %s could not be saved", follow.symbol)
 
 
 # --- the thread -------------------------------------------------------------
@@ -469,18 +505,14 @@ def tick(now: float) -> None:
     if not holdings_brief.get_store().db_path.exists():
         return
     candles: dict[str, Any] = {}
-    paused = []
     for follow in _load("state='on'"):
         if not _due(follow, now):
             continue
         try:
-            decided = _look(follow, now, candles)
-        except Exception:  # one stop never holds up the others
-            log.exception("[Moving] %s failed", follow.symbol)
-            continue
-        if decided and follow.live and follow.state == "paused":
-            paused.append(follow)
-    _tell(paused)
+            _look(follow, now, candles)
+        except Exception as error:  # one stop never holds up the others
+            _failed(follow, error, now)
+    _tell(now)
 
 
 def loop(stop_event) -> None:

@@ -206,8 +206,9 @@ up, when placing it or later under `Stops on Coinbase`
 - **When it stops moving:** at once when Coinbase does not let that order be
   changed (any more), when it was changed on Coinbase, when live orders are
   switched off, or when the key has no Trade. Otherwise after three refusals in a
-  row or a day without an answer. The owner gets one Telegram message (topic
-  `STOPS`), and the stop stays.
+  row, or when it could not be checked or moved for a day, whatever the reason.
+  The stop stays, and the owner gets one Telegram message (topic `STOPS`). It is
+  sent again until it gets through.
 - **Which stops can:** plain good-till-cancelled stop-limits. Switching one on
   first asks Coinbase's edit preview, which changes nothing.
 

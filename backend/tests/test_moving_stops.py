@@ -41,11 +41,17 @@ class Tape:
         self.venue, self.http = venue, venue.http
         self.now, self.hour = TEN + 20 * 60, TEN
         self.candles, self.down, self.fetched = [], False, 0
-        self.told = []
+        self.told, self.telegram = [], True
 
     def fetch(self, symbol):
         self.fetched += 1
         return None if self.down else self.candles[::-1]
+
+    def send(self, text):
+        if not self.telegram:
+            return False, "network:URLError"
+        self.told.append(text)
+        return True, "sent"
 
     def price(self, value):
         self.venue.bid = self.venue.ask = str(value)
@@ -112,7 +118,7 @@ def tape(desk, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(
         moving_stops,
         "sender",
-        SimpleNamespace(configured=lambda: True, send_html=tape.told.append),
+        SimpleNamespace(configured=lambda: True, send_html=tape.send),
     )
     return tape
 
@@ -305,9 +311,10 @@ def test_candles_that_cannot_be_read_are_tried_again(live):
     live.close("104")
     live.wait(60)
     assert live.fetched == 1 and live.venue.posts == []
+    assert live.one["note"] == "Its hourly prices did not load."
     live.down = False
     live.wait(300)
-    assert live.rests_at == "93.6"
+    assert live.rests_at == "93.6" and live.one["note"] is None
 
 
 def test_the_apps_candles_come_from_the_usd_pair_first(monkeypatch):
@@ -738,9 +745,118 @@ def test_a_passing_problem_is_tried_again_and_a_long_one_is_told(live, monkeypat
     assert (live.one["state"], live.told) == ("on", [])
     live.close("104")
     assert live.one["state"] == "paused"
-    assert "could not be checked for a day" in live.one["note"]
+    assert "could not be checked or moved for a day" in live.one["note"]
     assert live.venue.posts == [] and len(live.told) == 1
     live.venue.open_orders.append(order)
+
+
+def _no_prices(tape, monkeypatch):
+    tape.down = True
+
+
+def _odd_prices(tape, monkeypatch):
+    monkeypatch.setattr(moving_stops, "_candles", lambda symbol: [["?"]])
+
+
+def _no_market(tape, monkeypatch):
+    tape.venue.listed["BTC-USD"]["trading_disabled"] = True
+
+
+def _no_answer(tape, monkeypatch):
+    def fail(*args):
+        raise orders.OrderError("coinbase_unavailable", "Coinbase is down.", 503)
+
+    monkeypatch.setattr(orders, "read_stop", fail)
+
+
+def _bug(tape, monkeypatch):
+    monkeypatch.setattr(moving_stops, "_act", lambda *a: 1 / 0)
+
+
+@pytest.mark.parametrize(
+    "break_it, code",
+    [
+        (_no_prices, "prices_unavailable"),
+        (_odd_prices, "server_error"),
+        (_no_market, "market_unavailable"),
+        (_no_answer, "coinbase_unavailable"),
+        (_bug, "server_error"),
+    ],
+)
+def test_a_day_without_a_working_look_is_told_whatever_the_reason(
+    live, monkeypatch, break_it, code
+):
+    break_it(live, monkeypatch)
+    for _ in range(24):
+        live.close("104")
+    assert (live.one["state"], live.one["code"], live.told) == ("on", code, [])
+    live.close("104")
+    assert (live.one["state"], live.one["code"]) == ("paused", code)
+    (message,) = live.told
+    assert "<b>BTC</b>: This stop could not be checked or moved for a day." in message
+    assert live.venue.edits == [] and live.rests_at == "90"
+
+
+def test_one_look_that_works_starts_the_day_anew(live):
+    for _ in range(3):
+        live.down = True
+        for _ in range(20):
+            live.close("100")
+        live.down = False
+        live.close("100")
+    assert (live.one["state"], live.told) == ("on", [])
+
+
+@pytest.mark.parametrize("break_it", [_no_prices, _no_market, _no_answer])
+def test_the_first_look_after_a_long_break_may_fail(live, monkeypatch, break_it):
+    # The server was off for three days, and is back before its internet is.
+    live.hour += 72 * HOUR
+    with monkeypatch.context() as patch:
+        break_it(live, patch)
+        live.close("104")
+    assert (live.one["state"], live.told) == ("on", [])
+    live.down = live.venue.listed["BTC-USD"]["trading_disabled"] = False
+    live.wait(300)
+    assert live.rests_at == "93.6"
+
+
+def test_a_message_that_does_not_get_through_is_sent_again(live, monkeypatch):
+    live.telegram = False
+    _orders_off(live, monkeypatch)
+    live.close("100")
+    live.wait(300)
+    assert (live.one["state"], live.told) == ("paused", [])
+    live.telegram = True
+    live.wait(60)
+    assert live.told == []  # not every minute
+    for _ in range(20):
+        live.wait(240)
+    assert len(live.told) == 1
+
+
+def test_a_stop_switched_off_before_its_message_went_out_is_not_mentioned(
+    live, monkeypatch
+):
+    live.telegram = False
+    _orders_off(live, monkeypatch)
+    live.close("100")
+    live.http.post(OFF, json={"order_id": "stop-1"})
+    live.telegram = True
+    live.wait(600)
+    assert (live.stops, live.told) == ([], [])
+
+
+def test_two_servers_send_one_message(live, monkeypatch):
+    _orders_off(live, monkeypatch)
+    real = moving_stops._message
+
+    def meanwhile(paused):
+        moving_stops._tell(live.now)  # the other one, while this one is sending
+        return real(paused)
+
+    monkeypatch.setattr(moving_stops, "_message", meanwhile)
+    live.close("100")
+    assert len(live.told) == 1
 
 
 def test_a_second_server_never_moves_the_same_stop_twice(live):
@@ -767,6 +883,8 @@ def test_one_stop_never_holds_up_the_others(live, monkeypatch):
     assert [body["order_id"] for body in live.venue.sent(orders.EDIT_PATH)] == [
         "stop-2"
     ]
+    first, _ = sorted(live.stops, key=lambda stop: stop["order_id"])
+    assert (first["state"], first["code"]) == ("on", "server_error")
 
 
 # --- the thread -------------------------------------------------------------
