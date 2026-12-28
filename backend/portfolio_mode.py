@@ -901,8 +901,11 @@ class PortfolioService:
             if (row.get("symbol") or row.get("currency")) and not row.get("is_cash")
         }
 
-    def _load(self) -> dict[str, Any]:
-        permissions = self._safe_permissions(self.client.get_key_permissions())
+    @classmethod
+    def checked_permissions(cls, client) -> dict[str, Any]:
+        """What the key may do. Refused when it can move funds, or when it can
+        trade while live orders are off."""
+        permissions = cls._safe_permissions(client.get_key_permissions())
         if not permissions["can_view"]:
             raise UnsafeCoinbasePermissions(
                 "The configured Coinbase key does not have View permission.",
@@ -918,7 +921,10 @@ class PortfolioService:
                 "This Coinbase key can trade, but live orders are turned off. Use a View-only key.",
                 details={"permissions": permissions},
             )
+        return permissions
 
+    def _load(self) -> dict[str, Any]:
+        permissions = self.checked_permissions(self.client)
         accounts_page = self.client.list_accounts()
         fills_page = self.client.list_fills()
         try:
