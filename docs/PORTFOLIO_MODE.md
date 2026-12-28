@@ -216,20 +216,28 @@ up, when placing it or later under `Stops on Coinbase`
 They are kept in the holdings database, so a restart goes on where it was.
 `MW_MOVING_STOPS_ENABLED=0` switches the whole thing off.
 
-**Not proven yet:** no real order has been moved this way. Whether Coinbase
-accepts the edit on this account shows with the first small one.
+**Not proven yet:** no real stop-limit has been moved this way. Coinbase's
+reference lets an edit set the stop price of a stop order, while the help text in
+its Python library still says that only limit orders can be edited. Its edit
+preview needs no more than View, so it can be asked about one resting stop before
+a key with Trade exists. Otherwise the first small order shows it.
+
+Coinbase also limits how often one order can be changed and does not say how
+often. In the prices below at most 10% of the stops moved more than five times
+before they sold, and 1% more than ten times.
 
 The same 116,525 test positions as above, each held for up to 7 days
 (`scripts/calibration/moving_tiers.py`). Each cell has the stop left alone, then
 the one that moved. The second column counts the stops that were hit, the first
-and third all positions:
+and third all positions. The last is the average number of moves until the stop
+sold or the week was over:
 
 | Tier | Hit within 7 days | Price back above its high within a day of the hit | Sold for more than it cost, after fees | Moves |
 |---|---|---|---|---|
-| Conservative | 65%, 94% | 12%, 18% | 0%, 22% | 3.7 |
-| Normal | 81%, 100% | 25%, 37% | 0%, 20% | 4.9 |
-| Aggressive | 86%, 100% | 33%, 48% | 0%, 18% | 5.5 |
-| Very aggressive | 92%, 100% | 46%, 62% | 0%, 15% | 6.3 |
+| Conservative | 65%, 94% | 12%, 18% | 0%, 22% | 2.3 |
+| Normal | 81%, 100% | 25%, 37% | 0%, 20% | 2.0 |
+| Aggressive | 86%, 100% | 33%, 48% | 0%, 18% | 1.8 |
+| Very aggressive | 92%, 100% | 46%, 62% | 0%, 15% | 1.4 |
 
 What moving added, with the range that covers 95% of the chance in it:
 

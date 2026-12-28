@@ -28,10 +28,10 @@ SHARE = float(moving_stops.MOVE_SHARE)
 
 
 def follow(entry, close, opens, first_stop):
-    """(stop in force during each hour, moves) for positions x hours of prices."""
+    """The stop in force during each hour, for positions x hours of prices."""
     gap = np.maximum(1 - first_stop / entry, LEAST)
     stop, high = first_stop.copy(), entry.copy()
-    path, moves = np.empty_like(close), np.zeros(len(entry))
+    path = np.empty_like(close)
     for hour in range(close.shape[1]):
         path[:, hour] = stop
         if hour + 1 == close.shape[1]:
@@ -42,10 +42,16 @@ def follow(entry, close, opens, first_stop):
         # Price is back where the stop would go, so it counts from there.
         fell = (high >= worth) & (price - high * (1 - gap) < LEAST * price)
         high = np.where(fell, price, high)
-        moved = high >= worth
-        stop = np.where(moved, high * (1 - gap), stop)
-        moves += moved
-    return path, moves
+        stop = np.where(high >= worth, high * (1 - gap), stop)
+    return path
+
+
+def moves_made(p, path):
+    """How often each stop had moved when it sold, or by the end of the week."""
+    hit = p.traded & (p.low <= path)
+    last = np.where(hit.any(axis=1), hit.argmax(axis=1), p.horizon - 1)
+    moves = np.cumsum(np.diff(path, axis=1, prepend=path[:, :1]) > 0, axis=1)
+    return moves[np.arange(len(last)), last]
 
 
 def study(job):
@@ -56,8 +62,8 @@ def study(job):
     never = np.full(len(p.entry), np.inf)
     for tier, first in zip(holding_defense.STOP_TIERS, resting_tiers.new_stops(p)):
         still = np.repeat(first[:, None], p.horizon, axis=1)
-        path, count = follow(p.entry, p.close, p.open, first)
-        moves.append(count)
+        path = follow(p.entry, p.close, p.open, first)
+        moves.append(moves_made(p, path))
         for name, stop in (("still", still), ("moved", path)):
             sold = lab.replay_stops(p, stop, never, lab.HOURLY_FILLS)
             rows[f"{tier}|{name}"] = sold["live"]
@@ -87,15 +93,15 @@ def main():
     }
 
     print(f"{len(parts)} coins, {len(stage.ts)} positions, {stage.blocks} weeks\n")
-    heads = ["Tier", "Hit", "Regained", "Gain locked in", "Moves"]
+    heads = ["Tier", "Hit", "Regained", "Gain locked in", "Moves", "Over 5", "Over 10"]
     _row(heads + ["Per $1,800", "Timing"], head=True)
     for tier, count in zip(holding_defense.STOP_TIERS, moves):
         pairs = [_shares(stage, f"{tier}|{name}") for name in ("still", "moved")]
         shares = [" / ".join(f"{share:.0%}" for share in both) for both in zip(*pairs)]
         money = lab.mean_gap(stage, f"{tier}|moved", f"{tier}|still", everyone)
         dollars = "{:+.2f} ({:+.2f} to {:+.2f})".format(money["gap"], *money["ci"])
-        moved = f"{count.mean():.1f}"
-        _row([tier, *shares, moved, dollars, _timing(stage, tier, everyone)])
+        moved = [f"{count.mean():.1f}", *(f"{(count > n).mean():.1%}" for n in (5, 10))]
+        _row([tier, *shares, *moved, dollars, _timing(stage, tier, everyone)])
 
     print()
     _row(["Timing", *holding_defense.STOP_TIERS], head=True)

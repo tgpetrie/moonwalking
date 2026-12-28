@@ -241,7 +241,7 @@ def test_the_study_replays_the_rule_that_ships(tape, monkeypatch, stop, limit):
     """docs/PORTFOLIO_MODE.md quotes scripts/calibration/moving_tiers.py."""
     scripts = Path(__file__).resolve().parents[2] / "scripts" / "calibration"
     monkeypatch.setattr(sys, "path", [str(scripts), *sys.path])
-    from moving_tiers import follow
+    from moving_tiers import follow, moves_made
 
     start = 100_000.0  # high enough that Coinbase's price steps decide nothing
     tape.price(start)
@@ -259,14 +259,19 @@ def test_the_study_replays_the_rule_that_ships(tape, monkeypatch, stop, limit):
         tape.close(close, then=price)
         closes.append(close)
         opens.append(price)
-    path, moves = follow(
+    path = follow(
         np.array([start]),
         np.array([closes]),
         np.array([opens[:-1]]),
         np.array([float(stop)]),
     )
-    assert moves[0] == tape.one["moves"] >= 5
     assert path[0] == pytest.approx(stops, rel=1e-6)
+    week = SimpleNamespace(
+        traded=np.full(path.shape, True), low=np.array([closes]), horizon=len(closes)
+    )
+    assert moves_made(week, path)[0] == tape.one["moves"] >= 5
+    week.low[0, 10] = 0  # sold in this hour, so nothing after it counts
+    assert moves_made(week, path)[0] == len(set(stops[:11])) - 1 >= 1
 
 
 # --- candles ----------------------------------------------------------------
