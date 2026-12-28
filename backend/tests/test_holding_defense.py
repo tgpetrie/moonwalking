@@ -465,12 +465,77 @@ def test_the_ladder_runs_from_the_widest_tier_to_the_closest_stop(stop, step):
     assert all(0 < limit < level for level, limit in ladder)
 
 
+# frontend/src/mvp/stopGuard.test.js holds the app to the same table. Without a
+# price step a limit keeps eight digits there, and all of them here.
+@pytest.mark.parametrize(
+    "entry, spot, count, first, middle, last, total",
+    [
+        (
+            {**QNT, "active_stop": 118.65},
+            117.87,
+            43,
+            [(113.07, 112.61), (113.17, 112.71), (113.28, 112.82)],
+            (115.23, 114.76),
+            [(117.29, 116.82), (117.39, 116.92)],
+            4955.94,
+        ),
+        (
+            {**QNT, "active_stop": 118.65},
+            121,
+            43,
+            [(116.2, 115.73), (116.3, 115.83), (116.41, 115.94)],
+            (118.46, 117.98),
+            [(120.4, 119.91), (120.51, 120.02)],
+            5090.93,
+        ),
+        (
+            {**QNT, "active_stop": 118.65, "price_increment": None},
+            117.87,
+            44,
+            [(113.07, 112.61772), (113.178, 112.725288), (113.286, 112.832856)],
+            (115.342, 114.880632),
+            [(117.29, 116.82084), (117.398, 116.928408)],
+            5071.895,
+        ),
+        (
+            {**QNT, "active_stop": 118.65, "price_increment": "0.5"},
+            117.87,
+            9,
+            [(113, 112.5), (113.5, 113), (114, 113.5)],
+            (115, 114.5),
+            [(116.5, 116), (117, 116.5)],
+            1035,
+        ),
+        (
+            {**AURORA, "active_stop": 0.026309, "tier": "small"},
+            0.025757,
+            44,
+            [(0.024357, 0.023991), (0.024389, 0.024023), (0.024421, 0.024054)],
+            (0.025037, 0.024661),
+            [(0.025621, 0.025236), (0.025653, 0.025268)],
+            1.100638,
+        ),
+    ],
+    ids=["stop passed", "stop holding", "no price step", "coarse step", "penny coin"],
+)
+def test_the_app_and_the_server_agree_on_the_whole_ladder(
+    entry, spot, count, first, middle, last, total
+):
+    ladder = defense.stop_ladder(entry, spot, defense.tier_stops(entry, spot))
+    assert len(ladder) == count
+    assert (ladder[:3], ladder[count // 2], ladder[-2:]) == (first, middle, last)
+    assert sum(stop for stop, _ in ladder) == pytest.approx(total)
+
+
 def test_a_ladder_with_nowhere_to_go_is_one_stop():
     # No volatility on file, and closer already than any new stop may start.
     entry = {**QNT, "active_stop": 117.8, "hourly_atr": None, "atr_48h": None}
     tiers = defense.tier_stops(entry, 117.87)
     assert defense.stop_ladder(entry, 117.87, tiers) == [(117.8, 117.32)]
-    # A price step so coarse that one level is left.
+    # Price steps so coarse that one level is left.
+    entry = {**QNT, "active_stop": 118.65, "price_increment": "5"}
+    tiers = defense.tier_stops(entry, 117.87)
+    assert defense.stop_ladder(entry, 117.87, tiers) == [(110, 105)]
     entry = {**QNT, "active_stop": 118.65, "price_increment": "50"}
     tiers = defense.tier_stops(entry, 117.87)
     assert [stop for stop, _ in defense.stop_ladder(entry, 117.87, tiers)] == [50.0]

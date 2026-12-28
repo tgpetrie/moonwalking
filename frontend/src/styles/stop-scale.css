@@ -1,7 +1,35 @@
-/* The stop slider with past prices over its track, and the coin's last week.
-   Used inside .stop-sweep, which sets the --mw- colours. Amber is always the
-   stop itself; violet is how often it was hit; mint is the price. */
-.stop-scale { --thumb: 22px; --row-height: 18px; }
+/* The stop slider, the curve of past prices that lines up with it, and the
+   coin's last week. Used inside .order-preview, which sets the --mw- colours.
+   Amber is always the stop itself; violet is how often it was hit; mint is the price. */
+:is(.stop-slider, .stop-scale) { --thumb: 22px; --row-height: 18px; }
+/* The slider: the name it goes by now, what that means, the track and its four names. */
+.stop-picker { display: grid; gap: 4px; min-width: 0; }
+.stop-picker__name { color: var(--mw-signal); font-size: 24px; font-weight: 700; line-height: 1.2; }
+.stop-picker__line { line-height: 1.45; color: var(--mw-muted); }
+.stop-picker__line b { color: var(--mw-text); }
+.stop-picker__note { color: var(--mw-muted); font-size: 13px; line-height: 1.45; }
+.stop-slider { min-width: 0; }
+.stop-slider input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 0; background: none; cursor: pointer; touch-action: pan-y; }
+.stop-slider input:disabled { cursor: not-allowed; opacity: 0.6; }
+.stop-slider input::-webkit-slider-runnable-track { height: 6px; background: linear-gradient(to right, var(--mw-signal) var(--at), rgba(255, 255, 255, 0.22) var(--at)); border-radius: var(--r-2); }
+.stop-slider input::-moz-range-track { height: 6px; background: linear-gradient(to right, var(--mw-signal) var(--at), rgba(255, 255, 255, 0.22) var(--at)); border-radius: var(--r-2); }
+.stop-slider input::-webkit-slider-thumb { -webkit-appearance: none; width: var(--thumb); height: 32px; margin-top: -13px; background: var(--mw-signal); border: 0; border-radius: var(--r-2); }
+.stop-slider input::-moz-range-thumb { width: var(--thumb); height: 32px; background: var(--mw-signal); border: 0; border-radius: var(--r-2); }
+
+.stop-slider__names { position: relative; height: 32px; margin: 0 calc(var(--thumb) / 2); }
+.stop-slider__names button {
+  position: absolute; top: 0; min-height: 32px; padding: 0 4px; transform: translateX(-50%); font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer;
+  color: var(--mw-muted); background: none; border: 0; border-radius: var(--r-2);
+}
+/* A small line joins each name to its place on the track. */
+.stop-slider__names button::before { content: ""; position: absolute; top: -9px; left: 50%; width: 1px; height: 10px; background: rgba(255, 255, 255, 0.35); }
+/* The first one lines up with the end of the track. */
+.stop-slider__names button:first-child { margin-left: calc(var(--thumb) / -2); padding-left: 0; transform: none; }
+.stop-slider__names button:first-child::before { left: calc(var(--thumb) / 2); }
+.stop-slider__names button:hover:not(:disabled) { color: var(--mw-text); }
+.stop-slider__names button[aria-pressed="true"] { color: var(--mw-signal); }
+.stop-slider__names button:disabled { cursor: not-allowed; }
+
 .stop-scale__title, .past-week figcaption { min-height: 18px; margin: 0 0 6px; color: var(--mw-muted); font-size: 13px; line-height: 1.35; }
 /* Half a thumb on each side, so a place on the plot is right over the thumb. */
 .stop-scale__plot { position: relative; margin: 0 calc(var(--thumb) / 2); padding-top: calc(var(--rows) * var(--row-height) + 14px); cursor: pointer; }
@@ -20,26 +48,11 @@
 /* Next to its own line, not over it. */
 .stop-scale__mark[data-side="left"] b { right: 2px; }
 
-.stop-scale input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 0; background: none; cursor: pointer; touch-action: pan-y; }
-.stop-scale input:disabled { cursor: not-allowed; opacity: 0.6; }
-.stop-scale input::-webkit-slider-runnable-track { height: 4px; background: rgba(255, 255, 255, 0.22); border-radius: 2px; }
-.stop-scale input::-moz-range-track { height: 4px; background: rgba(255, 255, 255, 0.22); border-radius: 2px; }
-.stop-scale input::-webkit-slider-thumb { -webkit-appearance: none; width: var(--thumb); height: 32px; margin-top: -14px; background: var(--mw-signal); border: 0; border-radius: var(--r-2); }
-.stop-scale input::-moz-range-thumb { width: var(--thumb); height: 32px; background: var(--mw-signal); border: 0; border-radius: var(--r-2); }
-
-.stop-scale__names { position: relative; height: 36px; margin: 0 calc(var(--thumb) / 2); }
-.stop-scale__names button {
-  position: absolute; top: 0; min-height: 36px; padding: 0 4px; transform: translateX(-50%); font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer;
-  color: var(--mw-muted); background: none; border: 0; border-radius: var(--r-2);
-}
-/* The outer two line up with the ends of the track. */
-.stop-scale__names button:first-child { margin-left: calc(var(--thumb) / -2); padding-left: 0; transform: none; }
-.stop-scale__names button:last-child { margin-left: calc(var(--thumb) / 2); padding-right: 0; transform: translateX(-100%); }
-.stop-scale__names button:hover:not(:disabled) { color: var(--mw-text); }
-.stop-scale__names button[aria-pressed="true"] { color: var(--mw-signal); }
-.stop-scale__names button:disabled { cursor: not-allowed; }
-
 .past-week { margin: 0; }
+.past-week figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+.past-week figcaption b { color: var(--mw-text); font-weight: 600; }
+/* The same dot as the one that ends the line. */
+.past-week figcaption b::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--color-mint); }
 /* Room for the labels of the outermost lines, and for the dot at the end. */
 .past-week__plot { position: relative; height: 104px; margin: 18px 4px 20px 0; touch-action: pan-y; }
 .past-week__plot svg { width: 100%; height: 100%; overflow: visible; }
@@ -47,8 +60,7 @@
 .past-week__line { fill: none; stroke: var(--color-mint); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .past-week__hour { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--mw-muted); }
 .past-week span { position: absolute; left: 0; right: 0; height: 0; pointer-events: none; }
-.past-week b { position: absolute; right: 0; padding: 0 3px; color: var(--mw-text); font-size: 12px; font-weight: 600; line-height: 16px; white-space: nowrap; background: rgba(12, 9, 18, 0.78); border-radius: 2px; }
-.past-week__now b { bottom: 7px; }
+.past-week__plot b { position: absolute; right: 0; padding: 0 3px; color: var(--mw-text); font-size: 12px; font-weight: 600; line-height: 16px; white-space: nowrap; background: rgba(12, 9, 18, 0.78); border-radius: 2px; }
 .past-week__now::after { content: ""; position: absolute; right: -4px; top: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--color-mint); box-shadow: 0 0 0 2px #0c0912; }
 .past-week__stop { border-top: 2px solid var(--mw-signal); }
 .past-week__stop b { top: 3px; }
@@ -57,8 +69,14 @@
 .past-week__level[data-label="over"] b { bottom: 2px; }
 .past-week__level[data-label="under"] b { top: 3px; }
 
+/* What the dashed lines stand for. The dash here is the same as the line it explains. */
+.order-preview .stop-marks { display: grid; gap: 6px; padding: 0; list-style: none; }
+.stop-marks li { padding-left: 12px; border-left: 1.5px dashed var(--mw-muted); }
+.stop-marks b { color: var(--mw-text); font-weight: 600; }
+
 @media (max-width: 480px) {
-  /* Five names do not fit next to each other, so every second one drops a line. */
-  .stop-scale__names { height: 72px; }
-  .stop-scale__names button:nth-child(even) { top: 36px; }
+  /* Four names do not fit next to each other, so every second one drops a line. */
+  .stop-slider__names { height: 60px; }
+  .stop-slider__names button:nth-child(even) { top: 28px; }
+  .stop-slider__names button:nth-child(even)::before { top: -37px; height: 38px; }
 }

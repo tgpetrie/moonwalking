@@ -3,7 +3,7 @@ import { assumptionsFor, buildPlaybook, loadProductRules, paperPlanFrom } from "
 import { price } from "./orderDialog.jsx";
 import { orderLines } from "./orderProtection.js";
 import { coins as count, money, percent, unitPrice } from "./portfolioFormat.js";
-import { noPairText, passedNote } from "./stopGuard.js";
+import { noPairText } from "./stopGuard.js";
 import { stopLimitText } from "./stopLimit.js";
 import { savePaperPlan } from "./portfolioPlan.js";
 import "../styles/level-playbook.css";
@@ -70,8 +70,6 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
   }), [holding, slicePct, addUsd, assumptions, haveRules, known, fetched]);
   const { trim, protect, lock, add } = playbook;
   const orders = orderLines(holding);
-  // Past the saved stop, only a new level under the price may be offered.
-  const shown = protect.breached ? protect.fallback : protect;
   const plan = addOnly ? null : paperPlanFrom(playbook, { slicePct, assumptions });
   const planKey = JSON.stringify(plan);
   const assume = (key) => (event) => setTyped((current) => ({ ...current, [key]: event.target.value }));
@@ -91,19 +89,17 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
               ...buyBackRow(trim.buyBack),
               ["Portfolio weight", trim.weightAfter === null ? "Unavailable" : `${percent(trim.weightBefore)} → ${percent(trim.weightAfter)}`],
             ])]} />
-          <Card tone="hot" title="Protect / stop at" level={unitPrice(shown?.trigger)}
-            note={(protect.breached ? [away(shown?.distancePct), shown && `New level: ${shown.basis}`]
-              : [away(protect.distancePct), protect.defended && "Swing stop · 48h, 2.5x hourly ATR",
-                protect.capped && "Loss cap is tighter than 2 hourly ATR",
-                protect.estimated && "Estimate: support minus 1 ATR"]).filter(Boolean).join(" · ")}
-            message={[protect.breached && passedNote(protect.guard), protect.unavailable].filter(Boolean).join(" ") || null}
+          <Card tone="hot" title="Protect / stop at" level={unitPrice(protect.trigger)}
+            note={[away(protect.distancePct), protect.basis, protect.defended && "Swing stop · 48h, 2.5x hourly ATR",
+              protect.capped && "Loss cap is tighter than 2 hourly ATR",
+              protect.estimated && "Estimate: support minus 1 ATR"].filter(Boolean).join(" · ")}
+            message={protect.unavailable}
             rows={[...(protect.structural ? [["Deep structure floor", unitPrice(protect.structural)]] : []),
               ...orderRows(orders.stops, orders), ...(protect.unavailable ? [] : [
               ["Protect", coins(protect.quantity, symbol)],
-              [`Suggested stop-limit (${protect.bufferPct}% cushion)`, shown?.limit ? stopLimitText(shown.trigger, shown.limit) : noPairText(protect.guard)],
+              [`Suggested stop-limit (${protect.bufferPct}% cushion)`, protect.limit ? stopLimitText(protect.trigger, protect.limit) : noPairText(protect.guard)],
               ["Value at risk", protect.atRisk === null ? "Unavailable" : money(protect.atRisk)],
-              ...(protect.fallback ? [["At risk to the new level", money(protect.fallback.atRisk)]] : []),
-              ...(shown?.net == null ? [] : [["You keep if stopped", money(shown.net)], ...buyBackRow(shown.buyBack)]),
+              ...(protect.net === null ? [] : [["You keep if stopped", money(protect.net)], ...buyBackRow(protect.buyBack)]),
             ])]} />
           <Card tone="cool" title="Lock gains" level={unitPrice(lock.trigger)}
             note={lock.trigger ? `${away(lock.distancePct)} · Tight stop: ${lock.basis}. Follows the live price until you place it.` : ""}

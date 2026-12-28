@@ -1,21 +1,36 @@
 import { useState } from "react";
 import { dateTime } from "./portfolioFormat.js";
 import { levelPrice } from "./postureResolver.js";
-import { CLOSEST, TIERS } from "./stopTiers.js";
+import { CLOSEST, TIERS, tierNear } from "./stopTiers.js";
 import "../styles/stop-scale.css";
 
-const NAMES = [...TIERS, { key: "closest", label: "Closest", place: CLOSEST }];
 const share = (place) => `${(place / CLOSEST) * 100}%`;
 /** Labels sit on the side of their line that has more room. */
 const side = (place) => (place > CLOSEST / 2 ? "left" : "right");
 export const percentOf = (value) => (value > 0 && value < 1 ? "under 1%" : `${Math.round(value)}%`);
 
+/** How close to the price a stop goes. The names mark the track, and the one it goes by now is lit. */
+export function StopSlider({ label, said, place, disabled, onChange }) {
+  const here = tierNear(place);
+  return (
+    <div className="stop-slider" style={{ "--at": share(place) }}>
+      <input type="range" min={0} max={CLOSEST} step={1} value={place} disabled={disabled}
+        aria-label={label} aria-valuetext={said} onChange={(event) => onChange(Number(event.target.value))} />
+      <div className="stop-slider__names" role="group" aria-label={`${label}, by name`}>
+        {TIERS.map((tier) => (
+          <button key={tier.key} type="button" aria-pressed={tier === here} disabled={disabled} style={{ left: share(tier.place) }} onClick={() => onChange(tier.place)}>{tier.label}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /**
- * How close to the price a stop goes, with the chance of a hit drawn right over
- * the track. `risk` has how many percent were hit at each place, or is null.
+ * The chance of a hit at every place of the slider it is under, which it lines
+ * up with. `risk` has how many percent were hit at each place, or is null.
  * `marks` are [{ key, label, place }] to compare it with.
  */
-export function StopScale({ label, said, place, risk, waiting, marks, disabled, onChange }) {
+export function HitCurve({ place, risk, waiting, marks, disabled, onChange }) {
   const pick = ({ currentTarget, clientX }) => {
     const { left, width } = currentTarget.getBoundingClientRect();
     if (width && !disabled) onChange(Math.round(Math.min(1, Math.max(0, (clientX - left) / width)) * CLOSEST));
@@ -24,7 +39,7 @@ export function StopScale({ label, said, place, risk, waiting, marks, disabled, 
   return (
     <div className="stop-scale" style={{ "--rows": marks.length }}>
       <p className="stop-scale__title">How often a stop here was hit within 8 hours</p>
-      {/* The slider under it does the same for the keyboard and for screen readers. */}
+      {/* The slider does the same for the keyboard and for screen readers. */}
       <div className="stop-scale__plot" aria-hidden="true" onClick={pick}
         onPointerMove={(event) => { if (event.pointerType === "mouse" && event.buttons & 1) pick(event); }}>
         <div className="stop-scale__curve">
@@ -41,13 +56,6 @@ export function StopScale({ label, said, place, risk, waiting, marks, disabled, 
         </div>
         {marks.map((mark, row) => (
           <span key={mark.key} className="stop-scale__mark" data-side={side(mark.place)} style={{ left: share(mark.place), "--row": row }}><b>{mark.label}</b></span>
-        ))}
-      </div>
-      <input type="range" min={0} max={CLOSEST} step={1} value={place} disabled={disabled}
-        aria-label={label} aria-valuetext={said} onChange={(event) => onChange(Number(event.target.value))} />
-      <div className="stop-scale__names" role="group" aria-label={`${label}, by name`}>
-        {NAMES.map(({ key, label: name, place: at }) => (
-          <button key={key} type="button" aria-pressed={at === place} disabled={disabled} style={{ left: share(at) }} onClick={() => onChange(at)}>{name}</button>
         ))}
       </div>
     </div>
@@ -75,7 +83,7 @@ export function PastWeek({ symbol, chart, price, stop, lowest, level }) {
   const shown = level && level.price > bottom && level.price < top && (level.price < stop ? "under" : "over");
   return (
     <figure className="past-week">
-      <figcaption>{hour === null ? title
+      <figcaption>{hour === null ? <>{title} <b>Now {levelPrice(price)}</b></>
         : `${dateTime((chart.start + hour * 3600) * 1000)}: between ${levelPrice(chart.low[hour])} and ${levelPrice(chart.high[hour])}`}</figcaption>
       <div className="past-week__plot" role="img" onPointerDown={look} onPointerMove={look} onPointerLeave={leave}
         aria-label={`${title}, between ${levelPrice(Math.min(...chart.low))} and ${levelPrice(Math.max(...chart.high))}. It is ${levelPrice(price)} now, the stop ${levelPrice(stop)}.`}>
@@ -85,7 +93,7 @@ export function PastWeek({ symbol, chart, price, stop, lowest, level }) {
         </svg>
         {hour === null ? null : <i className="past-week__hour" style={{ left: `${(hour / hours) * 100}%` }} />}
         {shown ? <span className="past-week__level" data-label={shown} style={{ top: `${y(level.price)}%` }}><b>{level.label}</b></span> : null}
-        <span className="past-week__now" style={{ top: `${y(price)}%` }}><b>Now {levelPrice(price)}</b></span>
+        <span className="past-week__now" style={{ top: `${y(price)}%` }} />
         <span className="past-week__stop" style={{ top: `${y(stop)}%` }}><b>Stop {levelPrice(stop)}</b></span>
       </div>
     </figure>

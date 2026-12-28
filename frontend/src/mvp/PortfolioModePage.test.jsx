@@ -569,10 +569,10 @@ describe("PortfolioModePage owner table against the holdings brief", () => {
     const row = await solRow();
     await waitFor(() => expect(row).toHaveAttribute("data-posture", "CHECK_DATA"));
     expect(within(row).getByTitle("Stop $100.00")).toBeInTheDocument();
-    expect(row.textContent).not.toMatch(/stop hit/i);
+    expect(row.textContent).not.toMatch(/new stop/i);
   });
 
-  it("shows the brief's live price that its Stop Hit was judged against", async () => {
+  it("shows the brief's live price that its stop was judged against, and no stop above it", async () => {
     // The portfolio snapshot still has an older $104; the live feed is at $95, below the $100 stop.
     fetchHoldingsBrief.mockResolvedValue(briefWith({
       proximity_state: "STOP_HIT", price: 95, feed_state: "LIVE",
@@ -580,9 +580,10 @@ describe("PortfolioModePage owner table against the holdings brief", () => {
     }));
     render(<PortfolioModePage />);
     const row = await solRow();
-    await waitFor(() => expect(row.textContent).toMatch(/stop hit/i));
+    await waitFor(() => expect(row).toHaveTextContent("This coin needs a new stop."));
     expect(row.textContent).toContain("$95");
     expect(row.textContent).not.toContain("$104");
+    expect(within(row).queryByTitle("Stop $100.00")).toBeNull();
   });
 
   it("keeps the portfolio price when the brief's feed is stale", async () => {
@@ -595,7 +596,7 @@ describe("PortfolioModePage owner table against the holdings brief", () => {
     await waitFor(() => expect(row).toHaveAttribute("data-posture", "CHECK_DATA"));
     expect(within(row).getByTitle("Stop $100.00")).toBeInTheDocument();
     expect(row.textContent).toContain("$104");
-    expect(row.textContent).not.toMatch(/stop hit/i);
+    expect(row.textContent).not.toMatch(/new stop/i);
   });
 });
 

@@ -66,32 +66,30 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
   const bufferPct = limitBufferPct(execution.volumeUsd);
   const protect = (() => {
     const guard = stopFor(holding, { step: tick });
-    const { pair, level: trigger } = guard;
+    const { pair, shown, estimated } = guard;
     if (guard.state === "none") return { unavailable: "No stop level yet: support or ATR is missing." };
     if (guard.state === "clear" && !pair) return { unavailable: "Coinbase's price step leaves no room for a stop under this price." };
-    const level = facts.stop ?? facts.derivedStop;
     const entry = holding?.briefEntry;
     const floor = positive(entry?.deep_structure_floor);
-    const breached = guard.state === "passed";
-    const share = (units * slicePct) / 100;
-    const kept = (at) => slice * at * (1 - slip) * (1 - fee);
-    // `trigger` is the level on file. Once price has passed it, only `fallback` can be placed.
-    const result = { guard, trigger, limit: breached ? null : pair?.limit ?? null, bufferPct, breached, estimated: guard.estimated, distancePct: distance(price, level),
-      fallback: breached && pair ? { ...pair, distancePct: distance(price, pair.trigger), atRisk: share * (price - pair.trigger), net: kept(pair.trigger), buyBack: again(pair.limit) } : null,
-      defended: floor !== null, capped: Boolean(entry?.risk_capped), structural: floor !== null && floor < level ? floor : null };
+    const onFile = guard.state !== "passed";
+    // Before rounding to a price step, as the table counts.
+    const level = onFile ? facts.stop ?? facts.derivedStop : shown;
+    const result = {
+      guard, trigger: shown, limit: pair?.limit ?? null, basis: pair?.basis ?? null, bufferPct, estimated,
+      distancePct: level === null ? null : distance(price, level), structural: floor !== null && floor < level ? floor : null,
+      defended: onFile && floor !== null, capped: onFile && Boolean(entry?.risk_capped),
+    };
     if (!(slice > 0)) return { ...result, unavailable: tooSmall };
     return {
-      ...result, breached, quantity: slice,
-      // Same definition as the table's "Dollars at risk", so 100% matches it.
-      atRisk: price === null ? null : share * (breached ? price : price - level),
-      net: breached || !pair ? null : kept(trigger),
-      buyBack: breached || !pair ? null : again(pair.limit),
+      ...result, quantity: slice,
+      atRisk: price === null || level === null ? null : ((units * slicePct) / 100) * (price - level),
+      net: pair ? slice * pair.trigger * (1 - slip) * (1 - fee) : null,
+      buyBack: pair ? again(pair.limit) : null,
     };
   })();
 
   const lock = (() => {
     if (price === null) return { unavailable: "Waiting for a live price." };
-    if (protect.breached) return { unavailable: "Price is already under the swing stop. Review your exit." };
     const hourly = positive(facts.hourlyAtr) ?? positive(holding?.briefEntry?.atr);
     const wide = hourly !== null && hourly * LOCK_ATR > (price * LOCK_PCT) / 100;
     const level = price - (wide ? hourly * LOCK_ATR : (price * LOCK_PCT) / 100);
@@ -132,7 +130,7 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
 
 /** The saved form of a trim and stop plan, or null while either is missing or no trusted price can confirm the stop. */
 export function paperPlanFrom({ price, trim, protect }, { slicePct, assumptions }) {
-  if (price === null || trim.unavailable || protect.unavailable || protect.breached) return null;
+  if (price === null || trim.unavailable || protect.unavailable || protect.limit === null) return null;
   return {
     paper: true, action: "exit", status: "preview", errors: [], slice_pct: slicePct,
     fee_pct: Number(assumptions.feePct), spread_pct: Number(assumptions.slippagePct),

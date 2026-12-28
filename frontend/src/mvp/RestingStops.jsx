@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Leaves, Notice, exact, holding, price } from "./orderDialog.jsx";
+import { Notice, price, sells } from "./orderDialog.jsx";
 import { dateTime } from "./portfolioFormat.js";
 import { buyBackPrice } from "./portfolioPlan.js";
 import { levelPrice } from "./postureResolver.js";
+import { ColumnNames, StopColumns } from "./StopPicker.jsx";
 import { movingStops, startMoving, stopMoving } from "./stopSweepClient.js";
 
 // The stops that already rest on Coinbase, each with a switch that lets it move
@@ -92,56 +93,53 @@ export default function RestingStops({ coins, moving, live, fee }) {
   const allOff = going.length > 1 && stops.filter(({ follow }) => follow?.state === "on").length === going.length;
   const switches = Boolean(list?.enabled);
   return (
-    <section className="stop-sweep__resting" aria-label="Stops on Coinbase">
+    <section className="stop-sweep__resting" aria-label="Stops you already have on Coinbase">
       <header className="stop-sweep__sum">
-        <h3>Stops on Coinbase</h3>
+        <h3>Stops you already have on Coinbase</h3>
         {allOff ? <button type="button" className="mw-button mw-button--ghost mw-button--sm" disabled={busy !== null} onClick={() => change(ALL, () => stopMoving())}>Switch all off</button> : null}
         {switches ? <p className="order-preview__message">{live
           ? "Switch on the ones that should move up. When an hour closes far enough above its last high, the stop goes up to keep its distance. It never moves down. If Coinbase refuses a move, the old stop stays."
-          : "Live orders are off, so this is practice: nothing is sent to Coinbase. Switch one on to see where its stop would go as the price rises."}</p>
+          : "Real orders are off, so nothing is sent to Coinbase. Tick Practice to see where a stop would move as the price rises."}</p>
           : list ? <p className="order-preview__message">They stay where they are. Moving stops is switched off on this server.</p> : null}
       </header>
       {failed && !failed.orderId ? <Notice><p>Which of these move up could not be read. {failed.error.message}</p></Notice> : null}
       {failed?.orderId === ALL ? <Notice tone="danger"><p>{failed.error.message}</p></Notice> : null}
       {switches && !list.awake && going.length ? <Notice title="No stop is moving right now"><p>The part of the server that moves them has not run for a few minutes. They stay where they are.</p></Notice> : null}
-      <ul className="stop-sweep__list">
-        {stops.map(({ coin, stop, follow }) => {
-          const { order_id: id, movable } = stop;
-          const on = follow?.state === "on";
-          // The server may have moved it since the list was made. Once it no longer
-          // does, only Coinbase's own list is right.
-          const moved = on && follow.live ? follow : null;
-          const at = moved ? moved.resting_stop : stop.stop_price;
-          const limit = moved ? moved.limit_price : stop.limit_price;
-          const under = coin.price ? (1 - Number(at) / Number(coin.price)) * 100 : null;
-          const left = Number(stop.size) * Number(limit) * (1 - fee.rate);
-          const facts = [
-            under > 0 && `${under.toFixed(2)}% under ${price(coin.price)}, the price of one ${coin.symbol} now`,
-            coin.covered_pct < 99.5 && `sells ${exact(stop.size)} of your ${exact(coin.total)} ${coin.symbol}`,
-          ].filter(Boolean);
-          return (
-            <li key={id} data-resting="">
-              <p className="stop-sweep__coin"><b>{coin.symbol}</b> {holding(coin)}</p>
-              {switches && movable ? (
-                <label className="stop-sweep__switch">
-                  <input type="checkbox" role="switch" checked={on} disabled={busy !== null}
-                    aria-label={`${live ? "Move" : "Practice moving"} the ${coin.symbol} stop at ${price(at)} up`}
-                    onChange={() => change(id, () => (on ? stopMoving(id) : startMoving(id, live)))} />
-                  {busy === id ? "One moment…" : !(on ? follow.live : live) ? "Practice" : on ? "Moves up" : "Stays put"}
-                </label>
-              ) : null}
-              <div className="stop-sweep__level">
-                <p><b>Stop {price(at)}</b>{limit ? ` · limit ${price(limit)}` : ""}</p>
-                {facts.length ? <p>{facts.join(" · ")}</p> : null}
-                {limit ? <Leaves money={left} size={stop.size} symbol={coin.symbol} again={buyBackPrice(left, stop.size, fee.rate, coin.price, at, limit)} /> : null}
-                {follow ? <Follow follow={follow} live={live} /> : null}
-                {switches && !movable ? <p>It cannot move up: only a plain stop-limit order can.</p> : null}
-                {failed?.orderId === id ? <p data-tone="caution" role="alert">{failed.error.message}</p> : null}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      <div>
+        <ColumnNames data-resting="" />
+        <ul className="stop-sweep__list">
+          {stops.map(({ coin, stop, follow }) => {
+            const { order_id: id, movable } = stop;
+            const on = follow?.state === "on";
+            // The server may have moved it since the list was made. Once it no longer
+            // does, only Coinbase's own list is right.
+            const moved = on && follow.live ? follow : null;
+            const at = moved ? moved.resting_stop : stop.stop_price;
+            const limit = moved ? moved.limit_price : stop.limit_price;
+            const keeps = limit ? Number(stop.size) * Number(limit) * (1 - fee.rate) : null;
+            return (
+              <li key={id} data-resting="">
+                <p className="stop-sweep__coin"><b>{coin.symbol}</b> {sells(stop.size, coin.total)}</p>
+                <StopColumns stop={at} keeps={keeps} again={limit && buyBackPrice(keeps, stop.size, fee.rate, coin.price, at, limit)}
+                  under={coin.price ? (1 - Number(at) / Number(coin.price)) * 100 : null} now={coin.price ? Number(stop.size) * Number(coin.price) : null} />
+                {switches && movable ? (
+                  <label className="stop-sweep__switch">
+                    <input type="checkbox" role="switch" checked={on} disabled={busy !== null}
+                      aria-label={`${live ? "Move" : "Practice moving"} the ${coin.symbol} stop at ${price(at)} up`}
+                      onChange={() => change(id, () => (on ? stopMoving(id) : startMoving(id, live)))} />
+                    {busy === id ? "One moment…" : !(on ? follow.live : live) ? "Practice" : on ? "Moves up" : "Stays put"}
+                  </label>
+                ) : null}
+                <div className="stop-sweep__notes">
+                  {follow ? <Follow follow={follow} live={live} /> : null}
+                  {switches && !movable ? <p>It cannot move up: only a plain stop-limit order can.</p> : null}
+                  {failed?.orderId === id ? <p data-tone="caution" role="alert">{failed.error.message}</p> : null}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
       {list ? <Lately log={list.log} /> : null}
     </section>
   );

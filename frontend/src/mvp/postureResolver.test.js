@@ -106,7 +106,8 @@ describe("resolvePosture precedence", () => {
   });
 
   it("watches only levels price has not crossed", () => {
-    expect(read({ price_usd: 85 }).tripwire).toBe("Stop already breached ($90.00 passed)");
+    expect(read({ price_usd: 85 })).toMatchObject({ posture: "SET_STOP", tripwire: null, brief: "This coin needs a new stop. Check your Coinbase orders." });
+    expect(read({ price_usd: 85, orders_known: true, open_orders: [] }).brief).toBe("Unprotected: no Coinbase stop is open on this coin.");
     expect(read({ price_usd: 121 }).tripwire).toBe("Watch < $90.00 stop");
   });
 

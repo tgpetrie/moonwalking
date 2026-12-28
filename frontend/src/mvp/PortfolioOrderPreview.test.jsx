@@ -70,7 +70,7 @@ const openPage = () => render(<CoinDetailProvider><PortfolioModePage owner="alph
 const rowButton = (name) => screen.findByRole("button", { name: `Preview on Coinbase: ${name}` });
 const orderScreen = (symbol) => screen.findByRole("dialog", { name: `Sell ${symbol} on Coinbase` });
 const previewReady = () => screen.findByText(/^Preview expires in/);
-const line = (name) => within(screen.getByRole("region", { name: "Order details" })).getByText(name, { selector: "dt" }).nextElementSibling;
+const line = (name, region = "Order details") => within(screen.getByRole("region", { name: region })).getByText(name, { selector: "dt" }).nextElementSibling;
 const click = (name) => fireEvent.click(screen.getByRole("button", { name }));
 /** Opens the coin sheet from the row, then its order button. */
 async function openFromPlaybook(symbol) {
@@ -204,7 +204,7 @@ describe("Preview on Coinbase", () => {
     onPreview = () => json(403, { status: "rejected", code: "live_orders_disabled", error: "Live orders are turned off on this server." });
     openPage();
     fireEvent.click(await rowButton("PRESS, Set stop"));
-    expect(await screen.findByText("Read-only preview")).toBeInTheDocument();
+    expect(await screen.findByText(/^Real orders are off/)).toBeInTheDocument();
     expect(line("Sell")).toHaveTextContent("10 PRESS");
     expect(line("Stop")).toHaveTextContent("$90.00");
     expect(line("Limit")).toHaveTextContent("$89.64");
@@ -218,10 +218,10 @@ describe("Preview on Coinbase", () => {
     onPreview = () => json(403, { status: "rejected", code: "live_orders_disabled", error: "Live orders are turned off on this server." });
     openPage();
     const { playbook } = await openFromPlaybook("PRESS");
-    await screen.findByText("Read-only preview");
+    await screen.findByText(/^Real orders are off/);
     expect(line("Estimated fee")).toHaveTextContent("$3.59 (0.40%)");
     // 10 sold at $89.64 leave $892.81. At $88.92 they cost $892.76 with the fee, at $88.93 $892.86.
-    expect(line("Buy the same back at")).toHaveTextContent("$88.92 or lower");
+    expect(line("Buy the same back at", "What this does")).toHaveTextContent("$88.92 or lower");
     expect(within(playbook).getByRole("region", { name: "Trim at" })).toHaveTextContent("Buy the same back at$119.04 or lower");
     expect(within(playbook).getByLabelText("Coinbase fee %")).toHaveValue(0.4);
   });
@@ -245,7 +245,7 @@ describe("Preview on Coinbase", () => {
 });
 
 describe("Set stops", () => {
-  const listed = () => screen.findByRole("region", { name: "Stops to set" });
+  const listed = () => screen.findByRole("list", { name: "Stops to set" });
   const coins = () => screen.getAllByRole("checkbox", { name: /^Set a stop on/ }).map((box) => box.getAttribute("aria-label").split(" ").at(-1));
   const starts = () => requests(`${STOPS}start`).map(([, init]) => JSON.parse(init.body));
 
@@ -290,7 +290,7 @@ describe("Set stops", () => {
     expect(screen.getByText("Sold above what you paid").nextSibling).toHaveTextContent("1 of 2 cost not known for 1");
   });
 
-  it("remembers the tier for single orders too, which never change it back", async () => {
+  it("remembers where the slider was for single orders too, which never change it back", async () => {
     openPage();
     fireEvent.click(await screen.findByRole("button", { name: "Set stops" }));
     await listed();

@@ -172,7 +172,7 @@ function Run({ run, offline }) {
         <li key={coin.symbol} data-status={coin.status}>
           <p className="stop-sweep__coin"><b>{coin.symbol}</b> {coin.tier ? tierLabel(coin.tier) : ""}</p>
           <span className="stop-sweep__status" data-tone={TONE[coin.status]}>{STATUS[coin.status]}</span>
-          <div className="stop-sweep__level">
+          <div className="stop-sweep__notes">
             <p><b>Stop {price(coin.stop_price)}</b> · limit {price(coin.limit_price)}</p>
             {coin.error ? <p>{coin.error}</p> : null}
             {coin.following ? <p>Moves up as {coin.symbol} rises.</p> : null}
@@ -185,7 +185,12 @@ function Run({ run, offline }) {
   </>;
 }
 
-function TimeLeft({ seconds }) {
+/** How long the prices are good for, or why nothing can be placed (`off`). */
+function TimeLeft({ seconds, off }) {
+  if (off && seconds) {
+    const why = off.code === "live_orders_disabled" ? "Real orders are off, so nothing can be placed yet." : `You can look, but not place yet. ${off.error}`;
+    return <p className="order-preview__timer"><span role="status">{why}</span></p>;
+  }
   return (
     <p className="order-preview__timer" data-urgent={seconds <= 20 ? "" : undefined}>
       {seconds ? <span role="timer">Prices are good for {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>
@@ -259,10 +264,13 @@ export default function StopSweepModal({ owner, symbols = null, costs = NO_COSTS
     <div className="order-preview stop-sweep" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
       <div className="order-preview__panel" role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1} ref={panel}>
         <header>
-          <h2 id={title}>Set stops{symbols && kind !== "run" ? ` on ${symbols.size} coin${symbols.size === 1 ? "" : "s"}` : ""}</h2>
+          <div>
+            <h2 id={title}>Set stops{symbols && kind !== "run" ? ` on ${symbols.size} coin${symbols.size === 1 ? "" : "s"}` : ""}</h2>
+            {plan && rows.length ? <p>{rows.length === 1 ? "It sells only if the price falls" : "Each coin gets its own stop, and sells only if its price falls"} that far.</p> : null}
+          </div>
           <button type="button" className="order-preview__close" aria-label="Close" onClick={close}>×</button>
         </header>
-        <div className="stop-sweep__body">
+        <div className="order-preview__body">
           {kind === "loading" ? <p className="order-preview__message" role="status">Reading your coins, open orders and live prices from Coinbase…</p> : null}
           {kind === "failed" ? (
             <Notice tone="danger" title={view.error.message}>
@@ -271,11 +279,6 @@ export default function StopSweepModal({ owner, symbols = null, costs = NO_COSTS
           ) : null}
           {plan ? <>
             {view.why ? <Notice role="status"><p>{view.why}</p></Notice> : null}
-            {plan.placing.allowed ? null : (
-              <Notice title="You can look, but not place yet" role="status">
-                <p>{plan.placing.error} These are the stops it would set.</p>
-              </Notice>
-            )}
             <LastRun run={view.last} />
             <StopPlan disabled={kind === "starting"} reading={open.some((coin) => !histories[coin.symbol])}
               {...{ plan, coins, rows, entries, place, fee, opened, moveUp, resting, choose }} />
@@ -285,7 +288,7 @@ export default function StopSweepModal({ owner, symbols = null, costs = NO_COSTS
         <footer>
           {kind === "failed" ? <button type="button" className="mw-button mw-button--primary" onClick={() => check(view.again)}>Try again</button> : null}
           {plan ? <>
-            {kind === "plan" ? <TimeLeft seconds={secondsLeft} /> : null}
+            {kind === "plan" ? <TimeLeft seconds={secondsLeft} off={plan.placing.allowed ? null : plan.placing} /> : null}
             <button type="button" className="mw-button mw-button--ghost" disabled={kind === "starting"} onClick={() => check()}>Check prices again</button>
             {rows.length ? (
               <button type="button" className="mw-button mw-button--primary" disabled={kind === "starting" || !plan.placing.allowed || !chosen.length || secondsLeft === 0}

@@ -5,7 +5,7 @@ import { useCoinIconMap } from "../utils/coinIcons.js";
 import { dateTime, money, percent, signClass, unitPrice } from "./portfolioFormat.js";
 import { deriveProximityState, normalizeRiskLevels, selectionTotal } from "./portfolioRisk.js";
 import { orderLines } from "./orderProtection.js";
-import { SORTS, breachedLabel, levelPrice, orderAction, postureFacts, resolvePosture, sortByPosture, sortRows } from "./postureResolver.js";
+import { SORTS, orderAction, postureFacts, resolvePosture, sortByPosture, sortRows } from "./postureResolver.js";
 import { noPairText, stopFor } from "./stopGuard.js";
 import { stopLimitText } from "./stopLimit.js";
 import { trackPostureTransition } from "./postureTransitions.js";
@@ -34,7 +34,8 @@ function totalText({ count, total, unpriced }) {
 }
 
 function RangeTrack({ holding }) {
-  const { stop, supportLow, supportHigh, price, trim } = normalizeRiskLevels(holding);
+  const { stop: saved, supportLow, supportHigh, price, trim } = normalizeRiskLevels(holding);
+  const stop = saved === null ? null : stopFor(holding).shown;
   const values = [stop, supportLow, supportHigh, price, trim].filter((value) => value !== null);
   if (values.length < 2) return <span className="triage-track is-empty">Range levels unavailable</span>;
   const min = Math.min(...values);
@@ -66,7 +67,7 @@ function basisNote(facts) {
 
 function RowDetails({ holding, read, onOpen }) {
   const facts = postureFacts(holding);
-  const { price, stop, trim, supportLow, supportHigh, resistance } = facts;
+  const { price, trim, supportLow, supportHigh, resistance } = facts;
   // Distances off a stale or contradicted price would be fiction.
   const trusted = read.posture !== "CHECK_DATA";
   const away = (level) => (trusted && price > 0 && level !== null
@@ -82,8 +83,8 @@ function RowDetails({ holding, read, onOpen }) {
   const coverage = read.coverage;
   const stats = [
     ["Price / 24h", <>{unitPrice(price)} <span className={signClass(holding.price_change_24h_pct)}>{percent(holding.price_change_24h_pct, { signed: true })}</span></>],
-    ["Stop level", guard.state === "passed" ? breachedLabel(guard.level) : stop === null && facts.derivedStop !== null
-      ? `${level(facts.derivedStop)} · estimate: support minus 1 ATR` : level(stop)],
+    ["Stop level", guard.state === "passed" && guard.shown === null ? noPairText(guard)
+      : `${level(guard.shown)}${guard.estimated ? " · estimate: support minus 1 ATR" : ""}`],
     ...(guard.state === "none" ? [] : [["Suggested stop-limit", guard.pair
       ? [stopLimitText(guard.pair.trigger, guard.pair.limit), guard.pair.basis].filter(Boolean).join(" · ") : noPairText(guard)]]),
     ["Support zone", supportLow === null ? "Unavailable" : `${unitPrice(supportLow)} – ${unitPrice(supportHigh)}${away(supportHigh)}`],
@@ -108,7 +109,7 @@ function RowDetails({ holding, read, onOpen }) {
         {stats.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
       </dl>
       <p className="triage-note">
-        {note ? `${note} ` : ""}{levelPrice(stop) !== "—" ? "Dollars at risk is the drop to the stop level, or the whole position once price is under it. " : ""}
+        {note ? `${note} ` : ""}{facts.stop !== null ? "Dollars at risk is the drop to the stop level, or the whole position when it needs a new stop. " : ""}
         Levels describe recent prices. They are not proven to predict anything.
       </p>
       <button type="button" className="desk-focus" aria-label={`Open ${holding.symbol} deep dive`} aria-haspopup="dialog" onClick={() => onOpen(holding.symbol)}>

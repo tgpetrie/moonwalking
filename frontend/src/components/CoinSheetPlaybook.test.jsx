@@ -17,7 +17,7 @@ const position = {
   risk_levels: { stop: 111.21, support_low: 113.52, support_high: 114.42, trim: 125.9, atr: 2.29 },
 };
 
-it("shows no stop or limit above the price in any tab once QNT's trailing stop is passed", async () => {
+it("shows only a stop under the price in every tab once QNT's trailing stop is passed", async () => {
   fetchData.mockImplementation(async (url) => (String(url).includes("risk-levels")
     ? { plan: { available: true, product_id: "QNT-USD", current_price: 117.9, stop: { trigger_price: 111, limit_price: 110.5 }, profit: {} } } : {}));
   const held = {
@@ -27,14 +27,14 @@ it("shows no stop or limit above the price in any tab once QNT's trailing stop i
   };
   render(<SentimentPopupAdvanced isOpen symbol="QNT" onClose={() => {}} position={held} defaultTab="playbook" />);
   const playbook = await screen.findByRole("region", { name: "QNT position playbook" }, { timeout: 4000 });
-  expect(playbook).toHaveTextContent("Stop already breached ($118.65 passed)");
-  expect(within(playbook).getByText("New stop under price").nextSibling).toHaveTextContent("$114.87");
+  expect(playbook).toHaveTextContent("Price 2.6% above stop");
+  expect(within(playbook).getByText("Stop", { selector: "dt" }).nextSibling).toHaveTextContent("$114.87");
   expect(playbook).toHaveTextContent("Stop $114.87 / Limit $114.41");
-  expect(playbook).not.toHaveTextContent("$118.17");
+  expect(playbook).not.toHaveTextContent(/breached|\$118\.17|\$118\.65/);
 
   fireEvent.click(screen.getByRole("tab", { name: "Chart & read" }));
   const strip = within(await screen.findByTestId("coin-strip-levels"));
-  await waitFor(() => expect(strip.getByText("Stop already breached ($118.65 passed)").nextSibling).toHaveTextContent("$114.87 / $114.41"));
+  await waitFor(() => expect(strip.getByText("Stop / limit (uncal.)").nextSibling).toHaveTextContent("$114.87 / $114.41"));
   const compact = screen.getByTestId("risk-levels-compact");
   expect(within(compact).getByText("Stop trigger").nextSibling).toHaveTextContent("$114.87");
   expect(within(compact).getByText("Sell limit (uncalibrated)").nextSibling).toHaveTextContent("$114.41");
@@ -43,7 +43,7 @@ it("shows no stop or limit above the price in any tab once QNT's trailing stop i
   const levels = await screen.findByLabelText("Suggested risk levels");
   expect(within(levels).getByText("Stop trigger").nextSibling).toHaveTextContent("$114.87");
   expect(within(levels).getByText("Sell limit (uncalibrated)").nextSibling).toHaveTextContent("$114.41");
-  expect(screen.queryByText(/\$118\.17/)).toBeNull();
+  expect(screen.queryByText(/breached|\$118\.17|\$118\.65/)).toBeNull();
 });
 
 it("checks the coin's own plan against its live price when no page row comes with it", async () => {
@@ -58,7 +58,8 @@ it("checks the coin's own plan against its live price when no page row comes wit
   });
   const { unmount } = render(<SentimentPopupAdvanced isOpen symbol="QNT" onClose={() => {}} />);
   const strip = within(await screen.findByTestId("coin-strip-levels"));
-  await waitFor(() => expect(strip.getByText("Stop already breached ($118.65 passed)").nextSibling).toHaveTextContent("— / —"));
+  await waitFor(() => expect(strip.getByText("Stop / limit (uncal.)").nextSibling).toHaveTextContent("— / —"));
+  expect(screen.getAllByText("No stop can be worked out yet.").length).toBeGreaterThan(0);
   expect(screen.queryByText(/\$118\.17/)).toBeNull();
   // It asks once for levels at the new price, and does not keep asking.
   expect(fetchData.mock.calls.filter(([url]) => String(url).includes("risk-levels"))).toHaveLength(2);

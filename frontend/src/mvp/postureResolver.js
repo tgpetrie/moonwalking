@@ -46,9 +46,6 @@ export function knownCosts(holdings) {
   return costs;
 }
 
-/** How every view names a stop that price has already fallen through. */
-export const breachedLabel = (level) => `Stop already breached (${levelPrice(level)} passed)`;
-
 const gapPct = (from, to) => `${Math.abs(((to - from) / from) * 100).toFixed(1)}%`;
 
 /**
@@ -108,7 +105,7 @@ export function postureFacts(holding) {
 
 // Only levels still ahead of price are something to watch for.
 function tripwireFor({ price, stop, trim }) {
-  if (stop !== null && price <= stop) return breachedLabel(stop);
+  if (stop !== null && price <= stop) return null;
   const parts = [];
   if (stop !== null) parts.push(`< ${levelPrice(stop)} stop`);
   if (trim !== null && price < trim) parts.push(`> ${levelPrice(trim)} trim`);
@@ -121,7 +118,7 @@ function orderBrief({ known, stopPrice, passed, nearCoveredPct, nearStopPrice },
   if (nearCoveredPct > 0) return `Your Coinbase stop at ${levelPrice(nearStopPrice)} covers only ${coverShare(nearCoveredPct)} of this.`;
   if (stopPrice !== null) return `Your Coinbase stop at ${levelPrice(stopPrice)} is far below this level.`;
   if (known !== true) return null;
-  if (breached) return "Unprotected: price is under the stop level with no Coinbase stop open.";
+  if (breached) return "Unprotected: no Coinbase stop is open on this coin.";
   if (broke) return "Unprotected: support has broken with no Coinbase stop open.";
   return gap ? `Unprotected: ${gap} above the stop level with no Coinbase stop open.`
     : "Unprotected: pressing the stop level with no Coinbase stop open.";
@@ -238,7 +235,7 @@ function positionPosture(holding, facts, { market = null } = {}) {
     const brief = orderBrief(protection, {
       breached, broke: state === "BROKE_SUPPORT", gap: stop === null ? null : gapPct(price, stop),
     }) ?? (breached
-      ? "Stop hit: price is under the stop level. Review your exit."
+      ? "This coin needs a new stop. Check your Coinbase orders."
       : state === "BROKE_SUPPORT"
         ? stop === null ? "Support has broken and no stop level is set."
           : `Support has broken. The stop level is ${gapPct(price, stop)} below.`
