@@ -1,6 +1,6 @@
 /* The stop sweep: many stops on one screen. It builds on order-preview.css.
    The list scrolls; the title and the buttons stay in view. */
-.stop-sweep { overflow: hidden; color-scheme: dark; }
+.stop-sweep { overflow: hidden; }
 .stop-sweep .order-preview__panel {
   max-width: 640px; max-height: calc(100vh - 2 * var(--space-4)); max-height: calc(100dvh - 2 * var(--space-4));
   grid-template-rows: auto minmax(0, 1fr) auto; box-sizing: border-box; font-variant-numeric: lining-nums tabular-nums;

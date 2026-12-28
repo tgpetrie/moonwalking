@@ -7,7 +7,7 @@
   --mw-line: rgba(255, 255, 255, 0.14);
   --mw-signal: var(--color-amber);
   position: fixed; inset: 0; z-index: var(--z-modal); display: grid; place-items: center; padding: var(--space-4); overflow-y: auto;
-  background: rgba(0, 0, 0, 0.75); font-family: var(--font-sans); font-size: 14px; color: var(--mw-text);
+  background: rgba(0, 0, 0, 0.75); font-family: var(--font-sans); font-size: 14px; color: var(--mw-text); color-scheme: dark;
 }
 .order-preview__panel {
   box-sizing: border-box; display: grid; gap: var(--space-4); width: 100%; max-width: 520px; padding: var(--space-5);
