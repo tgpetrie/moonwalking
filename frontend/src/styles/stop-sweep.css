@@ -46,4 +46,10 @@
 @media (max-width: 480px) {
   .stop-sweep .order-preview__panel { max-height: 100vh; max-height: 100dvh; }
   .stop-sweep footer { position: static; padding-bottom: max(var(--space-3), env(safe-area-inset-bottom)); }
+  /* iPhones may zoom the page in on a menu with smaller text than this. */
+  .stop-sweep__list select { width: 200px; padding: 0 4px 0 8px; font-size: 16px; }
+}
+@media (max-width: 374px) {
+  .stop-sweep__list > li:not([data-status]) { grid-template: "pick coin" auto "pick side" auto "pick level" auto / 32px minmax(0, 1fr); }
+  .stop-sweep__pick { padding-top: 0; }
 }
