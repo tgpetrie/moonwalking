@@ -431,7 +431,7 @@ def _look_up_lost(run: Run) -> None:
         answer, status = orders.look_up(run.user, *item.sent)
         if status == 200:
             _update(item, "placed", answer)
-        elif answer.get("code") == "order_not_placed":
+        elif answer.get("code") in ("order_not_placed", "venue_rejected"):
             _update(item, "failed", answer)
 
 

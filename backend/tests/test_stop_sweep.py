@@ -600,19 +600,23 @@ def test_a_passing_problem_is_tried_once_more(desk):
 
 
 @pytest.mark.parametrize(
-    "arrived, expected",
-    [(True, ("placed", None)), (False, ("failed", "order_not_placed"))],
+    "found, expected",
+    [
+        ("OPEN", ("placed", None)),
+        ("FAILED", ("failed", "venue_rejected")),
+        (None, ("failed", "order_not_placed")),
+    ],
 )
 def test_a_lost_answer_is_looked_up_and_never_sent_again(
-    desk, monkeypatch, arrived, expected
+    desk, monkeypatch, found, expected
 ):
     # Coinbase's order list shows the order only later, or never.
     late = []
 
     def lose(body):
-        if arrived:
+        if found:
             desk.place(body)
-            late.append(desk.open_orders.pop())
+            late.append({**desk.open_orders.pop(), "status": found})
         # Long enough ago for a missing order to be a definite no.
         monkeypatch.setattr(orders, "RECONCILE_GRACE_SECONDS", -1)
         return requests.Timeout("slow")
