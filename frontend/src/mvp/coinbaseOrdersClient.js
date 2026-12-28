@@ -1,9 +1,10 @@
 import Decimal from "decimal.js";
 import { getBackendBase } from "../config/api.js";
-import { DEFAULT_ASSUMPTIONS, buildPlaybook, loadProductRules } from "./levelPlaybook.js";
+import { assumptionsFor, buildPlaybook, loadProductRules } from "./levelPlaybook.js";
 import { decimal, quantize } from "./portfolioPlan.js";
-import { passedNote, tiersFor } from "./stopGuard.js";
-import { tierLabel } from "./stopTiers.js";
+import { ladderFor } from "./stopGuard.js";
+import { stepAt, withSteps } from "./stopScale.js";
+import { TIERS, USUAL_PLACE, tierLabel } from "./stopTiers.js";
 
 // Talks to backend/coinbase_orders.py and builds the ticket it is asked to
 // preview. The server rechecks and re-rounds everything: numbers worked out
@@ -129,16 +130,21 @@ export function snapSize(size, baseIncrement) {
   return snapped?.gt(0) ? snapped : null;
 }
 
-function normalBasis({ level, stop }) {
-  if (level.breached) return `New level: ${stop.basis}`;
+/** Where the Normal stop comes from. */
+function normalBasis(level, normal) {
+  if (normal.basis) return normal.basis;
   if (level.estimated) return "Estimate: support minus 1 ATR";
   if (level.capped) return "Swing stop, tightened by your loss cap";
   return level.defended ? "Swing stop: 48h, 2.5x hourly ATR" : "Your swing stop level";
 }
-/** Where the stop comes from. A tier with nowhere of its own to go rests at Normal. */
-const stopBasis = ({ level, stop, normal, tier }) => (stop === normal
-  ? `${tier === "normal" ? "" : "Same as Normal for this coin. "}${normalBasis({ level, stop })}`
-  : `${tierLabel(tier)}: ${stop.basis}`);
+/** The same for any place on the slider. A tier with nowhere of its own to go rests at Normal. */
+function stopBasis({ level, tiers, step }, place) {
+  const { normal } = tiers;
+  if (Number(step.stop) === normal.trigger) return `${step.tier === "normal" ? "" : "Same as Normal for this coin. "}${normalBasis(level, normal)}`;
+  if (step.tier) return `${tierLabel(step.tier)}: ${tiers[step.tier].basis}`;
+  const above = TIERS.findIndex((tier) => tier.place > place);
+  return above < 0 ? "Closer than Very aggressive" : `Between ${TIERS[above - 1].label} and ${TIERS[above].label}`;
+}
 
 /** What is free, when an open order already holds coins this share would need. Otherwise null. */
 export function freeSize(holding, slicePct) {
@@ -162,58 +168,80 @@ function trimLimit(target, { price, bid, tick }) {
   };
 }
 
-/** The playbook's level, and for a stop the pair to place at this tier. */
-const levelFor = (holding, { rules, intent, tier }) => {
+/**
+ * A holding's stops, listed like the server lists a coin's (backend/stop_sweep.py),
+ * so the slider works the same in both windows. The server keeps a limit at least
+ * MIN_STOP_LIMIT_TICKS under its stop. A stop without room for one is left out.
+ */
+function stopsOf(holding, { price, tick }) {
+  const found = ladderFor(holding, { step: tick });
+  if (!found) return null;
+  const room = decimal(tick)?.times(MIN_STOP_LIMIT_TICKS);
+  const pairs = found.stops.map(({ trigger, limit }) => {
+    const stop = new Decimal(trigger);
+    return [stop, room ? Decimal.min(limit, stop.minus(room)) : new Decimal(limit)];
+  }).filter(([, limit]) => limit.gt(0));
+  if (!pairs.length) return { full: true };
+  const tiers = Object.entries(found.tiers).map(([key, { trigger }]) => [key, { rung: pairs.findIndex(([stop]) => stop.eq(trigger)) }]);
+  return {
+    tiers: found.tiers,
+    coin: withSteps({
+      symbol: holding.symbol, price: String(price), rungs: pairs.map(([stop, limit]) => `${stop.toFixed()} ${limit.toFixed()}`),
+      tiers: Object.fromEntries(tiers.filter(([, { rung }]) => rung >= 0)),
+      hour_swing_pct: found.hour === null ? null : (found.hour / price) * 100, spread_pct: null,
+    }),
+  };
+}
+
+/** The playbook's level, and for a stop every one the slider can set, with the one at `place`. */
+function levelFor(holding, { rules, intent, place }) {
   const { price, trim, protect } = buildPlaybook({ holding, slicePct: 100, rules: rules || {} });
-  if (intent === "trim") return { price, level: trim };
-  const tiers = tiersFor(holding, { step: rules?.price_increment });
-  return { price, level: protect, stop: tiers?.[tier] ?? null, normal: tiers?.normal ?? null };
-};
+  if (intent === "trim" || price === null) return { price, level: intent === "trim" ? trim : protect };
+  const stops = stopsOf(holding, { price, tick: rules?.price_increment });
+  return { price, level: protect, ...stops, step: stops?.coin && stepAt(stops.coin, place) };
+}
 
 /**
- * The sell order for a choice made in the modal, from the playbook's levels.
- * `size` replaces the share when the owner picks an exact amount. Returns
- * `{ unavailable }` when there is no order to preview. A stop always starts
- * under the live price: once the saved one is passed the ticket takes the new
- * level under it, and `warning` says so.
+ * The sell order for a choice made in the order window, from the playbook's
+ * levels. `size` replaces the share when the owner picks an exact amount.
+ * `place` is where the slider is (stopTiers.js), and every stop it can set is
+ * under the live price. Returns `{ unavailable }` when there is no order to
+ * preview. For a stop, `coin` and `step` are what the slider needs either way.
  */
-export function buildOrderTicket({ holding, rules, intent, tier, slicePct, size = null, bid = null }) {
-  let { price, level, stop: placed, normal } = levelFor(holding, { rules, intent, tier });
+export function buildOrderTicket({ holding, rules, intent, place = USUAL_PLACE, slicePct, size = null, bid = null }) {
+  let found = levelFor(holding, { rules, intent, place });
   // The live bid in the server's last answer can already be under a stop worked out at the page's price.
-  if (price !== null && decimal(bid)?.lte(placed?.trigger ?? 0)) {
-    ({ price, level, stop: placed, normal } = levelFor({ ...holding, price_usd: Number(bid) }, { rules, intent, tier }));
-  }
-  if (price === null) return { unavailable: "There is no live price for this coin right now. Refresh to try again." };
+  if (decimal(bid)?.lte(found.step?.stop ?? 0)) found = levelFor({ ...holding, price_usd: Number(bid) }, { rules, intent, place });
+  const { price, level, coin, step } = found;
+  if (price === null) return { unavailable: "There is no live price for this coin right now." };
   if (level.unavailable) return { unavailable: level.unavailable };
-  if (intent !== "trim" && !placed) return { unavailable: passedNote(level.guard) };
+  if (found.full) return { unavailable: "Coinbase's price step for this coin leaves no room for a limit under this stop." };
+  if (intent !== "trim" && !step) return { unavailable: "No stop under the live price can be worked out for this coin yet." };
 
   const quantity = decimal(holding.quantity);
   const amount = snapSize(size ?? quantity?.times(slicePct).div(100), rules?.base_increment);
-  if (!amount) return { unavailable: quantity ? "This slice is smaller than Coinbase can sell." : "No quantity on record for this coin." };
+  if (!amount) return { coin, step, unavailable: quantity ? "This slice is smaller than Coinbase can sell." : "No quantity on record for this coin." };
 
-  const tick = decimal(rules?.price_increment);
-  const trim = intent === "trim" ? trimLimit(level.target, { price, bid, tick }) : null;
-  const stop = trim ? null : decimal(placed.trigger);
-  let limit = trim?.limit ?? decimal(placed.limit);
-  if (stop && tick) limit = Decimal.min(limit, stop.minus(tick.times(MIN_STOP_LIMIT_TICKS)));
-  if (!limit?.gt(0)) return { unavailable: "Coinbase's price step for this coin leaves no room for a limit under this stop." };
-
+  const trim = step ? null : trimLimit(level.target, { price, bid, tick: decimal(rules?.price_increment) });
+  const stop = step ? new Decimal(step.stop) : null;
+  const limit = trim?.limit ?? new Decimal(step.limit);
   const gross = amount.times(limit);
-  const fee = gross.times(DEFAULT_ASSUMPTIONS.feePct).div(100);
+  const { feePct } = assumptionsFor(holding);
+  const fee = gross.times(feePct).div(100);
   const gap = stop?.minus(limit);
   return {
+    coin, step,
     body: {
       symbol: holding.symbol, intent, base_size: amount.toFixed(), limit_price: limit.toFixed(),
       ...(stop ? { stop_price: stop.toFixed() } : {}),
     },
-    basis: trim?.basis ?? stopBasis({ level, stop: placed, normal, tier }),
+    basis: trim?.basis ?? stopBasis(found, place),
     bufferPct: level.bufferPct ?? null,
-    warning: level.breached ? passedNote(level.guard) : null,
-    // The server's field names, so the modal reads an estimate and a preview alike.
+    // The server's field names, so the window reads an estimate and a preview alike.
     estimate: {
       base_size: amount.toFixed(), limit_price: limit.toFixed(), stop_price: stop?.toFixed() ?? null,
       gross_proceeds: gross.toFixed(), estimated_fee: fee.toFixed(), net_proceeds: gross.minus(fee).toFixed(),
-      commission_rate_pct: DEFAULT_ASSUMPTIONS.feePct,
+      commission_rate_pct: feePct,
       limit_buffer: gap ? { pct: gap.div(stop).times(100).toNumber(), value: gap.times(amount).toFixed() } : null,
     },
   };

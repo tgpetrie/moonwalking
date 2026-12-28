@@ -1,6 +1,6 @@
 import Decimal from "decimal.js";
 import { quantize } from "./portfolioPlan.js";
-import { breachedLabel, postureFacts } from "./postureResolver.js";
+import { postureFacts } from "./postureResolver.js";
 import { LIMIT_BUFFER_PCT, limitUnder } from "./stopLimit.js";
 
 // A sell stop only works under the market: Coinbase refuses a trigger at or
@@ -15,6 +15,8 @@ const LARGE_DEFENSE_VALUE_USD = 1000;
 // The outer stop tiers, as shares of the room Normal starts with.
 const WIDE_SHARE = 1.6;
 const CLOSE_SHARE = 0.4;
+// Into how many steps the slider divides the way from the furthest stop to the closest.
+const LADDER_STEPS = 40;
 
 export const positive = (value) => {
   const parsed = Number(value);
@@ -127,6 +129,24 @@ export function tierStops(input) {
   return tiers;
 }
 
+/**
+ * Every stop the slider can set, the furthest first: { trigger, limit }. It goes
+ * in even steps from the furthest tier to as close to the price as a stop may
+ * start, with the tiers themselves in between. By `stop_ladder` in
+ * backend/holding_defense.py.
+ */
+export function stopLadder({ price, step, volumeUsd }, tiers) {
+  const spot = new Decimal(price);
+  const levels = new Set(Object.values(tiers).map(({ trigger }) => trigger));
+  const first = new Decimal(Math.min(...levels));
+  const way = spot.minus(closestGap(spot, step)).minus(first);
+  for (let number = 1; number <= LADDER_STEPS; number += 1) {
+    const level = stepDown(first.plus(way.times(number).div(LADDER_STEPS)), step);
+    if (level.gt(first)) levels.add(level.toNumber());
+  }
+  return [...levels].sort((a, b) => a - b).map((trigger) => ({ trigger, limit: limitUnder(trigger, { volumeUsd, step }) }));
+}
+
 /** What the rules above need to know about a holding. */
 function holdingRule(holding, step) {
   const facts = postureFacts(holding);
@@ -143,14 +163,28 @@ function holdingRule(holding, step) {
   };
 }
 
-/** The same judgement for a holding's stop, or for the estimate that stands in for a missing one. */
+/**
+ * The same judgement for a holding's stop, or for the estimate that stands in for
+ * a missing one. `shown` is the stop every screen shows: the level on file or,
+ * once price has passed that, the one that would be set now. Null without one.
+ */
 export function stopFor(holding, { step } = {}) {
   const { estimated, ...rule } = holdingRule(holding, step);
-  return { estimated, ...guardStop(rule) };
+  const guard = guardStop(rule);
+  const passed = guard.state === "passed";
+  return { ...guard, shown: passed ? guard.pair?.trigger ?? null : guard.level, estimated: estimated && !passed };
 }
 
-/** Every tier's stop for a holding. Null while there is no level or no live price. */
-export const tiersFor = (holding, { step } = {}) => tierStops(holdingRule(holding, step));
+/**
+ * What the slider can do with a holding: its `tiers`, every one of its `stops`,
+ * and how far the coin moves in a normal `hour`. Null while there is no level or
+ * no live price.
+ */
+export function ladderFor(holding, { step } = {}) {
+  const rule = holdingRule(holding, step);
+  const tiers = tierStops(rule);
+  return tiers && { tiers, stops: stopLadder(rule, tiers), hour: rule.fastAtr };
+}
 
 /** The same judgement for a row of the holdings brief, whose stop the backend has already put on a price step. */
 export const stopForRow = (row, feedLive = true) => guardStop({
@@ -160,13 +194,6 @@ export const stopForRow = (row, feedLive = true) => guardStop({
   units: row.quantity, tier: row.tier, volumeUsd: row.volume_24h_usd, step: row.price_increment,
 });
 
-/** What to say about a stop price has fallen through. Null in any other state. */
-export function passedNote({ state, level, live, pair }) {
-  if (state !== "passed") return null;
-  if (!live) return `${breachedLabel(level)} at the last price seen. A new level needs a live price.`;
-  return `${breachedLabel(level)}. ${pair ? "The stop shown is a new level under the live price." : "No level under the live price can be worked out yet."}`;
-}
-
 /** Why there is no stop-limit pair to show. */
 export const noPairText = ({ state, live }) => (!live ? "Waiting for a live price"
-  : state === "passed" ? "No level under the live price yet" : "No room for a stop under this price");
+  : state === "passed" ? "No stop can be worked out yet" : "No room for a stop under this price");

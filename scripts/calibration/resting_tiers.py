@@ -43,9 +43,8 @@ def new_stops(p):
     return np.array(found).T
 
 
-def study(job):
-    """(tiers, measures, positions) for one coin, or None with too little history."""
-    archive, product = job
+def positions(archive, product):
+    """One coin's test positions, or None with too little history."""
     rows, spans = lab.load([archive], product, lab.HOUR)
     if len(rows) < 100 or not spans:
         return None
@@ -53,9 +52,14 @@ def study(job):
     hours = lab.hour_state(tape)
     end = tape.start + len(tape.close) * lab.HOUR
     bars = lab.entry_bars(tape, hours, spans, product, tape.start, end)
-    if not len(bars):
+    return lab.Positions(tape, hours, bars) if len(bars) else None
+
+
+def study(job):
+    """(tiers, measures, positions) for one coin, or None."""
+    p = positions(*job)
+    if p is None:
         return None
-    p = lab.Positions(tape, hours, bars)
     found = []
     for stop in new_stops(p):
         hit = p.traded & (p.low <= stop[:, None])

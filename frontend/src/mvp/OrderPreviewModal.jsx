@@ -1,15 +1,24 @@
-import { useEffect, useId, useReducer, useRef } from "react";
+import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { buildOrderTicket, freeSize, loadOrderRules, previewOrder, rowBalance, snapSize, submitOrder } from "./coinbaseOrdersClient.js";
-import { Picker, cash, exact, note, price, useDialogKeys, useSecondsLeft } from "./orderDialog.jsx";
-import { decimal } from "./portfolioPlan.js";
-import { postureFacts } from "./postureResolver.js";
+import { assumptionsFor } from "./levelPlaybook.js";
+import { Picker, Step, cash, exact, note, price, useDialogKeys, useSecondsLeft } from "./orderDialog.jsx";
+import { coins as count } from "./portfolioFormat.js";
+import { buyBackPrice, decimal } from "./portfolioPlan.js";
+import { knownCosts, levelPrice, postureFacts } from "./postureResolver.js";
 import { LIMIT_BUFFER_PCT, MID_LIMIT_BUFFER_PCT } from "./stopLimit.js";
-import { TIER_OPTIONS, USUAL_TIER } from "./stopTiers.js";
+import { More, Outcome, PriceHistory, StopLine, StopPicker, closeText, oddsText, stopText } from "./StopPicker.jsx";
+import { stopHistories } from "./stopSweepClient.js";
+import { USUAL_PLACE, tierNear } from "./stopTiers.js";
 import "../styles/order-preview.css";
 
-const INTENTS = [["protect", "Protect / Stop-Limit"], ["trim", "Trim / Limit Sell"]];
+const INTENTS = [
+  { key: "protect", name: "Protect / Stop-Limit", what: "Sells only if the price falls to your stop." },
+  { key: "trim", name: "Trim / Limit Sell", what: "Sells once the price rises to your target." },
+];
 const SHARES = [25, 50, 100].map((share) => [share, `${share}%`]);
+// Coinbase is asked for its preview once the slider has been still for this long.
+const SLIDE_WAIT_MS = 400;
 
 const share = (value) => `${Number(value).toFixed(2)}%`;
 
@@ -24,11 +33,12 @@ const blocked = (error) => ({ kind: "blocked", error, deadline: Date.now() + 30_
 /** The live bid in the last answer, preview or refusal, until it is too old to price an order from. */
 const freshBid = ({ error, preview, deadline }) => (Date.now() < deadline ? (error?.payload ?? preview)?.best_bid : null);
 
-function draw(state) {
+/** The order for the choices as they are. Its preview is asked for after `wait` ms, or not at all with real orders off. */
+function draw(state, wait = 0) {
   if (state.rules === undefined) return state;
   const { shares, ...choice } = state.choice;
   const ticket = buildOrderTicket({ ...choice, slicePct: shares[choice.intent], holding: state.holding, rules: state.rules, bid: state.bid });
-  return { ...state, ticket, phase: { kind: ticket.unavailable ? "idle" : "loading" } };
+  return { ...state, ticket, phase: { kind: ticket.unavailable ? "idle" : state.readOnly ? "readonly" : "loading", wait } };
 }
 
 function reducer(state, action) {
@@ -37,7 +47,7 @@ function reducer(state, action) {
       return draw({ ...state, rules: action.rules });
     case "choose": // also "refresh", with nothing changed
       return LOCKED.has(state.phase.kind) ? state
-        : draw({ ...state, holding: action.holding, bid: action.bid, choice: { ...state.choice, ...action.choice } });
+        : draw({ ...state, holding: action.holding, bid: action.bid, choice: { ...state.choice, ...action.choice } }, action.wait);
     case "phase": // answers for a ticket that is no longer shown are dropped
       return action.ticket !== state.ticket ? state
         : { ...state, phase: action.phase, readOnly: action.readOnly ?? state.readOnly };
@@ -79,7 +89,7 @@ function LockedNotice({ balance, symbol, short }) {
   );
 }
 
-function PlacedOrder({ result }) {
+function PlacedOrder({ result, again }) {
   const { payload: order } = result;
   return (
     <section className="order-preview__notice" data-tone="ok" role="status">
@@ -89,6 +99,7 @@ function PlacedOrder({ result }) {
         ["Sell", `${exact(order.base_size)} ${order.symbol} on ${order.product_id}`],
         order.stop_price && ["Stop", price(order.stop_price)],
         ["Limit", price(order.limit_price)],
+        again && ["Buy the same back at", `${price(again)} or lower`],
         order.venue_status && ["Status", String(order.venue_status).toLowerCase()],
         ["Order ID", <code key="id">{order.order_id}</code>],
       ]} />
@@ -122,7 +133,62 @@ function BlockedOrder({ error }) {
   );
 }
 
-function OrderDialog({ holding, initialIntent, initialTier, onClose, onPlaced }) {
+/** The two ways to sell, each with what it does. */
+function Ways({ value, disabled, onChange }) {
+  const id = useId();
+  return (
+    <div className="order-ways" role="group" aria-label="Order type">
+      {INTENTS.map(({ key, name, what }) => (
+        <button key={key} type="button" aria-pressed={key === value} disabled={disabled}
+          aria-labelledby={`${id}-${key}`} aria-describedby={`${id}-${key}-what`} onClick={() => onChange(key)}>
+          <b id={`${id}-${key}`}>{name}</b>
+          <span id={`${id}-${key}-what`}>{what}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Every number of the order, for who wants to see them. */
+function OrderDetails({ symbol, ticket, terms, preview, again }) {
+  const { limit_buffer: buffer, stop_price: stop } = terms;
+  const { bufferPct } = ticket;
+  return (
+    <section className="order-details" aria-label="Order details">
+      <p><b>{preview ? "Coinbase preview" : "Estimate"}</b> {ticket.basis}</p>
+      <Rows rows={[
+        ["Sell", `${exact(terms.base_size)} ${symbol}${preview ? ` on ${preview.product_id}` : ""}`],
+        stop && ["Stop", price(stop)],
+        ["Limit", price(terms.limit_price)],
+        preview && ["Live bid", price(preview.best_bid)],
+        ["Slippage buffer", buffer ? `${share(buffer.pct)} · up to ${cash(buffer.value)}` : "None: it can't sell below the limit"],
+        ["Before fee", cash(terms.gross_proceeds)],
+        [preview ? "Coinbase fee" : "Estimated fee", `${cash(terms.estimated_fee)} (${share(terms.commission_rate_pct)})`],
+      ]} />
+      {again ? <p>Price has to drop {share((1 - again / terms.limit_price) * 100)} below your limit before that money buys the same {exact(terms.base_size)} {symbol} again. The fee is counted both times.</p> : null}
+      {stop && bufferPct ? (
+        <p>The limit sits about {bufferPct}% under the stop so a fast drop can still fill{bufferPct > LIMIT_BUFFER_PCT ? `. It is wider here because this coin trades under ${bufferPct > MID_LIMIT_BUFFER_PCT ? "$250K" : "$1M"} a day` : ""}.</p>
+      ) : null}
+    </section>
+  );
+}
+
+/** What past prices say about the coin, asked for once a stop is on screen. Undefined while they load. */
+function useHistory(symbol, wanted) {
+  const [history, setHistory] = useState();
+  const ask = wanted && !history;
+  useEffect(() => {
+    if (!ask) return undefined;
+    const controller = new AbortController();
+    const failed = { available: false, reason: "Past prices did not load." };
+    stopHistories([symbol], { signal: controller.signal }).then(({ coins }) => coins?.[symbol] ?? failed, () => failed)
+      .then((found) => { if (!controller.signal.aborted) setHistory(found); });
+    return () => controller.abort();
+  }, [symbol, ask]);
+  return history;
+}
+
+function OrderDialog({ holding, initialIntent, initialPlace, onClose, onPlaced }) {
   const { symbol } = holding;
   const title = useId();
   const panel = useRef(null);
@@ -134,10 +200,15 @@ function OrderDialog({ holding, initialIntent, initialTier, onClose, onPlaced })
   const [state, dispatch] = useReducer(reducer, null, () => ({
     holding, rules: undefined, ticket: null, readOnly: false, phase: { kind: "loading" },
     choice: {
-      intent: initialIntent, tier: initialTier, shares: USUAL_SHARE, size: freeSize(holding, USUAL_SHARE[initialIntent]),
+      intent: initialIntent, place: initialPlace, shares: USUAL_SHARE, size: freeSize(holding, USUAL_SHARE[initialIntent]),
     },
   }));
   const { choice, ticket, phase, readOnly, rules } = state;
+  // Its bid outlives the phase it came in, so every step of the slider can go by it.
+  const answered = useRef({});
+  if (phase.deadline) answered.current = phase;
+  const protect = choice.intent === "protect";
+  const history = useHistory(symbol, protect);
 
   useEffect(() => {
     let active = true;
@@ -146,21 +217,27 @@ function OrderDialog({ holding, initialIntent, initialTier, onClose, onPlaced })
   }, []);
 
   useEffect(() => {
-    if (!ticket || ticket.unavailable) return undefined;
+    if (phase.kind !== "loading" || !ticket) return undefined;
     const controller = new AbortController();
-    previewOrder(ticket.body, { signal: controller.signal }).then(
+    const ask = () => previewOrder(ticket.body, { signal: controller.signal }).then(
       (preview) => ({ readOnly: false, phase: { kind: "ready", preview, deadline: Date.now() + preview.expires_in_seconds * 1000 } }),
       (error) => (error.code === "live_orders_disabled"
         ? { readOnly: true, phase: { kind: "readonly" } } : { phase: blocked(error) }),
     ).then((answer) => { if (!controller.signal.aborted) dispatch({ type: "phase", ticket, ...answer }); });
-    return () => controller.abort();
-  }, [ticket]);
+    if (!phase.wait) ask();
+    const timer = phase.wait ? setTimeout(ask, phase.wait) : null;
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [phase, ticket]);
+
+  // With real orders off there is nothing to confirm, so the numbers follow the price.
+  useEffect(() => { if (readOnly) dispatch({ type: "choose", holding, bid: null }); }, [readOnly, holding]);
 
   // The order stays as previewed while prices move, but a stop that the price
   // has reached would be refused, or would sell at once.
   const now = postureFacts(holding);
+  const live = now.priceTrusted ? now.price : null;
   const stopPrice = (phase.preview ?? ticket?.estimate)?.stop_price;
-  const reached = Boolean(stopPrice && now.priceTrusted && decimal(stopPrice).gte(now.price));
+  const reached = !readOnly && Boolean(stopPrice && live !== null && decimal(stopPrice).gte(live));
 
   const secondsLeft = useSecondsLeft(phase.kind === "ready" ? phase.deadline : null);
   const expired = secondsLeft === 0;
@@ -169,7 +246,8 @@ function OrderDialog({ holding, initialIntent, initialTier, onClose, onPlaced })
   const close = () => { if (phase.kind !== "sending") onClose?.(); };
   useDialogKeys(panel, close);
 
-  const choose = (change = {}) => dispatch({ type: "choose", choice: change, holding: latest.current, bid: freshBid(phase) });
+  const choose = (change = {}, wait = 0) => dispatch({ type: "choose", choice: change, wait, holding: latest.current, bid: freshBid(answered.current) });
+  const slide = (place) => choose({ place }, SLIDE_WAIT_MS);
   const setShare = (value) => choose({ shares: { ...choice.shares, [choice.intent]: value }, size: null });
 
   async function send({ retry }) {
@@ -196,69 +274,79 @@ function OrderDialog({ holding, initialIntent, initialTier, onClose, onPlaced })
   const short = Boolean(ticket?.body && balance && decimal(ticket.body.base_size).gt(balance.free));
   const instead = short && !locked ? snapSize(balance.free, rules?.base_increment) : null;
   const hasLock = Boolean(decimal(balance?.locked)?.gt(0));
-  const protect = choice.intent === "protect";
-  const buffer = terms?.limit_buffer;
+  // A resting sale can cost less than the fee for buying at once, so the higher one counts.
+  const buyFee = terms && Math.max(terms.commission_rate_pct / 100, holding.fee_rate ?? 0);
+  const again = terms && buyBackPrice(terms.net_proceeds, terms.base_size, buyFee, terms.limit_price, terms.stop_price, rules?.price_increment);
   const notes = preview ? [...(preview.warnings || []), ...(preview.adjustments || [])] : [];
+
+  const { coin, step } = ticket ?? {};
+  const size = terms && `${exact(terms.base_size)} ${symbol}`;
+  const worth = terms && live !== null ? decimal(terms.base_size).times(live).toNumber() : null;
+  const away = terms && live !== null && !reached ? Math.abs(1 - (terms.stop_price ?? terms.limit_price) / live) * 100 : null;
+  const fee = { rate: assumptionsFor(holding).feePct / 100, known: holding.fee_rate != null };
+  const paid = knownCosts([holding])[symbol];
+  const message = ticket?.unavailable ? <p className="order-preview__message" role="status">{ticket.unavailable}</p> : null;
+  const details = terms ? <OrderDetails {...{ symbol, ticket, terms, preview, again }} /> : null;
+  const { label } = tierNear(choice.place);
+
+  const steps = <>
+    <Step number={1} title="What do you want to do?">
+      <Ways value={choice.intent} disabled={locked} onChange={(intent) => choose({ intent, size: freeSize(latest.current, choice.shares[intent]) })} />
+    </Step>
+    <Step number={2} title={`How much of your ${symbol}?`} aside={terms ? [size, worth !== null && cash(worth), choice.size && "all that is free"].filter(Boolean).join(" · ") : null}>
+      <Picker label="Share of position" options={SHARES} value={choice.size ? null : choice.shares[choice.intent]} disabled={locked} onChange={setShare} />
+      {hasLock ? <LockedNotice balance={balance} symbol={symbol} short={short} /> : null}
+      {instead ? <button type="button" className="mw-button mw-button--ghost mw-button--sm" onClick={() => choose({ size: instead.toFixed() })}>Use the free {exact(instead)} {symbol}</button> : null}
+    </Step>
+    <Step number={3} title={protect ? `How far can ${symbol} fall before it sells?` : "At what price?"}>
+      {message && !coin ? message : protect ? <>
+        <StopPicker label={`${symbol} stop, how close to the price`} place={choice.place} disabled={locked || !coin} onChange={slide}
+          said={terms ? `${label}: stop ${price(terms.stop_price)}, keeps at least ${cash(terms.net_proceeds)}` : label}>
+          {terms ? <StopLine {...{ coin, step }} place={choice.place} stop={terms.stop_price} under={away} /> : null}
+        </StopPicker>
+        {coin ? <PriceHistory {...{ coin, step, history, fee, paid }} place={choice.place} reading={!history} disabled={locked} onChange={slide}
+          gain={paid === null || !terms ? null : terms.net_proceeds - paid * terms.base_size} /> : null}
+      </> : terms ? (
+        <div className="stop-picker">
+          <p className="stop-picker__name">{price(terms.limit_price)}</p>
+          <p className="stop-picker__line">{ticket.basis}{away === null ? "" : `, ${away.toFixed(2)}% above the price now`}.</p>
+        </div>
+      ) : null}
+    </Step>
+    {terms ? (
+      <Outcome {...{ symbol, again }} keeps={terms.net_proceeds} now={worth} feeKnown={Boolean(preview) || fee.known} busy={phase.kind === "loading"}
+        what={protect ? stopText({ symbol, size: terms.base_size, stop: terms.stop_price, limit: terms.limit_price })
+          : `Once one ${symbol} rises to ${price(terms.limit_price)}, this sells ${size}, never for less than that.`}
+        odds={coin ? oddsText(history, step) : null} warnings={[coin && closeText(coin, step, fee), ...notes.map(note)]}>
+        <More name="Order details">{details}</More>
+      </Outcome>
+    ) : coin ? message : null}
+  </>;
 
   return createPortal(
     <div className="order-preview" onMouseDown={(event) => { if (event.target === event.currentTarget && !locked) close(); }}>
       <div className="order-preview__panel" role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1} ref={panel}>
         <header>
-          <h2 id={title}>Sell {symbol} on Coinbase</h2>
+          <div>
+            <h2 id={title}>Sell {symbol} on Coinbase</h2>
+            <p>{now.units === null ? "" : `You have ${count(now.units)} ${symbol}${live === null ? "" : `, worth ${cash(now.units * live)}`}. `}
+              {live === null ? "There is no live price right now." : `One ${symbol} is ${levelPrice(live)} now.`}</p>
+          </div>
           <button type="button" className="order-preview__close" aria-label="Close order preview" disabled={phase.kind === "sending"} onClick={close}>×</button>
         </header>
 
-        {phase.kind === "placed" ? <PlacedOrder result={phase.result} /> : <>
-          <div className="order-preview__choices">
-            <Picker label="Order type" options={INTENTS} value={choice.intent} disabled={locked}
-              onChange={(intent) => choose({ intent, size: freeSize(latest.current, choice.shares[intent]) })} />
-            {protect ? <Picker label="Stop tier" options={TIER_OPTIONS} value={choice.tier} disabled={locked} onChange={(tier) => choose({ tier })} /> : null}
-            <Picker label="Share of position" options={SHARES} value={choice.size ? null : choice.shares[choice.intent]} disabled={locked} onChange={setShare} />
-          </div>
+        <div className="order-preview__body">
+          {phase.kind === "placed" ? <PlacedOrder result={phase.result} again={again} />
+            : phase.kind === "unknown" ? <><UnknownOrder phase={phase} />{details}</> : steps}
+        </div>
 
-          {readOnly ? (
-            <section className="order-preview__notice" data-tone="caution" role="status">
-              <strong>Read-only preview</strong>
-              <p>Live orders are off on this server (ENABLE_LIVE_COINBASE_ORDERS). These are BHABIT&apos;s estimates, not Coinbase&apos;s numbers, and nothing can be placed.</p>
-            </section>
-          ) : null}
+        <footer>
           {reached && !locked ? (
             <section className="order-preview__notice" data-tone="danger" role="alert">
               <strong>Price has reached this stop</strong>
               <p>{symbol} is at {price(now.price)}, at or below the {price(stopPrice)} stop. Refresh the preview for a level under the price.</p>
             </section>
-          ) : ticket?.warning ? (
-            <section className="order-preview__notice" data-tone="danger" role="alert"><strong>{ticket.warning}</strong></section>
-          ) : null}
-          {phase.kind === "unknown" ? <UnknownOrder phase={phase} /> : hasLock ? <LockedNotice balance={balance} symbol={symbol} short={short} /> : null}
-          {phase.kind === "blocked" && !(hasLock && phase.error.code === "balance_locked") ? <BlockedOrder error={phase.error} /> : null}
-          {instead ? <button type="button" className="mw-button mw-button--ghost mw-button--sm" onClick={() => choose({ size: instead.toFixed() })}>Use the free {exact(instead)} {symbol}</button> : null}
-          {ticket?.unavailable ? <p className="order-preview__message" role="status">{ticket.unavailable}</p> : null}
-
-          {terms ? (
-            <section aria-label="Order details" aria-busy={phase.kind === "loading"}>
-              <p className="order-preview__source"><b>{preview ? "Coinbase preview" : "Estimate"}</b> {ticket.basis}</p>
-              <Rows rows={[
-                ["Sell", `${exact(terms.base_size)} ${symbol}${preview ? ` on ${preview.product_id}` : ""}`],
-                protect && ["Stop", price(terms.stop_price)],
-                ["Limit", price(terms.limit_price)],
-                preview && ["Live bid", price(preview.best_bid)],
-                ["Slippage buffer", buffer ? `${share(buffer.pct)} · up to ${cash(buffer.value)}` : "None: it can't sell below the limit"],
-                ["Before fee", cash(terms.gross_proceeds)],
-                [preview ? "Coinbase fee" : "Estimated fee", `${cash(terms.estimated_fee)} (${share(terms.commission_rate_pct)})`],
-                ["You keep at the limit", cash(terms.net_proceeds), true],
-              ]} />
-              {protect && ticket.bufferPct ? (
-                <p className="order-preview__message">
-                  The limit sits about {ticket.bufferPct}% under the stop so a fast drop can still fill{ticket.bufferPct > LIMIT_BUFFER_PCT ? `. It is wider here because this coin trades under ${ticket.bufferPct > MID_LIMIT_BUFFER_PCT ? "$250K" : "$1M"} a day` : ""}. If price falls past the limit, the order may not fill.
-                </p>
-              ) : null}
-              {notes.length ? <ul className="order-preview__notes">{notes.map((code) => <li key={code}>{note(code)}</li>)}</ul> : null}
-            </section>
-          ) : null}
-        </>}
-
-        <footer>
+          ) : phase.kind === "blocked" && !(hasLock && phase.error.code === "balance_locked") ? <BlockedOrder error={phase.error} /> : null}
           {phase.kind === "placed" ? <button type="button" className="mw-button mw-button--primary" onClick={close}>Done</button>
             : phase.kind === "unknown" ? <>
               <button type="button" className="mw-button mw-button--ghost" onClick={close}>Close</button>
@@ -266,12 +354,13 @@ function OrderDialog({ holding, initialIntent, initialTier, onClose, onPlaced })
                 : <button type="button" className="mw-button mw-button--primary" onClick={() => send({ retry: true })}>Check again</button>}
             </> : <>
               <p className="order-preview__timer" data-urgent={secondsLeft !== null && secondsLeft <= 10 ? "" : undefined}>
-                {phase.kind === "loading" ? "Getting Coinbase's preview…"
-                  : secondsLeft === null ? null
-                    : expired ? <span role="status">Preview expired. Refresh it to continue.</span>
-                      : <span role="timer">Preview expires in {secondsLeft}s</span>}
+                {readOnly ? <span role="status">Real orders are off, so nothing can be placed yet. These numbers are estimates.</span>
+                  : phase.kind === "loading" ? "Getting Coinbase's preview…"
+                    : secondsLeft === null ? null
+                      : expired ? <span role="status">Preview expired. Refresh it to continue.</span>
+                        : <span role="timer">Preview expires in {secondsLeft}s</span>}
               </p>
-              <button type="button" className="mw-button mw-button--ghost" disabled={locked || phase.kind === "loading"} onClick={() => choose()}>Refresh Preview</button>
+              {readOnly ? null : <button type="button" className="mw-button mw-button--ghost" disabled={locked || phase.kind === "loading"} onClick={() => choose()}>Refresh Preview</button>}
               <button type="button" className="mw-button mw-button--primary" disabled={phase.kind !== "ready" || expired || reached} onClick={() => send({ retry: false })}>
                 {phase.kind === "sending" ? (phase.retry ? "Checking…" : "Placing…") : "Confirm & Place on Coinbase"}
               </button>
@@ -291,12 +380,12 @@ function OrderDialog({ holding, initialIntent, initialTier, onClose, onPlaced })
  * Keep it mounted until `onClose`, even if the coin or its sheet goes away: it
  * may be holding the answer about a real order.
  */
-export default function OrderPreviewModal({ holding, initialIntent = "protect", initialTier = USUAL_TIER, onClose, onPlaced }) {
+export default function OrderPreviewModal({ holding, initialIntent = "protect", initialPlace = USUAL_PLACE, onClose, onPlaced }) {
   // A coin that sells out leaves the page's list. The answer about its order
   // must not leave the screen with it, so the last row stays until it is closed.
   const last = useRef(null);
   if (holding) last.current = holding;
   if (!last.current) return null;
   const close = () => { last.current = null; onClose?.(); };
-  return <OrderDialog key={last.current.symbol} holding={last.current} onClose={close} {...{ initialIntent, initialTier, onPlaced }} />;
+  return <OrderDialog key={last.current.symbol} holding={last.current} onClose={close} {...{ initialIntent, initialPlace, onPlaced }} />;
 }

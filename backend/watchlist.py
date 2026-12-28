@@ -444,8 +444,12 @@ def get_authenticated_user():
     database or trusting a user id supplied by the browser.
     """
     user_id = _session_user_id()
-    if not user_id:
-        return None
+    return get_user(user_id) if user_id else None
+
+
+def get_user(user_id):
+    """The same for one account, or None. For a job that acts for its owner while
+    nobody is signed in."""
     with _DB_LOCK:
         conn = _db_connect()
         try:
@@ -562,7 +566,9 @@ def auth_logout():
 
 # Identical for every outcome, so the response cannot be used to test whether
 # an address is registered.
-_NEUTRAL_RESET_MESSAGE = "If an account exists for that email, we sent reset instructions."
+_NEUTRAL_RESET_MESSAGE = (
+    "If an account exists for that email, we sent reset instructions."
+)
 
 
 def _reset_link(raw_token: str) -> str:
@@ -581,9 +587,7 @@ def _send_reset_email(email: str, display_name: str, raw_token: str) -> None:
         "If you did not request this, you can ignore this email — your password "
         "stays as it is.\n"
     )
-    mailer.send_email(
-        to=email, subject="Reset your Moonwalking password", body=body
-    )
+    mailer.send_email(to=email, subject="Reset your Moonwalking password", body=body)
 
 
 def _show_local_reset_link() -> bool:
@@ -706,7 +710,10 @@ def auth_reset_password():
     # to the login screen keeps one path for establishing a session.
     session.pop(_SESSION_USER_KEY, None)
     session.pop(_SESSION_VERSION_KEY, None)
-    return jsonify({"ok": True, "message": "Password updated. You can log in now."}), 200
+    return (
+        jsonify({"ok": True, "message": "Password updated. You can log in now."}),
+        200,
+    )
 
 
 @watchlist_bp.route("/api/watchlists", methods=["GET"])

@@ -122,6 +122,7 @@ except ImportError as e:
 from watchlist import watchlist_bp, watchlist_db
 from portfolio_mode import portfolio_bp
 import coinbase_orders
+import moving_stops
 import stop_sweep
 
 try:
@@ -1020,6 +1021,13 @@ try:
 except Exception:
     logging.exception(
         "Skipping stop sweep blueprint registration during test or mocked environment"
+    )
+
+try:
+    app.register_blueprint(moving_stops.moving_bp)
+except Exception:
+    logging.exception(
+        "Skipping moving stops blueprint registration during test or mocked environment"
     )
 
 # User-scoped alert rules / recommendations / history. Separate blueprint so
@@ -18559,7 +18567,20 @@ def _stop_sweep_levels(coins):
     }
 
 
-stop_sweep.configure(levels=_stop_sweep_levels)
+def _hourly_candles(symbol, pages=1):
+    """A coin's latest hourly candles, newest first, or None. Its USD pair, or the
+    USDC one for a coin that has no other."""
+    for quote in ("USD", "USDC"):
+        for _ in range(pages):  # one request each
+            _levels_fetch_pace()
+        candles = _fetch_coinbase_candle_history(f"{symbol}-{quote}", 3600, pages)
+        if candles:
+            return candles
+    return None
+
+
+stop_sweep.configure(levels=_stop_sweep_levels, candles=_hourly_candles)
+moving_stops.configure(candles=_hourly_candles)
 
 
 def _holdings_brief_rows():
@@ -19059,6 +19080,32 @@ def _maybe_start_disk_watch():
 atexit.register(_DISK_WATCH_STOP.set)
 
 
+# Resting stops that follow their coin up. Sends no request while none does.
+_MOVING_STOPS_THREAD = None
+_MOVING_STOPS_LOCK = threading.Lock()
+_MOVING_STOPS_STOP = threading.Event()
+
+
+def _maybe_start_moving_stops():
+    global _MOVING_STOPS_THREAD
+    if not moving_stops.enabled():
+        return
+    with _MOVING_STOPS_LOCK:
+        if _MOVING_STOPS_THREAD is not None and _MOVING_STOPS_THREAD.is_alive():
+            return
+        t = threading.Thread(
+            target=moving_stops.loop,
+            args=(_MOVING_STOPS_STOP,),
+            name="mw-moving-stops",
+            daemon=True,
+        )
+        t.start()
+        _MOVING_STOPS_THREAD = t
+
+
+atexit.register(_MOVING_STOPS_STOP.set)
+
+
 # News, macro and buzz alerts: separate from the holdings watch, same bot.
 _NEWS_WATCH_THREAD = None
 _NEWS_WATCH_LOCK = threading.Lock()
@@ -19181,6 +19228,7 @@ def _mw_ensure_background_started():
     _maybe_start_owner_portfolio_refresher()
     _maybe_start_holdings_brief()
     _maybe_start_disk_watch()
+    _maybe_start_moving_stops()
     _maybe_start_news_watch()
     _maybe_start_paper_loop_feed()
 

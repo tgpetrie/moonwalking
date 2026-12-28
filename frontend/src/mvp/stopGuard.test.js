@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildCoinStrip } from "../components/CoinHeaderStrip.jsx";
 import { riskLevelsForPosition } from "./positionLevels.js";
-import { guardStop, passedNote, stopFor, tiersFor, tierStops } from "./stopGuard.js";
+import { guardStop, ladderFor, noPairText, stopFor, stopLadder, tierStops } from "./stopGuard.js";
 
 // The two live cases from 2026-12-24. Quantities are made up.
 const AURORA = {
@@ -18,7 +18,6 @@ describe("guardStop", () => {
     const guard = guardStop(AURORA);
     expect(guard).toMatchObject({ state: "passed", level: 0.026309 });
     expect(guard.pair).toEqual({ trigger: 0.024882, limit: 0.024508, basis: "2.5x hourly ATR under the live price" });
-    expect(passedNote(guard)).toMatch(/^Stop already breached \(\$0\.026309 passed\)\./);
   });
 
   it("does the same for QNT, whose limit was above the price too", () => {
@@ -52,7 +51,7 @@ describe("guardStop", () => {
   it("offers nothing when there is no anchor to work a new level out from", () => {
     const guard = guardStop({ ...QNT, fastAtr: null, slowAtr: null, floor: 118 });
     expect(guard).toMatchObject({ state: "passed", pair: null });
-    expect(passedNote(guard)).toMatch(/No level under the live price can be worked out/);
+    expect(noPairText(guard)).toBe("No stop can be worked out yet");
   });
 
   it("counts a price exactly at the stop as passed", () => {
@@ -60,9 +59,7 @@ describe("guardStop", () => {
   });
 
   it("keeps a stop under the price as it is", () => {
-    const guard = guardStop({ ...QNT, price: 121 });
-    expect(guard).toMatchObject({ state: "clear", level: 118.65, pair: { trigger: 118.65, limit: 118.17 } });
-    expect(passedNote(guard)).toBeNull();
+    expect(guardStop({ ...QNT, price: 121 })).toMatchObject({ state: "clear", level: 118.65, pair: { trigger: 118.65, limit: 118.17 } });
   });
 
   it("does not let rounding to a coarse price step lift a stop to the price", () => {
@@ -76,7 +73,7 @@ describe("guardStop", () => {
     expect(guardStop({ ...QNT, price: null, live: false })).toMatchObject({ state: "unchecked", pair: null });
     const seen = guardStop({ ...QNT, live: false });
     expect(seen).toMatchObject({ state: "passed", level: 118.65, pair: null });
-    expect(passedNote(seen)).toMatch(/Stop already breached \(\$118\.65 passed\) at the last price seen\. A new level needs a live price/);
+    expect(noPairText(seen)).toBe("Waiting for a live price");
     expect(guardStop({ ...QNT, level: null })).toMatchObject({ state: "none", pair: null });
   });
 
@@ -181,6 +178,32 @@ describe("tierStops", () => {
   });
 });
 
+describe("stopLadder", () => {
+  const stopsOf = (input) => stopLadder(input, tierStops(input));
+
+  // backend/tests/test_holding_defense.py holds stop_ladder to the same table.
+  // Without a price step a limit keeps eight digits here, and all of them there.
+  it.each([
+    ["QNT, its saved stop passed", QNT, 43, [[113.07, 112.61], [113.17, 112.71], [113.28, 112.82]], [115.23, 114.76], [[117.29, 116.82], [117.39, 116.92]], 4955.94],
+    ["QNT, its saved stop holding", { ...QNT, price: 121 }, 43, [[116.2, 115.73], [116.3, 115.83], [116.41, 115.94]], [118.46, 117.98], [[120.4, 119.91], [120.51, 120.02]], 5090.93],
+    ["no price step", { ...QNT, step: undefined }, 44, [[113.07, 112.61772], [113.178, 112.72528], [113.286, 112.83285]], [115.342, 114.88063], [[117.29, 116.82084], [117.398, 116.9284]], 5071.895],
+    ["a coarse price step", { ...QNT, step: "0.5" }, 9, [[113, 112.5], [113.5, 113], [114, 113.5]], [115, 114.5], [[116.5, 116], [117, 116.5]], 1035],
+    ["AURORA", AURORA, 44, [[0.024357, 0.023991], [0.024389, 0.024023], [0.024421, 0.024054]], [0.025037, 0.024661], [[0.025621, 0.025236], [0.025653, 0.025268]], 1.100638],
+  ])("matches the server for %s", (_, input, count, first, middle, last, total) => {
+    const stops = stopsOf(input).map(({ trigger, limit }) => [trigger, limit]);
+    expect(stops).toHaveLength(count);
+    expect(stops.slice(0, 3)).toEqual(first);
+    expect(stops[Math.floor(count / 2)]).toEqual(middle);
+    expect(stops.slice(-2)).toEqual(last);
+    expect(stops.reduce((sum, [stop]) => sum + stop, 0)).toBeCloseTo(total, 6);
+  });
+
+  it("is one stop where there is nowhere to go", () => {
+    expect(stopsOf({ ...QNT, step: "5" })).toEqual([{ trigger: 110, limit: 105 }]);
+    expect(stopsOf({ ...QNT, level: 117.8, aligned: true, fastAtr: null, slowAtr: null })).toEqual([{ trigger: 117.8, limit: 117.32 }]);
+  });
+});
+
 describe("stopFor", () => {
   const holding = {
     symbol: "AURORA", quantity: 1000, price_usd: 0.025757, market_value_usd: 25.76, tier: "small",
@@ -194,16 +217,29 @@ describe("stopFor", () => {
     expect(stopFor({ ...holding, price_usd: 0.028 })).toMatchObject({ state: "clear", pair: { trigger: 0.026309, limit: 0.025914 } });
   });
 
-  it("reads every tier from the same holding", () => {
-    expect(Object.values(tiersFor(holding)).map((stop) => stop.trigger)).toEqual([0.024357, 0.024882, 0.025144, 0.025407]);
-    expect(tiersFor({ ...holding, price_feed_stale: true })).toBeNull();
+  it("gives every screen the same stop to show: the saved one, or a new one once that is passed", () => {
+    expect(stopFor({ ...holding, price_usd: 0.028 }).shown).toBe(0.026309);
+    expect(stopFor(holding).shown).toBe(0.024882);
+    // Against an old price the saved one still stands, but a passed one is not replaced.
+    expect(stopFor({ ...holding, price_usd: 0.028, price_feed_stale: true }).shown).toBe(0.026309);
+    expect(stopFor({ ...holding, price_feed_stale: true }).shown).toBeNull();
+    expect(stopFor({ symbol: "AURORA", quantity: 1, price_usd: 0.028 }).shown).toBeNull();
+  });
+
+  it("reads the whole slider from the same holding", () => {
+    const { tiers, stops, hour } = ladderFor(holding);
+    expect(Object.values(tiers).map((stop) => stop.trigger)).toEqual([0.024357, 0.024882, 0.025144, 0.025407]);
+    expect([stops[0].trigger, stops.at(-1).trigger, hour]).toEqual([0.024357, 0.025653, 0.0003]);
+    expect(ladderFor({ ...holding, price_feed_stale: true })).toBeNull();
     // Normal is what every card already shows.
-    expect(tiersFor({ ...holding, price_usd: 0.028 }).normal).toEqual(stopFor({ ...holding, price_usd: 0.028 }).pair);
+    expect(ladderFor({ ...holding, price_usd: 0.028 }).tiers.normal).toEqual(stopFor({ ...holding, price_usd: 0.028 }).pair);
   });
 
   it("guards the estimate that stands in for a missing stop", () => {
-    const estimate = { ...holding, briefEntry: null, price_usd: 0.0235, risk_levels: { support_low: 0.0242, support_high: 0.0246, atr: 0.0003 } };
-    expect(stopFor(estimate)).toMatchObject({ state: "passed", estimated: true, level: 0.0239, pair: { trigger: 0.0226 } });
+    const estimate = { ...holding, briefEntry: null, price_usd: 0.025, risk_levels: { support_low: 0.0242, support_high: 0.0246, atr: 0.0003 } };
+    expect(stopFor(estimate)).toMatchObject({ state: "clear", estimated: true, shown: 0.0239 });
+    // The one that replaces it is worked out from the price, so it is no estimate.
+    expect(stopFor({ ...estimate, price_usd: 0.0235 })).toMatchObject({ state: "passed", estimated: false, shown: 0.0226 });
   });
 });
 
@@ -216,7 +252,7 @@ describe("the Dossier payload for a coin that is not held", () => {
     const passed = riskLevelsForPosition({ plan }, null, 117.87).plan;
     expect(passed).toMatchObject({ current_price: 117.87, stop: { trigger_price: null, limit_price: null, passed_price: 118.65 } });
     expect(buildCoinStrip({ plan: passed }).levels.find((level) => level.key === "stop"))
-      .toMatchObject({ label: "Stop already breached ($118.65 passed)", value: "— / —" });
+      .toMatchObject({ label: "Stop / limit (uncal.)", value: "— / —", title: "No stop can be worked out yet." });
   });
 });
 
@@ -229,16 +265,18 @@ describe("the Dossier payload for a held coin", () => {
   const own = { plan: { available: true, product_id: "QNT-USD", current_price: 117.9, stop: { trigger_price: 111 } } };
   const stopCell = (position) => buildCoinStrip({ plan: riskLevelsForPosition(own, position).plan }).levels.find((level) => level.key === "stop");
 
-  it("carries the playbook's own fallback, never QNT's stop above the price", () => {
+  it("carries the playbook's own stop, never QNT's above the price", () => {
     const { stop, current_price } = riskLevelsForPosition(own, qnt).plan;
     expect(stop).toMatchObject({ trigger_price: 114.87, limit_price: 114.41, passed_price: 118.65 });
     expect(stop.trigger_price).toBe(stopFor(qnt).pair.trigger);
     expect(stop.trigger_price).toBeLessThan(current_price);
-    expect(stopCell(qnt)).toMatchObject({ label: "Stop already breached ($118.65 passed)", value: "$114.87 / $114.41" });
+    expect(stop.note).toBeNull();
+    expect(stop.why).toEqual(["Your portfolio row puts support at 113.78.", "The stop comes from: 2.5x hourly ATR under the live price."]);
+    expect(stopCell(qnt)).toMatchObject({ label: "Stop / limit (uncal.)", value: "$114.87 / $114.41" });
   });
 
   it("shows no pair on a stale price, and the usual one above the stop", () => {
-    expect(stopCell({ ...qnt, price_feed_stale: true })).toMatchObject({ label: "Stop already breached ($118.65 passed)", value: "— / —" });
+    expect(stopCell({ ...qnt, price_feed_stale: true })).toMatchObject({ label: "Stop / limit (uncal.)", value: "— / —", title: "Waiting for a live price." });
     expect(stopCell({ ...qnt, price_usd: 121, price_feed_stale: true })).toMatchObject({ label: "Stop level (price not live)", value: "$118.65" });
     expect(stopCell({ ...qnt, price_usd: 121 })).toMatchObject({ label: "Stop / limit (uncal.)", value: "$118.65 / $118.17" });
   });

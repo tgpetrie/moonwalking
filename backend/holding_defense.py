@@ -24,6 +24,7 @@ THIN_VOLUME_USD = 250_000.0
 STOP_TIERS = ("conservative", "normal", "aggressive", "very_aggressive")
 WIDE_SHARE = Decimal("1.6")
 CLOSE_SHARE = Decimal("0.4")
+LADDER_STEPS = 40
 
 
 def limit_buffer(volume_24h_usd=None):
@@ -109,7 +110,7 @@ def _step_down(level, tick):
     return Context(prec=6, rounding=ROUND_FLOOR).plus(level)
 
 
-def _closest_gap(price, tick):
+def closest_gap(price, tick):
     """No stop starts closer to the price than this."""
     return max(tick, price * Decimal(str(LIMIT_BUFFER)))
 
@@ -136,7 +137,7 @@ def next_stop(entry, spot):
     if not anchors:
         return None
     level = max(*anchors, price - _loss_room(entry, price))
-    trigger = _step_down(min(level, price - _closest_gap(price, tick)), tick)
+    trigger = _step_down(min(level, price - closest_gap(price, tick)), tick)
     if trigger <= 0:
         return None
     limit = stop_limit(
@@ -206,7 +207,7 @@ def tier_stops(entry, spot):
     room = _swing_room(entry)
     if room > 0:
         furthest = min(room, _loss_room(entry, price)) * WIDE_SHARE
-        closest = max(room * CLOSE_SHARE, _closest_gap(price, tick))
+        closest = max(room * CLOSE_SHARE, closest_gap(price, tick))
         near = max(normal, price - closest)
         wide = _step_down(price - furthest, tick)
         if 0 < wide < normal:
@@ -218,6 +219,20 @@ def tier_stops(entry, spot):
         tier: (float(level), stop_limit(level, volume, step))
         for tier, level in levels.items()
     }
+
+
+def stop_ladder(entry, spot, tiers):
+    """Every stop the slider offers, furthest first: even steps from the widest tier
+    to the closest a stop may start, and each of the ``tiers`` themselves."""
+    price, tick = Decimal(str(spot)), _tick(entry)
+    levels = {Decimal(str(trigger)) for trigger, _ in tiers.values()}
+    first, last = min(levels), price - closest_gap(price, tick)
+    for number in range(1, LADDER_STEPS + 1):
+        level = _step_down(first + (last - first) * number / LADDER_STEPS, tick)
+        if level > first:
+            levels.add(level)
+    volume, step = entry.get("volume_24h_usd"), entry.get("price_increment")
+    return [(float(level), stop_limit(level, volume, step)) for level in sorted(levels)]
 
 
 def project(entry, state):

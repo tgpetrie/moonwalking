@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { coins as count } from "./portfolioFormat.js";
 import { decimal } from "./portfolioPlan.js";
 
 // What the two order windows share: one order (OrderPreviewModal.jsx) and many
@@ -23,6 +24,34 @@ export function cash(value) {
   const number = decimal(value);
   if (!number) return "Unavailable";
   return number.gt(0) && number.lt(0.01) ? "Under $0.01" : `$${exact(number.toFixed(2), 2)}`;
+}
+
+/** How many coins an order sells, out of how many there are. */
+export const sells = (size, total) => (
+  `${Number(size) < Number(total) * 0.995 ? `${count(size)} of ` : ""}${count(total)} ${Number(total) === 1 ? "coin" : "coins"}`
+);
+
+/** One question to answer, with its number. `aside` is what the answer comes to. */
+export function Step({ number, title, aside, children }) {
+  const id = useId();
+  return (
+    <section className="order-step" aria-labelledby={id}>
+      <div className="order-step__head">
+        <h3 id={id}><i aria-hidden="true">{number}</i>{title}</h3>
+        {aside ? <div className="order-step__aside">{aside}</div> : null}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export function Notice({ tone = "caution", title, children, ...rest }) {
+  return (
+    <section className="order-preview__notice" data-tone={tone} role={tone === "danger" ? "alert" : undefined} {...rest}>
+      {title ? <strong>{title}</strong> : null}
+      {children}
+    </section>
+  );
 }
 
 /** Whole seconds until `deadline`, or null without one. Read from the clock, so a throttled tab is never wrong. */

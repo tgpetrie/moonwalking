@@ -493,6 +493,8 @@ def test_stop_that_times_out_never_lets_a_second_worker_start(desk, monkeypatch)
         assert backend_app._PAPER_LOOP_FEED is feed
         assert backend_app._start_paper_loop_feed() is None
         monkeypatch.setattr(backend_app, "_is_test_runtime", lambda: False)
+        # Its timer would outlive this test and tick in the middle of another one.
+        monkeypatch.setattr(backend_app, "_maybe_start_paper_loop_ticker", lambda: None)
         backend_app._maybe_start_paper_loop_feed()
         assert backend_app._PAPER_LOOP_FEED is feed
         assert feed._thread is worker and _feed_workers() == [worker]

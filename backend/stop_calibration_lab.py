@@ -457,7 +457,11 @@ FIELDS = (
 
 def replay(p, policy, fills):
     """Outcome of every position under one stop rule, for each way of filling it."""
-    stop, armed_at = stop_path(policy, p)
+    return replay_stops(p, *stop_path(policy, p), fills)
+
+
+def replay_stops(p, stop, armed_at, fills):
+    """The same for any stops: ``stop`` has the one in force during each candle."""
     hit = p.traded & (p.low <= stop)
     fired, bar = hit.any(axis=1), hit.argmax(axis=1)
     rows = np.arange(len(bar))
@@ -541,7 +545,7 @@ def replay_all(p, fills=None):
     return out
 
 
-def outcomes(p, fills=None):
+def outcomes(p, fills=None, rows=None):
     return {
         "ts": p.ts,
         "volume": p.volume_24h,
@@ -549,7 +553,7 @@ def outcomes(p, fills=None):
         "trails": np.isfinite(p.slow[:, 0]),  # 48 clean hours behind the first stop
         # What selling at once, or at the end of each hour, would have returned.
         "path": (p.path * (1 - p.slippage[:, None]) - 1).astype(np.float32),
-        "rows": replay_all(p, fills),
+        "rows": rows or replay_all(p, fills),
     }
 
 

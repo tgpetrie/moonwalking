@@ -11,13 +11,17 @@ import requests
 
 import app as backend_app
 import coinbase_orders as orders
+import holdings_brief
+import moving_stops
 import portfolio_mode
+import stop_history
 import stop_sweep
 
 from .test_coinbase_orders import OWNER, Coinbase, Response, open_desk, refused
 from .test_coinbase_orders_adversarial import resting
 
 PLAN = "/api/portfolio/stops/plan"
+HISTORY = "/api/portfolio/stops/history"
 START = "/api/portfolio/stops/start"
 STATUS = "/api/portfolio/stops/status"
 HALT = "/api/portfolio/stops/halt"
@@ -61,6 +65,7 @@ class Account(Coinbase):
         self.coins, self.listed, self.entries = {}, {}, {}
         self.total_usd, self.stale = 50_000, False
         self.quiet = {}  # seconds since a book last changed, by coin
+        self.spread = "0"
 
     def hold(self, symbol, free, bid, entry=None, *, held="0", **product):
         self.coins[symbol] = {"free": free, "held": held}
@@ -121,7 +126,7 @@ class Account(Coinbase):
         return {
             "product_id": product_id,
             "bids": [{"price": coin["bid"]}],
-            "asks": [{"price": coin["bid"]}],
+            "asks": [{"price": str(Decimal(coin["bid"]) + Decimal(self.spread))}],
             "time": changed.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         }
 
@@ -234,6 +239,7 @@ def test_a_plan_has_every_tier_of_every_coin_and_sends_nothing(desk):
         "distance_pct": 2.55,
         "risk_usd": 30.0,
         "too_close": False,
+        "rung": 17,
     }
     # A small coin keeps its structural stop, and a thin one gets a wider limit.
     assert ready["by"]["SOL"]["tiers"]["normal"]["stop_price"] == "92"
@@ -244,7 +250,64 @@ def test_a_plan_has_every_tier_of_every_coin_and_sends_nothing(desk):
 def test_a_plan_reads_each_list_once(desk):
     plan(desk)
     lists = [p.rsplit("/", 1)[-1] for p in desk.gets if "key_permissions" not in p]
-    assert sorted(lists) == ["accounts", "batch", "best_bid_ask", "products"]
+    assert sorted(lists) == [
+        "accounts",
+        "batch",
+        "best_bid_ask",
+        "products",
+        "transaction_summary",
+    ]
+
+
+def test_a_plan_has_every_step_of_the_slider(desk):
+    qnt = plan(desk)["by"]["QNT"]
+    rungs = [tuple(Decimal(n) for n in rung.split()) for rung in qnt["rungs"]]
+    stops = [stop for stop, _ in rungs]
+    assert stops == sorted(set(stops)) and 40 <= len(rungs) <= 44
+    # From Conservative to 0.4% under the price, each limit 0.4% under its stop.
+    assert (stops[0], stops[-1]) == (Decimal("113.07"), Decimal("117.39"))
+    assert all(0.4 <= (s - l) / s * 100 < 0.42 for s, l in rungs)
+    assert {t: qnt["rungs"][v["rung"]] for t, v in qnt["tiers"].items()} == {
+        "conservative": "113.07 112.61",
+        "normal": "114.87 114.41",
+        "aggressive": "115.77 115.3",
+        "very_aggressive": "116.67 116.2",
+    }
+
+
+def test_a_plan_says_what_an_hour_and_a_sale_usually_cost(desk):
+    ready = plan(desk)
+    assert ready["fee_rate"] == 0.006
+    # One hourly ATR of 1.1 on a price of 117.87, and a bid level with its ask.
+    assert ready["by"]["QNT"]["hour_swing_pct"] == 0.933
+    assert ready["by"]["QNT"]["spread_pct"] is None
+    desk.spread = "0.25"
+    assert plan(desk)["by"]["QNT"]["spread_pct"] == 0.212
+
+
+@pytest.mark.parametrize(
+    "fees",
+    [
+        Response({}, status=500),
+        requests.Timeout("slow"),
+        {},
+        {"fee_tier": None},
+        {"fee_tier": ["0.006"]},
+        {"fee_tier": {"taker_fee_rate": ""}},
+        {"fee_tier": {"taker_fee_rate": "nan"}},
+        {"fee_tier": {"taker_fee_rate": "60"}},
+    ],
+)
+def test_a_plan_works_without_the_accounts_fee(desk, fees):
+    desk.fees = fees
+    ready = plan(desk)
+    assert ready["fee_rate"] is None
+    assert ready["by"]["QNT"]["skip"] is None
+
+
+def test_a_free_account_pays_nothing(desk):
+    desk.fees = {"fee_tier": {"taker_fee_rate": "0"}}
+    assert plan(desk)["fee_rate"] == 0
 
 
 def test_a_plan_works_with_live_orders_off_but_nothing_can_start(desk, monkeypatch):
@@ -280,7 +343,14 @@ def test_an_unsafe_key_gets_no_plan(desk, monkeypatch, permissions, flag):
 
 
 @pytest.mark.parametrize(
-    "method, path", [("post", PLAN), ("post", START), ("get", STATUS), ("post", HALT)]
+    "method, path",
+    [
+        ("post", PLAN),
+        ("post", HISTORY),
+        ("post", START),
+        ("get", STATUS),
+        ("post", HALT),
+    ],
 )
 def test_strangers_get_nothing(desk, monkeypatch, method, path):
     ask = getattr(desk.http, method)
@@ -295,7 +365,7 @@ def test_strangers_get_nothing(desk, monkeypatch, method, path):
     assert desk.gets == [] and desk.posts == []
 
 
-@pytest.mark.parametrize("path", [PLAN, START, HALT])
+@pytest.mark.parametrize("path", [PLAN, START, HALT, HISTORY])
 def test_a_plain_form_post_is_refused(desk, path):
     refused(desk.http.post(path, data={"plan_id": "x"}), 400, "invalid_request")
     assert desk.gets == []
@@ -312,6 +382,17 @@ def _resting(**order):
 def _closed(desk):
     for quote in ("USD", "USDC"):
         desk.listed[f"QNT-{quote}"]["trading_disabled"] = True
+
+
+def _half_closed(desk):
+    # One of the two is still there, so this one may come back.
+    del desk.listed["QNT-USD"]
+    desk.listed["QNT-USDC"]["trading_disabled"] = True
+
+
+def _not_listed(desk):
+    for quote in ("USD", "USDC"):
+        del desk.listed[f"QNT-{quote}"]
 
 
 def _tiny(desk):
@@ -346,6 +427,8 @@ def _no_level(desk):
         # Too small says enough. The owner need not look into the rest.
         (_tiny_and_closed, "size_too_small", "$1"),
         (_closed, "market_unavailable", "cannot take a sell order"),
+        (_half_closed, "market_unavailable", "QNT-USD: not listed"),
+        (_not_listed, "not_listed", "no market"),
         (
             lambda desk: backend_app.last_current_prices.update(timestamp=1),
             "stale_price",
@@ -361,6 +444,20 @@ def test_a_coin_without_a_stop_says_why(desk, change, code, words):
     assert coin["skip"]["code"] == code
     assert words in coin["skip"]["error"]
     assert coin["tiers"] == {}
+
+
+def test_a_holding_just_over_the_minimum_gets_the_stops_that_reach_it(desk):
+    # Worth $1.01. A sale at any of the four tiers would bring less than $1.
+    desk.hold("QNT", "0.0086", "117.87", QNT, base_increment="0.0001")
+    ready = plan(desk)
+    coin = ready["by"]["QNT"]
+    assert coin["skip"] is None and coin["tiers"] == {}
+    limits = [Decimal(rung.split()[1]) for rung in coin["rungs"]]
+    assert limits and all(limit * Decimal("0.0086") >= 1 for limit in limits)
+    body = {"plan_id": ready["plan_id"], "coins": [{"symbol": "QNT", "rung": 0}]}
+    assert desk.http.post(START, json=body).status_code == 202
+    placed = finished(desk)["by"]["QNT"]
+    assert (placed["status"], placed["limit_price"]) == ("placed", str(limits[0]))
 
 
 def test_a_stablecoin_needs_no_stop(desk):
@@ -465,6 +562,182 @@ def test_each_coin_can_have_its_own_tier(desk):
     assert [c["tier"] for c in run["coins"]] == ["conservative", "very_aggressive"]
 
 
+@pytest.fixture
+def past(desk, monkeypatch):
+    """Coinbase's hourly candles: one dip of 5%, a month long."""
+    hour = int(time.time() // 3600)
+    rows = [[(hour - n) * 3600, 100, 100, 100, 100, 1] for n in range(601)]
+    rows[300][1] = 95
+    asked = []
+
+    def candles(symbol, pages):
+        asked.append(symbol)
+        return {"NEW": rows[:20], "GONE": None}.get(symbol, rows)
+
+    monkeypatch.setattr(stop_history, "_KEPT", {})
+    monkeypatch.setattr(stop_sweep, "_candles", candles)
+    return asked
+
+
+def test_past_prices_come_a_few_coins_at_a_time(desk, past):
+    answer = desk.http.post(HISTORY, json={"symbols": ["QNT", "NEW", "GONE"]})
+    assert answer.status_code == 200
+    assert answer.headers["Cache-Control"] == "private, no-store"
+    found = answer.get_json()
+    assert (found["window_hours"], found["rebound_hours"]) == (8, 24)
+    qnt = found["coins"]["QNT"]
+    assert (qnt["available"], qnt["days"], qnt["step_pct"]) == (True, 25, 0.25)
+    assert qnt["hit_pct"] == [1.4] * 20 and len(qnt["chart"]["close"]) == 168
+    assert found["coins"]["NEW"]["reason"] == "Too new for a price history."
+    assert found["coins"]["GONE"]["available"] is False
+    # It needs no account data, so it asks Coinbase for none.
+    assert desk.gets == [] and past == ["QNT", "NEW", "GONE"]
+
+
+@pytest.mark.parametrize(
+    "symbols",
+    [
+        None,
+        [],
+        "QNT",
+        ["qnt"],
+        ["QNT-USD"],
+        ["../accounts"],
+        [7],
+        [None],
+        list("ABCDEFG"),
+    ],
+)
+def test_past_prices_refuse_anything_but_a_few_coins(desk, past, symbols):
+    refused(desk.http.post(HISTORY, json={"symbols": symbols}), 400, "invalid_request")
+    assert past == []
+
+
+def test_a_stop_between_two_tiers_is_placed_as_shown(desk):
+    ready = plan(desk)
+    rungs = ready["by"]["QNT"]["rungs"]
+    chosen = [{"symbol": "QNT", "rung": 20}, {"symbol": "SOL", "rung": 0}]
+    body = {"plan_id": ready["plan_id"], "coins": chosen}
+    assert desk.http.post(START, json=body).status_code == 202
+    run = finished(desk)
+    assert results(run) == {"QNT": ("placed", None), "SOL": ("placed", None)}
+    assert [" ".join(sold[2:]) for sold in desk.sold()] == [
+        rungs[20],
+        ready["by"]["SOL"]["rungs"][0],
+    ]
+    # Between two tiers it has no name. On one, it does.
+    assert [c["tier"] for c in run["coins"]] == [None, "conservative"]
+
+
+@pytest.fixture
+def follows(desk, monkeypatch, tmp_path):
+    """Moving stops are on, and their database is empty."""
+    monkeypatch.setenv(moving_stops.SWITCH, "1")
+    store = holdings_brief.HoldingsBriefStore(tmp_path / "brief.db")
+    monkeypatch.setattr(holdings_brief, "get_store", lambda: store)
+    return lambda: {f.symbol: f for f in moving_stops._load("state='on'")}
+
+
+def start_moving(desk, **changes):
+    ready = plan(desk)
+    chosen = [
+        {"symbol": "QNT", "tier": "normal", "moving": True, **changes},
+        {"symbol": "SOL", "tier": "normal"},
+    ]
+    body = {"plan_id": ready["plan_id"], "coins": chosen}
+    assert desk.http.post(START, json=body).status_code == 202
+    return finished(desk)
+
+
+def test_a_new_stop_moves_up_when_the_owner_asks_for_it(desk, follows):
+    assert plan(desk)["can_move"] is True
+    run = start_moving(desk)
+    assert [(c["moving"], c["following"]) for c in run["coins"]] == [
+        (True, True),
+        (False, None),
+    ]
+    follow = follows().pop("QNT")
+    assert follows().keys() == {"QNT"}
+    # As far under the high as the plan showed under the price.
+    assert (follow.live, follow.asked, follow.order_id) == (True, False, "order-1")
+    assert (follow.high, follow.resting) == (
+        Decimal("117.87"),
+        orders.Terms(Decimal("10"), Decimal("114.87"), Decimal("114.41")),
+    )
+    assert round(follow.gap * 100, 2) == Decimal("2.55")
+    # Nothing but the order itself went out.
+    assert {path for path, _ in desk.posts} == {orders.PREVIEW_PATH, orders.SUBMIT_PATH}
+
+
+@pytest.mark.parametrize("moving", [False, None, "true", 1])
+def test_a_new_stop_stays_put_unless_asked(desk, follows, moving):
+    run = start_moving(desk, moving=moving)
+    assert run["by"]["QNT"]["moving"] is False and follows() == {}
+
+
+def test_moving_can_be_switched_off_on_the_server(desk, follows, monkeypatch):
+    monkeypatch.setenv(moving_stops.SWITCH, "0")
+    assert plan(desk)["can_move"] is False
+    assert start_moving(desk)["by"]["QNT"]["following"] is None
+    assert follows() == {}
+
+
+def test_a_stop_that_cannot_follow_is_still_placed(desk, follows, monkeypatch):
+    def full(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(moving_stops, "begin", full)
+    run = start_moving(desk)
+    assert results(run) == {"QNT": ("placed", None), "SOL": ("placed", None)}
+    assert run["by"]["QNT"]["following"] is False
+
+
+@pytest.mark.parametrize("arrived", [True, False])
+def test_a_lost_order_follows_only_once_it_is_found(
+    desk, follows, monkeypatch, arrived
+):
+    late = []
+
+    def lose(body):
+        if arrived:
+            desk.place(body)
+            late.append(desk.open_orders.pop())
+        monkeypatch.setattr(orders, "RECONCILE_GRACE_SECONDS", -1)
+        return requests.Timeout("slow")
+
+    real = orders.look_up
+
+    def look_up(user, *ids):
+        assert follows() == {}
+        desk.open_orders += late
+        return real(user, *ids)
+
+    monkeypatch.setattr(orders, "RECONCILE_WAITS", ())
+    monkeypatch.setattr(orders, "look_up", look_up)
+    desk.submit_answers = [lose]
+    run = start_moving(desk)
+    assert run["by"]["QNT"]["following"] is (True if arrived else None)
+    assert follows().keys() == ({"QNT"} if arrived else set())
+
+
+def test_a_covered_coin_lists_its_stops(desk):
+    desk.coins["QNT"].update(free="0", held="10")
+    gtd = resting("QNT-USDC", "4", stop="112", limit="111")
+    terms = gtd["order_configuration"].popitem()[1]
+    gtd["order_configuration"] = {"stop_limit_stop_limit_gtd": terms}
+    desk.open_orders = [gtd, resting("QNT-USD", "6", stop="113", limit="112.5")]
+    coin = plan(desk)["by"]["QNT"]
+    assert coin["skip"]["code"] == "already_covered"
+    assert [
+        (s["product_id"], s["size"], s["stop_price"], s["limit_price"], s["movable"])
+        for s in coin["resting"]
+    ] == [
+        ("QNT-USD", "6", "113", "112.5", True),
+        ("QNT-USDC", "4", "112", "111", False),
+    ]
+    assert coin["rungs"] == []
+
+
 def test_what_coinbase_remarks_on_is_passed_on(desk):
     desk.venue_preview["warning"] = ["SMALL_ORDER"]
     run = sweep(desk, QNT="normal")
@@ -502,6 +775,14 @@ def test_a_second_tap_never_places_a_plan_twice(desk):
         picks(DOGE="normal"),
         picks(QNT="normal") * 2,
         [{"symbol": ["QNT"], "tier": "normal"}],
+        [{"symbol": "QNT", "rung": -1}],
+        [{"symbol": "QNT", "rung": 99}],
+        [{"symbol": "QNT", "rung": True}],
+        [{"symbol": "QNT", "rung": "3"}],
+        [{"symbol": "QNT", "rung": 3.0}],
+        [{"symbol": "DAI", "rung": 0}],
+        [{"symbol": "QNT", "rung": 3}, {"symbol": "QNT", "tier": "normal"}],
+        [{"symbol": "QNT", "rung": 3}, None],
     ],
 )
 def test_only_coins_and_tiers_of_the_plan_can_be_placed(desk, coins):
@@ -530,7 +811,7 @@ def test_a_coin_that_fell_through_its_stop_does_not_hold_up_the_rest(desk):
         "SOL": ("placed", None),
         "AURORA": ("placed", None),
     }
-    assert "already breached" in run["by"]["QNT"]["error"]
+    assert "Price has reached this stop" in run["by"]["QNT"]["error"]
 
 
 def test_a_changed_price_step_places_nothing_the_owner_did_not_see(desk):

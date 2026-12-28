@@ -55,6 +55,12 @@ def _disk_watch_off(monkeypatch):
     monkeypatch.setenv("MW_DISK_WATCH_ENABLED", "0")
 
 
+@pytest.fixture(autouse=True)
+def _moving_stops_off(monkeypatch):
+    """Nor does it look at the developer's own stops."""
+    monkeypatch.setenv("MW_MOVING_STOPS_ENABLED", "0")
+
+
 @pytest.fixture
 def macro_scan_state(monkeypatch):
     import app as backend_app

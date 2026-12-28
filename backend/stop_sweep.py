@@ -1,16 +1,18 @@
 """Stops on every coin that needs one, in one go.
 
-In two steps, like a single order. A *plan* reads the account and works out a
-stop for each coin at every tier; nothing is sent. A *run* then places exactly
-the numbers of a plan the owner has just looked at, one coin after the other,
-each through ``coinbase_orders.preview`` and ``submit`` with all their checks.
+In two steps, like a single order. A *plan* reads the account and works out every
+stop each coin can get, from wide to close; nothing is sent. A *run* then places
+exactly the numbers of a plan the owner has just looked at, one coin after the
+other, each through ``coinbase_orders.preview`` and ``submit`` with all their
+checks.
 
 A run is a thread of this server, so a locked phone does not end it. Plans and
 runs live in memory. After a restart the next plan starts from the stops that
 really rest on Coinbase, so no coin gets a second one.
 
-Only the owner's own request starts a run. Orders that already rest on Coinbase
-are never changed or cancelled.
+Only the owner's own request starts a run. It never changes or cancels an order
+that already rests on Coinbase. When the owner asks for it, ``moving_stops.py``
+takes over a stop once it is placed, and moves it up as its coin rises.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from decimal import Decimal
 import logging
+import re
 import secrets
 import threading
 import time
@@ -28,11 +31,13 @@ from flask import Blueprint
 try:
     import coinbase_orders as orders
     import holding_defense
+    import moving_stops
     import portfolio_mode as portfolio
+    import stop_history
     from holdings_brief import STABLECOINS
 except ImportError:  # package-style imports used by pytest from the repo root
     from backend import coinbase_orders as orders
-    from backend import holding_defense
+    from backend import holding_defense, moving_stops, stop_history
     from backend import portfolio_mode as portfolio
     from backend.holdings_brief import STABLECOINS
 
@@ -48,18 +53,6 @@ FULL_COVER_PCT = 95
 # A stop this close to the price may sell within moments.
 TOO_CLOSE_PCT = 0.4
 RETRY_WAIT_SECONDS = 2.0
-# The next coins would fail in the same way, so the run ends.
-FATAL = frozenset(
-    {
-        "live_orders_disabled",
-        "orders_owner_only",
-        "trade_permission_missing",
-        "unsafe_coinbase_permissions",
-        "coinbase_key_error",
-        "coinbase_not_configured",
-        "coinbase_auth_dependency_missing",
-    }
-)
 # Worth one more try: nothing was sent.
 PASSING = frozenset({"coinbase_unavailable", "holding_unavailable", "stale_price"})
 # This many coins in a row, and Coinbase is the problem rather than the coin.
@@ -67,6 +60,8 @@ MAX_STRIKES = 3
 STRIKES = frozenset(
     {"coinbase_unavailable", "coinbase_rejected", orders.UNKNOWN_OUTCOME}
 )
+# Past prices take the server a moment per coin, so the page asks in turns.
+HISTORY_COINS = 6
 
 
 # --- hooks the app provides -------------------------------------------------
@@ -76,13 +71,30 @@ STRIKES = frozenset(
 
 _levels: Callable[[list[dict[str, Any]]], dict[str, Any]] | None = None
 
+# And a coin's hourly candles: (symbol, pages of 300) -> rows, or None.
 
-def configure(*, levels) -> None:
-    global _levels
-    _levels = levels
+_candles: Callable[[str, int], list | None] | None = None
+
+
+def configure(*, levels, candles) -> None:
+    global _levels, _candles
+    _levels, _candles = levels, candles
 
 
 # --- the plan ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Offer:
+    """What one coin can get."""
+
+    # The price all of it is measured from.
+    price: Decimal
+    # The order behind every step of the slider, furthest stop first.
+    rungs: list[orders.Ticket]
+    # tier -> its place in ``rungs``. Of a holding worth little more than Coinbase's
+    # minimum only stops closer than every tier may be left.
+    tiers: dict[str, int]
 
 
 @dataclass
@@ -90,23 +102,12 @@ class Plan:
     user_id: Any
     plan_id: str
     expires_at: float
-    # symbol -> tier -> the order it stands for, biggest holding first
-    tickets: dict[str, dict[str, orders.Ticket]]
+    offers: dict[str, Offer]  # by symbol, biggest holding first
 
 
 def _read_client():
     """GET only: this client has no way to send an order."""
     return portfolio.CoinbaseAdvancedTradeClient.from_environment()
-
-
-def _placing(user: dict[str, Any], client) -> dict[str, Any]:
-    """Whether a run could start now, and if not, what is missing."""
-    try:
-        orders.require_order_access(user)
-        orders.require_trade_key(client)
-    except orders.OrderError as error:
-        return {"allowed": False, "code": error.code, "error": str(error)}
-    return {"allowed": True}
 
 
 def _skip(code: str, message: str) -> dict[str, str]:
@@ -138,11 +139,11 @@ def _nothing_free(position: orders.Position) -> dict[str, str] | None:
 
 def _stops(
     position: orders.Position, entry: dict[str, Any], total_usd: float | None
-) -> dict[str, tuple[float, float]]:
-    """Each tier's stop and limit, from the published levels and the size, price
-    step and volume of right now."""
+) -> tuple[dict[str, tuple[float, float]], list[tuple[float, float]]]:
+    """(stop, limit) of each tier and of every step of the slider, from the published
+    levels and the size, price step and volume of right now."""
     if not entry or not position.price_tick:
-        return {}
+        return {}, []
     share = float(position.value) / total_usd * 100 if total_usd else None
     entry = {
         **entry,
@@ -150,34 +151,40 @@ def _stops(
         "volume_24h_usd": position.volume_24h_usd,
     }
     quantity, spot = float(position.balance.total), float(position.price)
-    return holding_defense.tier_stops(
+    tiers = holding_defense.tier_stops(
         holding_defense.resize(entry, quantity, share, spot), spot
     )
+    return tiers, holding_defense.stop_ladder(entry, spot, tiers) if tiers else []
 
 
-def _tickets(
+def _offer(
     position: orders.Position, entry: dict[str, Any], total_usd: float | None
-) -> tuple[dict[str, orders.Ticket], dict[str, str] | None]:
-    """The stop-limit of each tier, or why there is none."""
-    stops = _stops(position, entry, total_usd)
-    if not stops:
+) -> tuple[Offer | None, dict[str, str] | None]:
+    """Every stop-limit the coin can get, or why there is none."""
+    tiers, ladder = _stops(position, entry, total_usd)
+    if not tiers:
         reason = entry.get("reason") or "No stop level can be worked out yet."
-        return {}, _skip("no_level", reason)
-    found, refusal = {}, None
-    for tier, (stop, limit) in stops.items():
+        return None, _skip("no_level", reason)
+    rungs: list[orders.Ticket] = []
+    at: dict[tuple[float, float], int] = {}  # where each pair went in ``rungs``
+    refusal = None
+    for pair in ladder:
         try:
-            found[tier] = orders.shape_stop(
-                position, Decimal(str(stop)), Decimal(str(limit))
-            )
+            ticket = orders.shape_stop(position, *(Decimal(str(n)) for n in pair))
         except orders.OrderError as error:
             refusal = error
-    if found:
-        return found, None
+            continue
+        if not rungs or ticket != rungs[-1]:
+            rungs.append(ticket)
+        at[pair] = len(rungs) - 1
+    if rungs:
+        named = {tier: at[pair] for tier, pair in tiers.items() if pair in at}
+        return Offer(position.price, rungs, named), None
     if refusal.code == "size_too_small" and position.balance.locked > 0:
         # What is free is dust: the rest sits in other orders.
         text = orders.locked_sentence(position.symbol, position.balance)
-        return {}, _skip("balance_locked", text)
-    return {}, _skip(refusal.code, str(refusal))
+        return None, _skip("balance_locked", text)
+    return None, _skip(refusal.code, str(refusal))
 
 
 def _tier_json(ticket: orders.Ticket, price: Decimal) -> dict[str, Any]:
@@ -192,15 +199,36 @@ def _tier_json(ticket: orders.Ticket, price: Decimal) -> dict[str, Any]:
     }
 
 
+def _resting_json(sell: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "order_id": sell["order_id"],
+        "product_id": sell["product_id"],
+        "size": format(sell["remaining"], "f"),
+        "stop_price": format(sell["stop_price"], "f"),
+        "limit_price": sell["limit_price"] and format(sell["limit_price"], "f"),
+        # Of the one kind of order that can move up.
+        "movable": sell["movable"],
+    }
+
+
+def _share_pct(part: float | Decimal | None, price: Decimal | None) -> float | None:
+    """``part`` as a percentage of the price."""
+    if not part or not price:
+        return None
+    return round(float(part) / float(price) * 100, 3)
+
+
 def _coin_json(
     position: orders.Position,
-    tickets: dict[str, orders.Ticket],
+    offer: Offer | None,
     skip: dict[str, str] | None,
+    entry: dict[str, Any],
 ) -> dict[str, Any]:
     balance, price = position.balance, position.price
     armed, _stranded = balance.loss_stops(position.bid)
     covered = sum((s["remaining"] for s in armed), Decimal("0"))
-    size = next(iter(tickets.values())).base_size if tickets else None
+    size = offer and offer.rungs[0].base_size
+    spread = position.ask - position.bid if position.ask and position.bid else None
     return {
         "symbol": position.symbol,
         "product_id": position.product_id,
@@ -213,7 +241,28 @@ def _coin_json(
         "resting_stop": (
             format(max(s["stop_price"] for s in armed), "f") if armed else None
         ),
-        "tiers": {tier: _tier_json(t, price) for tier, t in tickets.items()},
+        # Every stop under the price, the closest first.
+        "resting": [
+            _resting_json(s) for s in sorted(armed, key=lambda s: -s["stop_price"])
+        ],
+        # "stop limit" of every step of the slider, furthest first.
+        "rungs": [
+            f"{t.stop_price:f} {t.limit_price:f}"
+            for t in (offer.rungs if offer else [])
+        ],
+        "tiers": (
+            {
+                tier: {**_tier_json(offer.rungs[rung], price), "rung": rung}
+                for tier, rung in offer.tiers.items()
+            }
+            if offer
+            else {}
+        ),
+        # What this coin does in an ordinary hour, and what crossing its book costs.
+        "hour_swing_pct": _share_pct(
+            entry.get("hourly_atr") or entry.get("atr"), price
+        ),
+        "spread_pct": _share_pct(spread, price),
         "skip": skip,
     }
 
@@ -255,27 +304,32 @@ def _make_plan(user: dict[str, Any]) -> tuple[dict[str, Any], int]:
                 f"Worth less than Coinbase's ${position.minimum_usd:f} minimum order.",
             )
         elif position.problem is not None:
-            skip = _skip(position.problem.code, str(position.problem))
+            closed = set(position.problem.details.get("books", {}).values())
+            skip = (
+                _skip("not_listed", "Coinbase has no market for it.")
+                if closed == {"not_listed"}
+                else _skip(position.problem.code, str(position.problem))
+            )
         else:
             skip = _nothing_free(position)
         skips[position.symbol] = skip
     levels = _read_levels([p for p in positions if skips[p.symbol] is None])
 
-    coins, tickets = [], {}
+    coins, offers = [], {}
     for position in positions:
-        symbol, skip, found = position.symbol, skips[position.symbol], {}
+        symbol, skip, offer = position.symbol, skips[position.symbol], None
+        entry = levels["entries"].get(symbol) or {}
         if skip is None:
-            entry = levels["entries"].get(symbol) or {}
-            found, skip = _tickets(position, entry, levels.get("total_usd"))
-        if found:
-            tickets[symbol] = found
-        coins.append(_coin_json(position, found, skip))
+            offer, skip = _offer(position, entry, levels.get("total_usd"))
+        if offer:
+            offers[symbol] = offer
+        coins.append(_coin_json(position, offer, skip, entry))
 
     plan = Plan(
         user_id=user["id"],
         plan_id=secrets.token_urlsafe(24),
         expires_at=time.monotonic() + PLAN_TTL_SECONDS,
-        tickets=tickets,
+        offers=offers,
     )
     global _PLAN
     with _LOCK:
@@ -284,8 +338,33 @@ def _make_plan(user: dict[str, Any]) -> tuple[dict[str, Any], int]:
         "status": "planned",
         "plan_id": plan.plan_id,
         "expires_in_seconds": int(PLAN_TTL_SECONDS),
-        "placing": _placing(user, client),
+        "placing": orders.placing(user, client),
+        "can_move": moving_stops.enabled(),
+        "fee_rate": client.sell_fee_rate(),
         "levels_stale": bool(levels.get("stale")),
+        "coins": coins,
+    }, 200
+
+
+def _histories(data: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """What each coin's past prices say about a stop at each distance."""
+    symbols = data.get("symbols")
+    if (
+        not isinstance(symbols, list)
+        or not 1 <= len(symbols) <= HISTORY_COINS
+        or not all(
+            isinstance(name, str) and re.fullmatch(r"[A-Z0-9]{1,20}", name)
+            for name in symbols
+        )
+    ):
+        raise orders.OrderError(
+            "invalid_request", f"Ask for 1 to {HISTORY_COINS} coins.", 400
+        )
+    coins = {symbol: stop_history.of(symbol, _candles) for symbol in symbols}
+    return {
+        "status": "ok",
+        "window_hours": stop_history.WINDOW_H,
+        "rebound_hours": stop_history.REBOUND_H,
         "coins": coins,
     }, 200
 
@@ -296,8 +375,14 @@ def _make_plan(user: dict[str, Any]) -> tuple[dict[str, Any], int]:
 @dataclass
 class Item:
     symbol: str
-    tier: str
+    # The tier its stop belongs to. None for a stop between two of them.
+    tier: str | None
     ticket: orders.Ticket
+    # The price the stop was measured from.
+    price: Decimal
+    # The owner wants it to move up. ``following`` says whether it does.
+    moving: bool = False
+    following: bool | None = None
     # waiting -> placing -> placed, failed, unknown or not_sent
     status: str = "waiting"
     code: str | None = None
@@ -321,6 +406,8 @@ class Item:
             "code": self.code,
             "error": self.error,
             "order_id": self.order_id,
+            "moving": self.moving,
+            "following": self.following,
             "warnings": self.warnings,
         }
 
@@ -374,6 +461,21 @@ def _twice(step: Callable[[], tuple[dict[str, Any], int]]) -> tuple[dict, int]:
     return answer, status
 
 
+def _placed(user: dict[str, Any], item: Item, answer: dict[str, Any]) -> None:
+    ticket = item.ticket
+    if item.moving:
+        terms = orders.Terms(ticket.base_size, ticket.stop_price, ticket.limit_price)
+        try:
+            moving_stops.begin(
+                user, str(answer["order_id"]), ticket.product_id, terms, item.price
+            )
+            item.following = True
+        except Exception:  # the stop itself is safe on Coinbase
+            log.exception("[Sweep] %s does not follow", item.symbol)
+            item.following = False
+    _update(item, "placed", answer)
+
+
 def _place(user: dict[str, Any], item: Item) -> None:
     ticket = item.ticket
     ready, status = _twice(lambda: orders.preview(user, ticket))
@@ -392,12 +494,14 @@ def _place(user: dict[str, Any], item: Item) -> None:
     if answer.get("code") == orders.UNKNOWN_OUTCOME:
         item.sent, item.sent_at = ids, time.monotonic()
         return _update(item, "unknown", answer)
-    _update(item, "placed" if status == 200 else "failed", answer)
+    if status == 200:
+        return _placed(user, item, answer)
+    _update(item, "failed", answer)
 
 
 def _ends(run: Run, item: Item, strikes: int) -> dict[str, str] | None:
     """Why the run should not go on after this coin."""
-    if item.code in FATAL:
+    if item.code in orders.FATAL:  # the next coins would fail in the same way
         return _skip(item.code, item.error)
     if strikes >= MAX_STRIKES:
         return _skip("coinbase_unavailable", "Coinbase is not answering properly.")
@@ -430,7 +534,7 @@ def _look_up_lost(run: Run) -> None:
         time.sleep(max(0.0, due - time.monotonic()))
         answer, status = orders.look_up(run.user, *item.sent)
         if status == 200:
-            _update(item, "placed", answer)
+            _placed(run.user, item, answer)
         elif answer.get("code") in ("order_not_placed", "venue_rejected"):
             _update(item, "failed", answer)
 
@@ -458,25 +562,36 @@ def _work(run: Run) -> None:
         log.info("[Sweep] done %s reason=%s", counts, run.reason)
 
 
+def _choose(offers: dict[str, Offer], pick: Any) -> Item | None:
+    """The stop ``pick`` stands for: {"symbol", "rung" or "tier", "moving"}."""
+    if not isinstance(pick, dict) or not isinstance(pick.get("symbol"), str):
+        return None
+    offer = offers.get(pick["symbol"])
+    if offer is None:
+        return None
+    rung, tier = pick.get("rung"), pick.get("tier")
+    if rung is None and isinstance(tier, str):
+        rung = offer.tiers.get(tier)
+    # Not isinstance: True is an int too.
+    if type(rung) is not int or not 0 <= rung < len(offer.rungs):
+        return None
+    name = next((t for t, place in offer.tiers.items() if place == rung), None)
+    return Item(
+        symbol=pick["symbol"],
+        tier=tier if isinstance(tier, str) and offer.tiers.get(tier) == rung else name,
+        ticket=offer.rungs[rung],
+        price=offer.price,
+        moving=pick.get("moving") is True and moving_stops.enabled(),
+    )
+
+
 def _chosen(plan: Plan, picks: Any) -> list[Item]:
     """The coins asked for, in the plan's order, with the plan's own numbers."""
-    bad = orders.OrderError("invalid_request", "Choose coins from this plan.", 400)
-    if not isinstance(picks, list) or not picks:
-        raise bad
-    tiers: dict[str, str] = {}
-    for pick in picks:
-        pair = isinstance(pick, dict) and (pick.get("symbol"), pick.get("tier"))
-        if not pair or not all(isinstance(name, str) for name in pair):
-            raise bad
-        symbol, tier = pair
-        if symbol in tiers or tier not in plan.tickets.get(symbol, {}):
-            raise bad
-        tiers[symbol] = tier
-    return [
-        Item(symbol, tiers[symbol], tickets[tiers[symbol]])
-        for symbol, tickets in plan.tickets.items()
-        if symbol in tiers
-    ]
+    items = [_choose(plan.offers, p) for p in picks] if isinstance(picks, list) else []
+    by_symbol = {item.symbol: item for item in items if item is not None}
+    if not items or len(by_symbol) != len(items):
+        raise orders.OrderError("invalid_request", "Choose coins from this plan.", 400)
+    return [by_symbol[symbol] for symbol in plan.offers if symbol in by_symbol]
 
 
 def _start(user: dict[str, Any], data: dict[str, Any]) -> tuple[dict[str, Any], int]:
@@ -533,30 +648,26 @@ def _halt(user: dict[str, Any]) -> tuple[dict[str, Any], int]:
 # --- routes -----------------------------------------------------------------
 
 
-def _for_owner(step, *, with_body: bool = True):
-    def handle():
-        user = orders.signed_in_user()
-        orders.require_portfolio_owner(user)
-        return step(user, orders.json_body()) if with_body else step(user)
-
-    return orders.private_json(*orders.answer_for(handle))
-
-
 @stops_bp.route("/api/portfolio/stops/plan", methods=["POST"])
 def plan_stops():
-    return _for_owner(lambda user, _data: _make_plan(user))
+    return orders.for_owner(lambda user, _data: _make_plan(user))
+
+
+@stops_bp.route("/api/portfolio/stops/history", methods=["POST"])
+def stop_histories():
+    return orders.for_owner(lambda _user, data: _histories(data))
 
 
 @stops_bp.route("/api/portfolio/stops/start", methods=["POST"])
 def start_stops():
-    return _for_owner(_start)
+    return orders.for_owner(_start)
 
 
 @stops_bp.route("/api/portfolio/stops/status", methods=["GET"])
 def stops_status():
-    return _for_owner(_status, with_body=False)
+    return orders.for_owner(_status, with_body=False)
 
 
 @stops_bp.route("/api/portfolio/stops/halt", methods=["POST"])
 def halt_stops():
-    return _for_owner(lambda user, _data: _halt(user))
+    return orders.for_owner(lambda user, _data: _halt(user))

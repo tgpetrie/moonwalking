@@ -1,5 +1,5 @@
-import { breachedLabel, postureFacts } from "./postureResolver.js";
-import { noPairText, passedNote, stopFor } from "./stopGuard.js";
+import { postureFacts } from "./postureResolver.js";
+import { noPairText, stopFor } from "./stopGuard.js";
 
 // A held coin's sheet shows the levels its table row shows. Both read
 // postureFacts(), so stop, support, trim and ATR cannot disagree.
@@ -35,7 +35,7 @@ function planUnderPrice(data, price) {
     plan: {
       ...plan, current_price: price,
       stop: { ...plan.stop, trigger_price: null, limit_price: null, distance_pct: null, passed_price: trigger,
-        note: `${breachedLabel(trigger)}. New levels need a refresh.` },
+        note: `${noPairText({ state: "passed", live: true })}.` },
     },
   };
 }
@@ -62,12 +62,12 @@ export function riskLevelsForPosition(data, position, livePrice = null) {
         ...plan.stop,
         trigger_price: pair?.trigger ?? null, limit_price: pair?.limit ?? null,
         level_on_file: guard.level, passed_price: guard.state === "passed" ? guard.level : null,
-        note: passedNote(guard) ?? (guard.state === "none" || pair ? null : `${noPairText(guard)}.`),
+        note: guard.state === "none" || pair ? null : `${noPairText(guard)}.`,
         distance_pct: pct(price, pair?.trigger ?? null), invalidation_price: facts.supportLow,
         why: [
           facts.supportLow === null ? null : `Your portfolio row puts support at ${facts.supportLow}.`,
           guard.state === "none" ? "No stop level is on file for this holding."
-            : guard.state === "passed" ? [passedNote(guard), pair && `It comes from: ${pair.basis}.`].filter(Boolean).join(" ")
+            : guard.state === "passed" ? pair && `The stop comes from: ${pair.basis}.`
             : facts.stop === null ? "No stop is on file, so this is an estimate: support minus one ATR."
               : "This is the same stop your portfolio row and Position Playbook use.",
         ].filter(Boolean),

@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { quantize } from "./portfolioPlan.js";
+import { buyBackPrice, quantize } from "./portfolioPlan.js";
 import { postureFacts } from "./postureResolver.js";
 import { positive, stopFor } from "./stopGuard.js";
 import { limitBufferPct, limitUnder } from "./stopLimit.js";
@@ -8,6 +8,9 @@ import { limitBufferPct, limitUnder } from "./stopLimit.js";
 // Portfolio table already shows. Estimates only: nothing here places an order.
 
 export const DEFAULT_ASSUMPTIONS = { feePct: 0.6, slippagePct: 0.1 };
+/** The same, with what Coinbase charges this account once that is known (`fee_rate` in the portfolio). */
+export const assumptionsFor = (holding) => (holding?.fee_rate == null ? DEFAULT_ASSUMPTIONS
+  : { ...DEFAULT_ASSUMPTIONS, feePct: Number((holding.fee_rate * 100).toFixed(4)) });
 // The tight stop for locking in a spike: 3.5% under price, or 1.2 hourly ATR
 // when that is wider, so an ordinary hour does not trip it.
 export const LOCK_PCT = 3.5;
@@ -21,7 +24,7 @@ const rate = (pct) => {
 };
 const distance = (price, level) => (price === null ? null : ((level - price) / price) * 100);
 
-export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}, assumptions = DEFAULT_ASSUMPTIONS }) {
+export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}, assumptions = assumptionsFor(holding) }) {
   const facts = postureFacts(holding);
   const price = facts.priceTrusted ? facts.price : null;
   const { units, supportLow, supportHigh } = facts;
@@ -36,6 +39,9 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
     return { ...base, trim: { unavailable }, protect: { unavailable }, lock: { unavailable }, add: { unavailable } };
   }
   const slice = units > 0 ? round(new Decimal(units).times(slicePct).div(100).toNumber(), lot, Decimal.ROUND_DOWN) : 0;
+  // The price that buys the slice back. For a stop it counts from the limit, the least it can
+  // sell at, as the order screen does.
+  const again = (sold) => buyBackPrice(slice * sold * (1 - fee), slice, fee, sold, tick);
   const tooSmall = units > 0 ? "This slice is smaller than Coinbase can sell." : "No quantity on record for this coin.";
   // Weight with the traded cash moved in or out of the coin. It uses the price
   // behind the portfolio total, so the starting weight matches the table's.
@@ -51,7 +57,7 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
     const gross = slice * (reached ? price : target);
     const net = gross * (1 - fee);
     return {
-      target, reached, distancePct: distance(price, facts.trim), quantity: slice, gross, fee: gross * fee, net,
+      target, reached, distancePct: distance(price, facts.trim), quantity: slice, gross, fee: gross * fee, net, buyBack: again(reached ? price : target),
       weightBefore: weight(units, 0), weightAfter: price === null ? null : weight(units - slice, net - slice * bookPrice),
     };
   })();
@@ -60,43 +66,43 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
   const bufferPct = limitBufferPct(execution.volumeUsd);
   const protect = (() => {
     const guard = stopFor(holding, { step: tick });
-    const { pair, level: trigger } = guard;
+    const { pair, shown, estimated } = guard;
     if (guard.state === "none") return { unavailable: "No stop level yet: support or ATR is missing." };
     if (guard.state === "clear" && !pair) return { unavailable: "Coinbase's price step leaves no room for a stop under this price." };
-    const level = facts.stop ?? facts.derivedStop;
     const entry = holding?.briefEntry;
     const floor = positive(entry?.deep_structure_floor);
-    const breached = guard.state === "passed";
-    const share = (units * slicePct) / 100;
-    const kept = (at) => slice * at * (1 - slip) * (1 - fee);
-    // `trigger` is the level on file. Once price has passed it, only `fallback` can be placed.
-    const result = { guard, trigger, limit: breached ? null : pair?.limit ?? null, bufferPct, breached, estimated: guard.estimated, distancePct: distance(price, level),
-      fallback: breached && pair ? { ...pair, distancePct: distance(price, pair.trigger), atRisk: share * (price - pair.trigger), net: kept(pair.trigger) } : null,
-      defended: floor !== null, capped: Boolean(entry?.risk_capped), structural: floor !== null && floor < level ? floor : null };
+    const onFile = guard.state !== "passed";
+    // Before rounding to a price step, as the table counts.
+    const level = onFile ? facts.stop ?? facts.derivedStop : shown;
+    const result = {
+      guard, trigger: shown, limit: pair?.limit ?? null, basis: pair?.basis ?? null, bufferPct, estimated,
+      distancePct: level === null ? null : distance(price, level), structural: floor !== null && floor < level ? floor : null,
+      defended: onFile && floor !== null, capped: onFile && Boolean(entry?.risk_capped),
+    };
     if (!(slice > 0)) return { ...result, unavailable: tooSmall };
     return {
-      ...result, breached, quantity: slice,
-      // Same definition as the table's "Dollars at risk", so 100% matches it.
-      atRisk: price === null ? null : share * (breached ? price : price - level),
-      net: breached || !pair ? null : kept(trigger),
+      ...result, quantity: slice,
+      atRisk: price === null || level === null ? null : ((units * slicePct) / 100) * (price - level),
+      net: pair ? slice * pair.trigger * (1 - slip) * (1 - fee) : null,
+      buyBack: pair ? again(pair.limit) : null,
     };
   })();
 
   const lock = (() => {
     if (price === null) return { unavailable: "Waiting for a live price." };
-    if (protect.breached) return { unavailable: "Price is already under the swing stop. Review your exit." };
     const hourly = positive(facts.hourlyAtr) ?? positive(holding?.briefEntry?.atr);
     const wide = hourly !== null && hourly * LOCK_ATR > (price * LOCK_PCT) / 100;
     const level = price - (wide ? hourly * LOCK_ATR : (price * LOCK_PCT) / 100);
     const trigger = level > 0 ? round(level, tick, Decimal.ROUND_DOWN) : 0;
     if (!(trigger > 0)) return { unavailable: "This coin moves too much for a tight stop." };
     if (protect.trigger >= trigger) return { unavailable: "Your swing stop is already this tight." };
+    const limit = limitUnder(trigger, execution);
     const result = {
-      trigger, limit: limitUnder(trigger, execution), bufferPct, distancePct: distance(price, trigger),
+      trigger, limit, bufferPct, distancePct: distance(price, trigger),
       basis: wide ? `${LOCK_ATR}x 1H ATR` : `${LOCK_PCT}% under price`,
     };
     if (!(slice > 0)) return { ...result, unavailable: tooSmall };
-    return { ...result, quantity: slice, atRisk: (price - trigger) * slice, net: slice * trigger * (1 - slip) * (1 - fee) };
+    return { ...result, quantity: slice, atRisk: (price - trigger) * slice, net: slice * trigger * (1 - slip) * (1 - fee), buyBack: again(limit) };
   })();
 
   const add = (() => {
@@ -124,7 +130,7 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
 
 /** The saved form of a trim and stop plan, or null while either is missing or no trusted price can confirm the stop. */
 export function paperPlanFrom({ price, trim, protect }, { slicePct, assumptions }) {
-  if (price === null || trim.unavailable || protect.unavailable || protect.breached) return null;
+  if (price === null || trim.unavailable || protect.unavailable || protect.limit === null) return null;
   return {
     paper: true, action: "exit", status: "preview", errors: [], slice_pct: slicePct,
     fee_pct: Number(assumptions.feePct), spread_pct: Number(assumptions.slippagePct),

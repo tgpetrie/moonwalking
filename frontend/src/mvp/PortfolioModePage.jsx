@@ -21,13 +21,13 @@ import {
 } from "./portfolioSignals.js";
 import { consistentProximityState, portfolioRiskSummary } from "./portfolioRisk.js";
 import { dateTime, money, percent, signClass, unitPrice } from "./portfolioFormat.js";
-import { MATERIAL_USD, marketTrend, stopRollup } from "./postureResolver.js";
+import { MATERIAL_USD, knownCosts, marketTrend, stopRollup } from "./postureResolver.js";
 import OrderPreviewModal from "./OrderPreviewModal.jsx";
 import PortfolioTriage from "./PortfolioTriage.jsx";
 import StopSweepModal from "./StopSweepModal.jsx";
 import { positionWithPlan } from "./positionLevels.js";
 import { portfolioTotals, revalue, withAllocation } from "./portfolioTotals.js";
-import { savedTier } from "./stopTiers.js";
+import { savedPlace } from "./stopTiers.js";
 import { CleanZoneRadar } from "./PortfolioCockpitExtensions.jsx";
 
 const BACKGROUND_RETRY_MS = 20000;
@@ -561,9 +561,9 @@ export default function PortfolioModePage({ owner }) {
   const [state, setState] = useState({ loading: true, error: null });
   const [focusedSymbol, setFocusedSymbol] = useState(() => new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
   const [controls, setControls] = useDeskControls();
-  const [order, setOrder] = useState(null); // { holding, intent, plan, tier } behind the open order preview
+  const [order, setOrder] = useState(null); // { holding, intent, plan, place } behind the open order preview
   const [sweep, setSweep] = useState(null); // { symbols } behind the open stop sweep, null symbols for every coin
-  const previewOrder = (holding, intent, plan) => setOrder({ holding, intent, plan, tier: savedTier(owner) });
+  const previewOrder = (holding, intent, plan) => setOrder({ holding, intent, plan, place: savedPlace(owner) });
   const [brief, setBrief] = useState();
   // Undefined means the initial request is pending. Null means use portfolio levels.
   const onBrief = useCallback((update) => {
@@ -702,6 +702,7 @@ export default function PortfolioModePage({ owner }) {
       } : levels,
     };
     merged.price_feed_stale = priceStale;
+    merged.fee_rate = portfolio?.fee_rate ?? null;
     merged.reported_proximity_state = row?.proximity_state ?? holding.proximity_state;
     merged.proximity_state = consistentProximityState(merged.reported_proximity_state, merged);
     return merged;
@@ -815,9 +816,9 @@ export default function PortfolioModePage({ owner }) {
         holdings={displayedHoldings} market={marketTrend(marketContext, cryptoHoldings)}
         onOpen={openHolding} onPreviewOrder={(holding, intent) => previewOrder(holding, intent)}
         onSetStops={(symbols) => setSweep({ symbols })} focusedSymbol={focusedSymbol} />
-      {order && <OrderPreviewModal holding={positionWithPlan(orderRow, order.plan)} initialIntent={order.intent} initialTier={order.tier}
+      {order && <OrderPreviewModal holding={positionWithPlan(orderRow, order.plan)} initialIntent={order.intent} initialPlace={order.place}
         onClose={() => setOrder(null)} onPlaced={() => load({ force: true })} />}
-      {sweep && <StopSweepModal owner={owner} symbols={sweep.symbols} onClose={() => setSweep(null)} onPlaced={() => load({ force: true })} />}
+      {sweep && <StopSweepModal owner={owner} symbols={sweep.symbols} costs={knownCosts(displayedHoldings)} onClose={() => setSweep(null)} onPlaced={() => load({ force: true })} />}
       <CleanZoneRadar />
       <details className="desk-more"><summary>Portfolio metrics, cost basis &amp; open orders</summary>
       <PortfolioPulseBar holdings={displayedHoldings} summary={summary} total={portfolioTotal} marketContext={marketContext} />

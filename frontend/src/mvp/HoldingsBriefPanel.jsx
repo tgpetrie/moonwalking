@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ALERT_STATUS, classifyAlerts } from "./alertStatus.js";
 import { fetchHoldingsBrief, PortfolioApiError, sendHoldingsBriefTest } from "./portfolioApi.js";
-import { breachedLabel } from "./postureResolver.js";
-import { passedNote, stopForRow } from "./stopGuard.js";
+import { stopForRow } from "./stopGuard.js";
 import { coinbaseBookUrl } from "../utils/coinbaseUrl.js";
 import "./HoldingsBriefPanel.css";
 
@@ -33,22 +32,21 @@ function limitPrice(limit, stop) {
   return text === price(stop) && Number(limit) !== Number(stop) ? String(Number(Number(limit).toPrecision(8))) : text;
 }
 
-/** The stop cells. A passed stop is named, and only a level under the price is offered in its place. */
+/** The stop cells. Once price has passed the level on file, they show the stop that would be set now. */
 function StopCells({ entry, feedLive }) {
-  const guard = stopForRow(entry, feedLive);
-  const { pair, state } = guard;
+  const { pair, state } = stopForRow(entry, feedLive);
+  const passed = state === "passed";
   const placed = (value) => (value ? value.toLocaleString("en-US", { maximumSignificantDigits: 8 }) : "—");
-  const gap = state === "passed" && pair ? (pair.trigger / entry.price - 1) * 100 : entry.stop_distance_pct;
+  const gap = passed ? pair && (pair.trigger / entry.price - 1) * 100 : entry.stop_distance_pct;
   return <>
-    <td>{state === "passed" ? placed(pair?.trigger) : price(entry.stop_trigger)}
-      {state === "passed" && <small className="mw-holdings-brief__passed" title={passedNote(guard)}>{breachedLabel(guard.level)}</small>}
-      {entry.deep_structure_floor < entry.stop_trigger && <small style={{display:"block"}}>
+    <td>{passed ? placed(pair?.trigger) : price(entry.stop_trigger)}
+      {entry.deep_structure_floor < (passed ? pair?.trigger : entry.stop_trigger) && <small style={{display:"block"}}>
         Deep structure floor {price(entry.deep_structure_floor)}</small>}
       {entry.v2_ratchet_stop != null && !entry.deep_structure_floor && <small style={{display:"block"}}>
         Active {entry.active_mode === "v2" ? "v2" : "v1"} · v1 {price(entry.v1_calc_stop)} · v2 {price(entry.v2_ratchet_stop)}
       </small>}
     </td>
-    <td>{state === "passed" ? placed(pair?.limit) : state === "clear" ? limitPrice(entry.stop_limit, entry.stop_trigger) : "—"}</td>
+    <td>{passed ? placed(pair?.limit) : state === "clear" ? limitPrice(entry.stop_limit, entry.stop_trigger) : "—"}</td>
     <td className="mw-holdings-brief__dist mw-holdings-brief__dist--stop">{distance(gap)}</td>
   </>;
 }

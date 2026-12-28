@@ -86,7 +86,7 @@ describe("HoldingsBriefPanel", () => {
     expect(screen.getByText(/not proven to predict anything/i)).toBeInTheDocument();
   });
 
-  it("names a passed stop and prints only a new stop and limit under the price", async () => {
+  it("prints a new stop and limit once the saved stop is passed, and says no more about that", async () => {
     const aurora = {
       ...BRIEF.snapshot.entries[0], symbol: "AURORA", price: 0.025757, stop_trigger: 0.026309, stop_limit: 0.025914, stop_distance_pct: 2.14,
       deep_structure_floor: 0.023575, hourly_atr: 0.0003, atr_48h: 0.00035, quantity: 1000, tier: "small", price_increment: "0.000001",
@@ -100,11 +100,12 @@ describe("HoldingsBriefPanel", () => {
       return text;
     };
     const live = await rowFor(aurora);
-    expect(live).toContain("0.024882Stop already breached ($0.026309 passed)");
-    expect(live).toContain("0.024508-3.4%");
-    expect(live).not.toContain("0.0259");
-    // Against an old price the breach is still named, but no level is offered.
-    expect(await rowFor({ ...aurora, feed_state: "STALE_FEED" })).toContain("—Stop already breached ($0.026309 passed)");
+    expect(live).toContain("0.024882Deep structure floor 0.02360.024508-3.4%");
+    expect(live).not.toMatch(/breached|0\.0263|0\.0259/);
+    // Against an old price no level is offered.
+    const old = await rowFor({ ...aurora, feed_state: "STALE_FEED" });
+    expect(old).toContain("———");
+    expect(old).not.toMatch(/breached|0\.0263|0\.0259/);
   });
 
   it("shows how old the brief is and does not dim fresh data", async () => {
