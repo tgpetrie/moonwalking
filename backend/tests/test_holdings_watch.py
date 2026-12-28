@@ -108,6 +108,60 @@ def test_small_position_alerts_only_on_stop_hit():
     assert "small position" in hw.format_message(events[0])
 
 
+@pytest.mark.parametrize("spot", [0.004291, 0.005795])
+def test_bigtime_breach_uses_portfolio_stop_and_never_lists_old_target(spot):
+    entry = dict(
+        _entry("BIGTIME", qty=55_000, stop=0.005795, trim=0.007),
+        hourly_atr=0.0001,
+        atr_48h=0.00015,
+        volume_24h_usd=500_000,
+        price_increment="0.000001",
+        orders_known=True,
+    )
+    observations = []
+    hw.evaluate(
+        [entry],
+        {"BIGTIME": spot},
+        tape=hw.PriceTape(),
+        now=1,
+        total_usd=23_600,
+        observations=observations,
+        level_mode="state",
+    )
+    move = {
+        "symbol": "BIGTIME",
+        "kind": "stop_hit",
+        "from": "NEAR_STOP",
+        "to": "STOP_HIT",
+    }
+    (event,) = hw.transition_events([move], observations)
+    text = hw.format_message(event)
+    assert "POST-STOP / BREACHED" in text and "+35.1%" not in text
+    assert "Stop " not in text.split("<pre>")[1].split("</pre>")[0]
+    assert "Trim" not in text and "UNPROTECTED" in text
+    assert event["volume_24h_usd"] == entry["volume_24h_usd"]
+    trigger, limit = hb.holding_defense.next_stop(entry, spot)
+    assert 0 < limit < trigger < spot
+    assert (
+        f"New stop under spot ${hb.level_price(trigger)} / limit ${hb.level_price(limit)}"
+        in text
+    )
+
+    del entry["atr_48h"]
+    entry["orders_known"] = False
+    legacy = hw.evaluate(
+        [entry],
+        {"BIGTIME": spot},
+        tape=hw.PriceTape(),
+        now=1,
+        total_usd=23_600,
+        level_mode="legacy",
+    )[0]
+    unknown = hw.format_message(legacy)
+    assert "New stop" not in unknown and "UNPROTECTED" not in unknown
+    assert "order status unknown" in unknown
+
+
 def test_trim_hit_and_near_trim():
     events = hw.evaluate(
         [_entry()], {"SOL": 113.0}, tape=hw.PriceTape(), now=1, total_usd=50_000

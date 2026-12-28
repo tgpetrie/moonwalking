@@ -13,7 +13,7 @@ The first breach always does. After that the coin stays quiet until one of:
   unless it is worth 2.5% by itself.
 - Recovered: price got back to 1.5% above the stop, then breached again.
 - Quiet time over (``MW_WATCH_STOP_COOLDOWN_SECONDS``, 45 minutes by default):
-  the coin breaches again, or a breach muted as chop is still on.
+  the coin crosses again. Never replay a muted crossing on a timer.
 
 A coin that only sits below its stop gets no reminders. An alert that did not
 reach you starts no quiet time, so it never mutes the next breach.
@@ -82,15 +82,15 @@ def advance(
         if price >= stop * (1 + RECOVERY_PCT / 100) * (1 - SLACK):
             rec.update(rearmed=1, deferred=0)
         return rec, None
-    if crossed:
-        rec["deferred"] = 1
+    # Discard pending reminders persisted by older watchers.
+    rec["deferred"] = 0
     if rec["alert_price"] is None:
         # Already below its stop before this module existed: adopt it quietly.
         rec["alert_price"] = price
     quiet = (
         rec["alert_ts"] is not None and abs(now - rec["alert_ts"]) < cooldown_seconds()
     )
-    if rec["rearmed"] or (rec["deferred"] and not quiet):
+    if rec["rearmed"] or (crossed and not quiet):
         return rec, "breach"
     if deeper(rec["alert_price"], price, atr, step):
         return rec, "deeper"
@@ -129,7 +129,7 @@ def gate(store, observations, moves, now: float) -> list[dict[str, Any]]:
             before,
             obs["price"],
             lines["stop"],
-            crossed=symbol in hits or bool(obs.get("followup")),
+            crossed=symbol in hits,
             now=now,
             atr=None if lines["atr_assumed"] else lines["atr"],
             step=_price_step(obs["base"].get("price_increment")),

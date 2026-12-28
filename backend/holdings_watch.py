@@ -280,6 +280,9 @@ def evaluate(
             "deep_structure_floor": entry.get("deep_structure_floor"),
             "defense_peak": entry.get("defense_peak"),
             "hourly_atr": entry.get("hourly_atr"),
+            # next_stop distinguishes missing keys on old snapshots from null ATR.
+            **({"atr_48h": entry["atr_48h"]} if "atr_48h" in entry else {}),
+            "volume_24h_usd": entry.get("volume_24h_usd"),
             "price_increment": entry.get("price_increment"),
             "orders_known": entry.get("orders_known"),
             "stop_orders": entry.get("stop_orders"),
@@ -316,10 +319,6 @@ def evaluate(
                         lines=lines,
                         tier=tier,
                         base=base,
-                        # The v2 breach follow-up asks to message like any breach.
-                        followup=entry.get("active_mode") == "v2"
-                        and not entry.get("deep_structure_floor")
-                        and entry.get("episode_signal") == "continuation",
                     )
                 )
         elif stop and price <= stop:
@@ -481,12 +480,15 @@ def format_message(
     if event.get("share_pct") is not None:
         size += f" · {event['share_pct']:.0f}% of portfolio"
 
+    breached = bool(event.get("stop") and event["price"] <= event["stop"])
+    if breached:
+        lead = f"🔴 POST-STOP / BREACHED · {tier} position"
     rows = [("Price", hb.fmt_price(event["price"]), "")]
-    if event.get("stop"):
+    if event.get("stop") and not breached:
         rows.append(
             ("Stop", hb.fmt_price(event["stop"]), f"{-event['stop_dist']:+.1f}%")
         )
-    if event.get("trim"):
+    if event.get("trim") and not breached:
         rows.append(
             ("Trim", hb.fmt_price(event["trim"]), f"{event['trim_dist']:+.1f}%")
         )
@@ -507,12 +509,8 @@ def format_message(
     ]
     if context_lines:
         lines += [""] + ["• " + html.escape(line) for line in context_lines]
-    if event.get("stop") and event["kind"] in (
-        "near_stop",
-        "stop_hit",
-        "support_broken",
-        "sharp_drop",
-    ):
+    risk_kinds = ("near_stop", "stop_hit", "support_broken", "sharp_drop")
+    if event.get("stop") and (breached or event["kind"] in risk_kinds):
         lines.append(html.escape(hb.risk_text(event, event["price"], event["stop"])))
     if event.get("transition") and event["kind"] != "stop_hit":
         lines.append(

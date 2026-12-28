@@ -149,11 +149,11 @@ def test_one_price_step_of_chop_sends_one_message(lmts):
     assert "0.0124" in sent[0]
 
 
-def test_a_muted_breach_is_sent_once_when_the_quiet_time_ends(lmts):
+def test_a_muted_breach_is_not_replayed_when_the_quiet_time_ends(lmts):
     _, play = lmts
     assert len(play((0, 0.0129), (1, 0.0124), (2, 0.0127), (3, 0.0125))) == 1
     assert play((4, 0.0125), until=45) == []
-    assert len(play((45, 0.0125), until=60)) == 1
+    assert play((45, 0.0125), until=60) == []
     assert play((60, 0.0125), until=600) == []
 
 
@@ -227,7 +227,8 @@ def test_a_restart_keeps_the_quiet_time(store, lmts):
     assert len(play((0, 0.0129), (1, 0.0124))) == 1
     _, play = _watch(hb.HoldingsBriefStore(store.db_path), LMTS)
     assert play((2, 0.0127), (3, 0.0125), until=45) == []
-    assert len(play((45, 0.0125), until=60)) == 1
+    assert play((45, 0.0125), until=60) == []
+    assert len(play((61, 0.0127), (63, 0.0125))) == 1
 
 
 def test_a_coin_already_below_its_stop_is_adopted_quietly(store, sol):
@@ -290,13 +291,13 @@ def test_the_hourly_ceiling_holds_back_follow_ups_but_never_a_breach(
     assert len(play((3, 101.5), (4, 99.5))) == 1
 
 
-def test_the_v2_follow_up_waits_for_the_quiet_time_too(store, monkeypatch):
+def test_v2_continuation_does_not_replay_a_muted_breach(store, monkeypatch):
     monkeypatch.setenv("SELL_LEVELS_MODE", "v2")
     monkeypatch.setattr(hw.feed, "history", lambda s, now: ((97, 110, 2, 20, 0), None))
     _, play = _watch(store, dict(SOL, stop_trigger=96.0, atr_pct=None))
     assert len(play((0, 100.0), (1, 94.8))) == 1
     assert play((2, 93.8), until=45) == []
-    assert len(play((46, 93.8))) == 1
+    assert play((46, 93.8)) == []
 
 
 @pytest.mark.parametrize(
