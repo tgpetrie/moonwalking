@@ -97,6 +97,7 @@
 .triage-note { margin: 12px 0; color: var(--mw-muted); font-size: 12px; }
 .triage > :is(footer, .triage-empty) { margin: 0; padding: 11px 16px; color: var(--mw-muted); font-size: 13px; }
 .triage > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.triage > footer > .desk-focus { min-height: 32px; padding-inline: 10px; }
 
 /* Narrow list: brief and range move under the coin and its value. */
 @container (max-width: 760px) {
@@ -106,7 +107,7 @@
   .triage .triage-value { grid-area: 1 / 3; text-align: right; }
   .triage-more { grid-area: 1 / 4; }
   .triage .triage-read { grid-area: 2 / 2 / auto / -1; }
-  .triage-read > .triage-preview { min-height: 40px; padding-inline: 12px; }
+  .triage-read > .triage-preview, .triage > footer > .desk-focus { min-height: 40px; padding-inline: 12px; }
   .triage .triage-range { grid-area: 3 / 2 / auto / -1; padding-right: 16px; }
   .triage thead th:not(.triage-pick) {
     position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
