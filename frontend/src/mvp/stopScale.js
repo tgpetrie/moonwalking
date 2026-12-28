@@ -27,10 +27,10 @@ export function withSteps(coin) {
     const [stop, limit] = rung.split(" ");
     return { stop, limit, under: (1 - Number(stop) / price) * 100 };
   });
-  const places = TIERS.filter(({ key }) => coin.tiers[key]).map(({ key, place }) => [place, steps[coin.tiers[key].rung].under]);
-  // Coinbase can refuse the far end of a small holding.
-  if (places[0]?.[0] !== 0) places.unshift([0, steps[0].under]);
-  return { ...coin, steps, places: [...places, [CLOSEST, steps.at(-1).under]] };
+  const named = TIERS.filter(({ key }) => coin.tiers[key]).map(({ key, place }) => [place, steps[coin.tiers[key].rung].under]);
+  // Coinbase can refuse the far end of a small holding. A tier there gets the furthest stop it takes.
+  const refused = TIERS.filter(({ place }) => place < (named[0]?.[0] ?? CLOSEST)).map(({ place }) => [place, steps[0].under]);
+  return { ...coin, steps, places: [...refused, ...named, [CLOSEST, steps.at(-1).under]] };
 }
 
 const tierAt = (coin, place) => TIERS.find((tier) => tier.place === place && coin.tiers[tier.key])?.key;

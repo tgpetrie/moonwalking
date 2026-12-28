@@ -46,6 +46,11 @@ describe("a place on the slider", () => {
   it("starts at the furthest stop Coinbase takes when a tier is missing", () => {
     const small = plan([6, 5, 4, 3, 2, 0.4], { normal: 4, aggressive: 3, very_aggressive: 2 });
     expect([0, 5, 10].map((place) => under(small, place))).toEqual([6, 5, 4]);
+    const smaller = plan([3, 2.5, 2, 1, 0.4], { very_aggressive: 2 });
+    expect([0, 10, 20, 25, 30, CLOSEST].map((place) => under(smaller, place))).toEqual([3, 3, 3, 2.5, 2, 0.4]);
+    const smallest = plan([1.5, 1, 0.5, 0.4], {});
+    expect([0, 10, 20, 30, CLOSEST].map((place) => under(smallest, place))).toEqual([1.5, 1.5, 1.5, 1.5, 0.4]);
+    expect(stepAt(smallest, 10).tier).toBeUndefined();
     const one = plan([6], { conservative: 6 });
     expect([0, 10, 25, CLOSEST].map((place) => under(one, place))).toEqual([6, 6, 6, 6]);
   });

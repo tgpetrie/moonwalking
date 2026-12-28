@@ -92,7 +92,8 @@ class Offer:
     price: Decimal
     # The order behind every step of the slider, furthest stop first.
     rungs: list[orders.Ticket]
-    # tier -> its place in ``rungs``
+    # tier -> its place in ``rungs``. Of a holding worth little more than Coinbase's
+    # minimum only stops closer than every tier may be left.
     tiers: dict[str, int]
 
 
@@ -176,8 +177,8 @@ def _offer(
         if not rungs or ticket != rungs[-1]:
             rungs.append(ticket)
         at[pair] = len(rungs) - 1
-    named = {tier: at[pair] for tier, pair in tiers.items() if pair in at}
-    if named:
+    if rungs:
+        named = {tier: at[pair] for tier, pair in tiers.items() if pair in at}
         return Offer(position.price, rungs, named), None
     if refusal.code == "size_too_small" and position.balance.locked > 0:
         # What is free is dust: the rest sits in other orders.

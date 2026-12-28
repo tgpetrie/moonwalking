@@ -433,6 +433,20 @@ def test_a_coin_without_a_stop_says_why(desk, change, code, words):
     assert coin["tiers"] == {}
 
 
+def test_a_holding_just_over_the_minimum_gets_the_stops_that_reach_it(desk):
+    # Worth $1.01. A sale at any of the four tiers would bring less than $1.
+    desk.hold("QNT", "0.0086", "117.87", QNT, base_increment="0.0001")
+    ready = plan(desk)
+    coin = ready["by"]["QNT"]
+    assert coin["skip"] is None and coin["tiers"] == {}
+    limits = [Decimal(rung.split()[1]) for rung in coin["rungs"]]
+    assert limits and all(limit * Decimal("0.0086") >= 1 for limit in limits)
+    body = {"plan_id": ready["plan_id"], "coins": [{"symbol": "QNT", "rung": 0}]}
+    assert desk.http.post(START, json=body).status_code == 202
+    placed = finished(desk)["by"]["QNT"]
+    assert (placed["status"], placed["limit_price"]) == ("placed", str(limits[0]))
+
+
 def test_a_stablecoin_needs_no_stop(desk):
     desk.hold("DAI", "500", "1")
     assert plan(desk)["by"]["DAI"]["skip"]["code"] == "stablecoin"

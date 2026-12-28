@@ -75,6 +75,13 @@ def test_one_dip_is_seen_from_the_eight_hours_before_it():
     assert back_pct == [None] * 20
 
 
+def test_a_dip_counts_however_deep_it_was():
+    bars = flat(300)
+    bars[150] = (40.0, 100.0, 100.0)
+    hit_pct, _back_pct = history.dip_shares(bars)
+    assert hit_pct == [round(8 / 268 * 100, 1)] * int(60 / history.STEP_PCT)
+
+
 @pytest.mark.parametrize("recovers, share", [(True, 100), (False, 0)])
 def test_price_coming_back_within_a_day_is_counted(recovers, share):
     bars = flat(200) + [(90.0, 100.0, 90.0)]

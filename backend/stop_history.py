@@ -18,7 +18,7 @@ HOUR = 3600
 WINDOW_H = 8
 REBOUND_H = 24
 STEP_PCT = 0.25
-STEPS = 100  # up to 25% under the price
+STEPS = 400  # up to 100% under the price, so no stop is ever further away
 # With less than a week behind it a share says little.
 MIN_HOURS = 7 * 24
 # One dip is seen from up to 8 hours in a row. Fewer hits than this are at most two
