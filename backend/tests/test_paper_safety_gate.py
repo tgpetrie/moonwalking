@@ -6,9 +6,10 @@ else, whether or not anything calls it yet. Building a Coinbase-shaped order
 payload locally (the paper ticket previews do this) is allowed; sending one is
 not. How ``coinbase_orders.py`` itself behaves is in test_coinbase_orders.py.
 
-``stop_sweep.py`` is the one module that may use the order module: it places many
-stops from one request of the owner. The tests below keep that request the only
-way in.
+Two modules may use the order module. ``stop_sweep.py`` places many stops from one
+request of the owner. ``moving_stops.py`` raises stops that already rest, from its
+own thread, and only the ones the owner switched on. The tests below keep those
+the only ways in.
 """
 
 import ast
@@ -30,11 +31,14 @@ WRITE_ENDPOINT = re.compile(
     r"|/withdrawals"
     r"|/transactions/send",
 )
-# The one module allowed to name order endpoints, and the only two it may name.
+# The one module allowed to name order endpoints, and the only ones it may name.
+# None of them cancels an order.
 ORDER_MODULE = REPO / "backend" / "coinbase_orders.py"
 ORDER_ENDPOINTS = {
     "/api/v3/brokerage/orders/preview",
     "/api/v3/brokerage/orders",
+    "/api/v3/brokerage/orders/edit_preview",
+    "/api/v3/brokerage/orders/edit",
 }
 WRITE_METHODS = {"post", "put", "patch", "delete", "request"}
 # The only non-GET request any module may send to a Coinbase host: the OAuth
@@ -141,7 +145,7 @@ def test_no_non_get_request_reaches_a_coinbase_host_except_oauth_sign_in():
     assert found == []
 
 
-def test_the_order_module_can_only_post_to_preview_and_create():
+def test_the_order_module_can_only_preview_create_and_edit():
     tree = _parse(ORDER_MODULE)
     named = {
         text
@@ -174,35 +178,22 @@ def _used_from(tree, name):
     }
 
 
-def test_paper_and_automation_code_never_imports_the_order_module():
-    # app.py registers the routes; portfolio_mode.py only mentions it in its docs.
-    assert _mentions("coinbase_orders") == {
-        "backend/app.py",
-        "backend/portfolio_mode.py",
-        "backend/stop_sweep.py",
-    }
-    app = _parse(REPO / "backend" / "app.py")
-    assert _used_from(app, "coinbase_orders") == {"orders_bp", "configure"}
-
-
-def test_nothing_but_the_owners_request_can_start_a_sweep():
-    # The order module only mentions it in its docs.
-    assert _mentions("stop_sweep") == {"backend/app.py", "backend/coinbase_orders.py"}
-    order_module = _parse(ORDER_MODULE)
-    assert not any(
-        "stop_sweep" in alias.name
-        for node in ast.walk(order_module)
+def _imports(tree):
+    return {
+        alias.name
+        for node in ast.walk(tree)
         if isinstance(node, (ast.Import, ast.ImportFrom))
         for alias in node.names
-    )
-    app = _parse(REPO / "backend" / "app.py")
-    assert _used_from(app, "stop_sweep") == {"stops_bp", "configure"}
+    }
 
-    sweep = _parse(REPO / "backend" / "stop_sweep.py")
-    functions = {n.name: n for n in sweep.body if isinstance(n, ast.FunctionDef)}
 
+def _functions(tree):
+    return {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+
+
+def _user_finder(functions):
     def users_of(name):
-        """The functions that name ``name``, themselves or on the order module."""
+        """The functions that name ``name``, themselves or on another module."""
         return {
             function
             for function, node in functions.items()
@@ -211,8 +202,58 @@ def test_nothing_but_the_owners_request_can_start_a_sweep():
             if getattr(part, "id", getattr(part, "attr", None)) == name
         }
 
+    return users_of
+
+
+def test_paper_and_automation_code_never_imports_the_order_module():
+    # app.py registers the routes; portfolio_mode.py only mentions it in its docs.
+    assert _mentions("coinbase_orders") == {
+        "backend/app.py",
+        "backend/portfolio_mode.py",
+        "backend/stop_sweep.py",
+        "backend/moving_stops.py",
+    }
+    app = _parse(REPO / "backend" / "app.py")
+    assert _used_from(app, "coinbase_orders") == {"orders_bp", "configure"}
+
+
+def test_the_order_module_never_starts_anything_by_itself():
+    # It only mentions the two in its docs.
+    assert not {"stop_sweep", "moving_stops"} & _imports(_parse(ORDER_MODULE))
+
+
+def test_only_the_order_module_itself_can_edit_an_order():
+    functions = _functions(_parse(ORDER_MODULE))
+    users_of = _user_finder(functions)
+    # Each edit endpoint has one sender, and each sender one way in.
+    assert users_of("EDIT_PATH") == {"_raise_stop"}
+    assert users_of("EDIT_PREVIEW_PATH") == {"_can_raise"}
+    assert users_of("_raise_stop") == {"raise_stop"}
+    assert users_of("_can_raise") == {"can_raise"}
+    # Both read the order again behind the owner, server and key checks, and a real
+    # edit also has to pass the rule that only lets a stop go up.
+    gates = [ast.unparse(node) for node in functions["_for_moving"].body]
+    assert gates[0] == "require_order_access(user)"
+    assert "require_trade_key(client)" in gates
+    assert users_of("_for_moving") == {"_raise_stop", "_can_raise"}
+    steps = functions["_raise_stop"].body
+    assert steps[0].value.func.id == "_for_moving"
+    assert ast.unparse(steps[2]).startswith("_require_raise(now, new, ")
+
+
+def test_nothing_but_the_owners_request_can_start_a_sweep():
+    assert _mentions("stop_sweep") == {"backend/app.py", "backend/coinbase_orders.py"}
+    app = _parse(REPO / "backend" / "app.py")
+    assert _used_from(app, "stop_sweep") == {"stops_bp", "configure"}
+
+    sweep = _parse(REPO / "backend" / "stop_sweep.py")
+    functions = _functions(sweep)
+    users_of = _user_finder(functions)
+
     # Orders are sent in one place, which only leads back to the start route.
     assert users_of("submit") == users_of("preview") == {"_place"}
+    assert users_of("begin") == {"_placed"}
+    assert users_of("_placed") == {"_place", "_look_up_lost"}
     assert users_of("_place") == {"_place_all"}
     assert users_of("_place_all") == {"_work"}
     assert users_of("_work") == {"_start"}
@@ -225,9 +266,54 @@ def test_nothing_but_the_owners_request_can_start_a_sweep():
     assert first.func.attr == "require_order_access"
     # The plan reads with the client that can only GET.
     assert users_of("CoinbaseAdvancedTradeClient") == {"_read_client"}
-    assert not {"send", "CoinbaseOrderClient", "_order_client"} & (
-        _used_from(sweep, "orders") | _used_from(sweep, "client")
-    )
+    used = _used_from(sweep, "orders") | _used_from(sweep, "client")
+    assert not (SENDERS | {"raise_stop", "can_raise"}) & used
+    # It can have a stop followed, and nothing more.
+    assert _used_from(sweep, "moving_stops") == {"begin", "enabled"}
+
+
+# What only the order module itself may touch.
+SENDERS = {"send", "CoinbaseOrderClient", "_order_client", "_raise_stop"}
+
+
+def test_a_stop_only_moves_from_the_thread_and_only_once_it_was_switched_on():
+    assert _mentions("moving_stops") == {
+        "backend/app.py",
+        "backend/coinbase_orders.py",
+        "backend/stop_sweep.py",
+    }
+    app = _parse(REPO / "backend" / "app.py")
+    assert _used_from(app, "moving_stops") == {
+        "moving_bp",
+        "configure",
+        "enabled",
+        "loop",
+    }
+
+    moving = _parse(REPO / "backend" / "moving_stops.py")
+    functions = _functions(moving)
+    users_of = _user_finder(functions)
+    # A move is sent in one place, which only leads back to the thread.
+    assert users_of("raise_stop") == {"_act"}
+    assert users_of("_act") == {"_look"}
+    assert users_of("_look") == {"tick"}
+    assert users_of("tick") == {"loop"}
+    assert users_of("loop") == set()
+    # Coinbase is asked, without changing anything, when one is switched on.
+    assert users_of("can_raise") == {"_act", "_switch_on"}
+    # A stop is followed only from the owner's request, or their own new order.
+    assert users_of("begin") == {"_switch_on"}
+    assert users_of("_switch_on") == {"switch_on"}
+    route = functions["switch_on"].decorator_list[0]
+    assert route.args[0].value == "/api/portfolio/stops/moving/on"
+    assert [m.value for k in route.keywords for m in k.value.elts] == ["POST"]
+    # It can place no order, and reads with the client that can only GET.
+    assert users_of("CoinbaseAdvancedTradeClient") == {"_read_client"}
+    used = _used_from(moving, "orders") | _used_from(moving, "client")
+    assert not (SENDERS | {"submit", "preview", "shape_stop"}) & used
+    # Practice returns before the only line that sends a move.
+    act = ast.unparse(functions["_act"])
+    assert act.index("if not follow.live:") < act.index("orders.raise_stop(")
 
 
 def _class(tree, name):

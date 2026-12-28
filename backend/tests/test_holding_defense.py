@@ -427,7 +427,53 @@ def test_tiers_never_cross_and_always_rest_under_spot():
                             assert levels == sorted(levels)
                             assert 0 < levels[0] and levels[-1] < spot
                             assert all(0 < low < high for high, low in found.values())
+                            rungs = defense.stop_ladder(entry, spot, found)
+                            assert set(found.values()) <= set(rungs)
+                            assert rungs == sorted(set(rungs)) and len(rungs) <= 45
+                            assert rungs[0][0] == levels[0] and rungs[-1][0] < spot
+                            assert all(0 < low < high for high, low in rungs)
     assert offered > 3000
+
+
+@pytest.mark.parametrize(
+    "stop, step",
+    [
+        (118.65, None),
+        (118.65, "0.01"),
+        (118.65, "0.5"),
+        (118.65, "5"),
+        (113.4, "0.01"),
+        (113.4, "0.1"),
+    ],
+)
+def test_the_ladder_runs_from_the_widest_tier_to_the_closest_stop(stop, step):
+    entry = {**QNT, "active_stop": stop, "price_increment": step}
+    tiers = defense.tier_stops(entry, 117.87)
+    ladder = defense.stop_ladder(entry, 117.87, tiers)
+    levels = [level for level, _ in ladder]
+    assert levels == sorted(set(levels)) and len(levels) <= 45
+    assert set(tiers.values()) <= set(ladder)
+    assert levels[0] == tiers["conservative"][0]
+    # The closest a stop may start: 0.4% under the price, or one price step.
+    # Without a price step a level has six digits.
+    tick = float(step or 0.001)
+    least = max(tick, 117.87 * 0.004)
+    assert 117.87 - least - tick < levels[-1] <= 117.87 - least
+    # Even steps, so the slider moves at one speed.
+    gaps = [b - a for a, b in zip(levels, levels[1:])]
+    assert max(gaps, default=0) < (117.87 - least - levels[0]) / 40 + tick * 1.01
+    assert all(0 < limit < level for level, limit in ladder)
+
+
+def test_a_ladder_with_nowhere_to_go_is_one_stop():
+    # No volatility on file, and closer already than any new stop may start.
+    entry = {**QNT, "active_stop": 117.8, "hourly_atr": None, "atr_48h": None}
+    tiers = defense.tier_stops(entry, 117.87)
+    assert defense.stop_ladder(entry, 117.87, tiers) == [(117.8, 117.32)]
+    # A price step so coarse that one level is left.
+    entry = {**QNT, "active_stop": 118.65, "price_increment": "50"}
+    tiers = defense.tier_stops(entry, 117.87)
+    assert [stop for stop, _ in defense.stop_ladder(entry, 117.87, tiers)] == [50.0]
 
 
 # --- a size that changed since the last brief -------------------------------

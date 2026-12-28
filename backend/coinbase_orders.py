@@ -1,8 +1,8 @@
 """Owner-gated Coinbase sell orders: venue preview, then explicit submit.
 
 This is the only module that may send an order to Coinbase, and
-``CoinbaseOrderClient`` may POST to exactly the two paths in ORDER_PATHS.
-``test_paper_safety_gate.py`` enforces both.
+``CoinbaseOrderClient`` may POST to exactly the paths in ORDER_PATHS, none of
+which cancels an order. ``test_paper_safety_gate.py`` enforces both.
 
 Every order must pass all of these, on preview and again on submit:
 
@@ -22,6 +22,10 @@ order for the same coin can be previewed or sent.
 
 ``stop_sweep.py`` puts stops on many coins with ``survey``, ``shape_stop``,
 ``preview`` and ``submit``. Each of its orders passes every check above.
+
+``moving_stops.py`` moves resting stops up with ``raise_stop``. That changes an
+order in place, passes the same gates each time, and can do nothing but raise
+the prices of one plain sell stop.
 """
 
 from __future__ import annotations
@@ -41,16 +45,18 @@ import re
 import secrets
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 import uuid
 
 import requests
 from flask import Blueprint, jsonify, request
 
 try:
+    import holding_defense
     import portfolio_mode as portfolio
     from watchlist import get_authenticated_user
 except ImportError:  # package-style imports used by pytest from the repo root
+    from backend import holding_defense
     from backend import portfolio_mode as portfolio
     from backend.watchlist import get_authenticated_user
 
@@ -60,7 +66,10 @@ log = logging.getLogger(__name__)
 
 PREVIEW_PATH = "/api/v3/brokerage/orders/preview"
 SUBMIT_PATH = "/api/v3/brokerage/orders"
-ORDER_PATHS = frozenset({PREVIEW_PATH, SUBMIT_PATH})
+# The first only says whether Coinbase would make the change.
+EDIT_PREVIEW_PATH = "/api/v3/brokerage/orders/edit_preview"
+EDIT_PATH = "/api/v3/brokerage/orders/edit"
+ORDER_PATHS = frozenset({PREVIEW_PATH, SUBMIT_PATH, EDIT_PREVIEW_PATH, EDIT_PATH})
 
 PREVIEW_TTL_SECONDS = 30.0
 # A finished submit is remembered so a repeated click gets the same answer.
@@ -87,6 +96,18 @@ RECONCILE_GRACE_SECONDS = 60.0
 DEFINITE_REFUSALS = frozenset({400, 401, 403, 404, 422, 429})
 DUPLICATE_ORDER_ID = "DUPLICATE_CLIENT_ORDER_ID"
 UNKNOWN_OUTCOME = "order_outcome_unknown"
+# Nothing can be sent until the owner has put one of these right.
+FATAL = frozenset(
+    {
+        "live_orders_disabled",
+        "orders_owner_only",
+        "trade_permission_missing",
+        "unsafe_coinbase_permissions",
+        "coinbase_key_error",
+        "coinbase_not_configured",
+        "coinbase_auth_dependency_missing",
+    }
+)
 INTENTS = {"trim": "limit_limit_gtc", "protect": "stop_limit_stop_limit_gtc"}
 
 
@@ -107,7 +128,7 @@ class CoinbaseOrderClient(portfolio.CoinbaseAdvancedTradeClient):
 
     def send(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         if path not in ORDER_PATHS:
-            raise ValueError("this client may only preview and submit orders")
+            raise ValueError("this client may only preview, submit and edit orders")
         try:
             token = self._jwt("POST", path)
         except Exception as exc:
@@ -238,6 +259,16 @@ def require_order_access(user: dict[str, Any]) -> None:
         raise OrderError(
             "orders_owner_only", "Orders are private to the account owner.", 403
         )
+
+
+def placing(user: dict[str, Any], client) -> dict[str, Any]:
+    """Whether an order could be sent now, and if not, what is missing."""
+    try:
+        require_order_access(user)
+        require_trade_key(client)
+    except OrderError as error:
+        return {"allowed": False, "code": error.code, "error": str(error)}
+    return {"allowed": True}
 
 
 def require_trade_key(client) -> None:
@@ -483,10 +514,12 @@ def _pick_book(
     raise _market_unavailable(symbol, books)
 
 
-def _require_open_book(client, symbol: str, product_id: str) -> None:
-    reason = _closed_because(client.list_products([product_id]).get(product_id))
+def _require_open_book(client, symbol: str, product_id: str) -> dict[str, Any]:
+    product = client.list_products([product_id]).get(product_id)
+    reason = _closed_because(product)
     if reason is not None:
         raise _market_unavailable(symbol, {product_id: reason})
+    return product
 
 
 # --- what is free to sell ---------------------------------------------------
@@ -496,6 +529,10 @@ def _open_sells(client, symbol: str) -> tuple[list[dict[str, Any]], bool]:
     """This coin's resting spot sells, and whether all of them are known."""
     sells, known = _all_open_sells(client)
     return sells.get(symbol, []), known
+
+
+def _triggered(order: dict[str, Any]) -> bool:
+    return str(order.get("trigger_status") or "").upper() == "STOP_TRIGGERED"
 
 
 def _all_open_sells(client) -> tuple[dict[str, list[dict[str, Any]]], bool]:
@@ -532,8 +569,8 @@ def _all_open_sells(client) -> tuple[dict[str, list[dict[str, Any]]], bool]:
                 not in str(
                     portfolio._order_value(order, ("stop_direction",)) or ""
                 ).upper(),
-                "triggered": str(order.get("trigger_status") or "").upper()
-                == "STOP_TRIGGERED",
+                "triggered": _triggered(order),
+                "movable": _as_stop(order) is not None,
             }
         )
     return sells, page.complete
@@ -1362,6 +1399,7 @@ class Position:
     product: dict[str, Any] | None = None
     # Coinbase's best bid, and the app's live price (None when it carries none).
     bid: Decimal | None = None
+    ask: Decimal | None = None
     spot: Decimal | None = None
     problem: OrderError | None = None
 
@@ -1423,10 +1461,10 @@ def _priced(position: Position, books: dict[str, dict[str, Any]]) -> Position:
         return position
     try:
         spot = _require_app_price(position.symbol, position.product_id)
-        bid, _ask = _read_quote(books, position.product_id)
+        bid, ask = _read_quote(books, position.product_id)
     except OrderError as error:
         return replace(position, problem=error)
-    return replace(position, bid=bid, spot=spot)
+    return replace(position, bid=bid, ask=ask, spot=spot)
 
 
 def shape_stop(position: Position, stop: Decimal, limit: Decimal) -> Ticket:
@@ -1437,6 +1475,351 @@ def shape_stop(position: Position, stop: Decimal, limit: Decimal) -> Ticket:
     size = position.balance.free
     ticket = Ticket(position.symbol, "protect", size, limit, stop, position.product_id)
     return _snap_ticket(ticket, position.product, position.bid, position.spot)
+
+
+# --- moving a resting stop up -----------------------------------------------
+# For moving_stops.py. Coinbase changes the order in place, so the coins are
+# never without their stop, and a refused change leaves the old one resting.
+# Nothing here can lower a stop, change how much it sells, or cancel it.
+
+# With these Coinbase will not move the stop later either.
+UNMOVABLE = frozenset(
+    {
+        "ONLY_LIMIT_ORDER_EDITS_SUPPORTED",
+        "ORDER_EDIT_ORDER_TYPE_NOT_SUPPORTED",
+        "FIELD_STOPPRICE_NOT_SUPPORTED",
+        "PORTFOLIO_NOT_ALLOWED_FOR_EDITS",
+        "EXCEEDED_MAX_ALLOWED_EDIT_REQUEST_COUNT",  # MOVE_LIMIT
+    }
+)
+MOVE_LIMIT = "EXCEEDED_MAX_ALLOWED_EDIT_REQUEST_COUNT"
+SAME_EDIT = "EDIT_REQUEST_EQUAL_TO_ORIGINAL_REQUEST"
+# An order that no longer rests, by Coinbase's status.
+GONE = {
+    "FILLED": ("stop_sold", "This stop was hit and has sold."),
+    "CANCELLED": ("stop_cancelled", "This stop was cancelled on Coinbase."),
+    "EXPIRED": ("stop_cancelled", "This stop has expired on Coinbase."),
+    "FAILED": ("stop_cancelled", "Coinbase dropped this stop."),
+}
+
+
+class Terms(NamedTuple):
+    """What one of these orders says: sell ``size`` once price is at ``stop``, for
+    no less than ``limit``."""
+
+    size: Decimal
+    stop: Decimal
+    limit: Decimal
+
+
+@dataclass(frozen=True)
+class RestingStop:
+    """A plain stop-limit sell as it rests on Coinbase."""
+
+    order_id: str
+    symbol: str
+    product_id: str
+    terms: Terms
+    # (size, limit) of its newest edit. Coinbase lists edits beside the order,
+    # without their stop, and may go on showing the order's first terms.
+    edited: tuple[Decimal, Decimal] | None = None
+    # Coinbase shows these very terms, so nothing above was needed.
+    exact: bool = True
+
+
+def _newest_edit(order: dict[str, Any]) -> tuple[Decimal, Decimal] | None:
+    edits = [e for e in order.get("edit_history") or [] if isinstance(e, dict)]
+    edits.sort(key=lambda e: str(e.get("replace_accept_timestamp") or ""))
+    edits.append(order.get("current_pending_replace"))
+    for edit in reversed(edits):
+        size, limit = (
+            _positive(edit.get(key)) if isinstance(edit, dict) else None
+            for key in ("size", "price")
+        )
+        if size is not None and limit is not None:
+            return size, limit
+    return None
+
+
+def _as_stop(order: dict[str, Any]) -> RestingStop | None:
+    """``order`` when it is a stop this app can move: a stop-limit sell under the
+    price, good till cancelled, that price has not reached."""
+    configuration = order.get("order_configuration")
+    terms = (
+        configuration.get(INTENTS["protect"])
+        if isinstance(configuration, dict)
+        else None
+    )
+    product_id = str(order.get("product_id") or "").upper()
+    symbol = product_id.partition("-")[0]
+    if (
+        not isinstance(terms, dict)
+        or product_id not in _book_ids(symbol)
+        or str(order.get("side") or "").upper() != "SELL"
+        or "STOP_DOWN" not in str(terms.get("stop_direction") or "").upper()
+        or _triggered(order)
+        or _positive(order.get("filled_size"))
+        or order.get("pending_cancel")
+    ):
+        return None
+    size, stop, limit = (
+        _positive(terms.get(key)) for key in ("base_size", "stop_price", "limit_price")
+    )
+    if size is None or stop is None or limit is None:
+        return None
+    order_id, terms = str(order.get("order_id") or ""), Terms(size, stop, limit)
+    return RestingStop(order_id, symbol, product_id, terms, _newest_edit(order))
+
+
+def read_stop(client, order_id: str, known: list[Terms] | None = None) -> RestingStop:
+    """One stop as Coinbase has it now. Raises when it no longer rests there, is
+    not one that can be moved, or was changed by someone else: ``known`` are the
+    terms the caller has seen or put on it, the newest last."""
+    if not re.fullmatch(r"[A-Za-z0-9-]{1,64}", str(order_id or "")):
+        raise OrderError("invalid_request", "Choose one of your stops.", 400)
+    order = client.get(f"/api/v3/brokerage/orders/historical/{order_id}").get("order")
+    if not isinstance(order, dict) or order.get("order_id") != order_id:
+        raise OrderError(
+            "coinbase_unavailable", "Coinbase did not show this stop.", 503
+        )
+    status = str(order.get("status") or "").upper()
+    if status in GONE:
+        raise OrderError(*GONE[status], 409)
+    if _triggered(order) or _positive(order.get("filled_size")):
+        raise OrderError(
+            "stop_reached", "Price has reached this stop, so it is selling now.", 409
+        )
+    if status != "OPEN" or order.get("pending_cancel"):
+        raise OrderError(
+            "stop_busy", "Coinbase is still working on this stop. Try again soon.", 409
+        )
+    found = _as_stop(order)
+    if found is None:
+        raise OrderError(
+            "stop_not_movable",
+            "Only a plain stop-limit sell that stays open until it is cancelled can "
+            "move up.",
+            409,
+        )
+    shown = found.terms
+    newest = found.edited or (shown.size, shown.limit)
+    for terms in [shown] if known is None else reversed(known):
+        if newest != (terms.size, terms.limit):
+            continue
+        # An edited order may still show its first, lower stop. One above ours was
+        # put there by someone else.
+        if shown == terms or (found.edited and shown.stop < terms.stop):
+            return replace(found, terms=terms, exact=shown == terms)
+    raise OrderError(
+        "stop_changed",
+        (
+            "This stop was changed on Coinbase."
+            if known
+            else "This stop was changed before, and Coinbase does not show its new price."
+        ),
+        409,
+    )
+
+
+def look_at(client, resting: RestingStop) -> Position:
+    """The live market a resting stop is in."""
+    product = _require_open_book(client, resting.symbol, resting.product_id)
+    spot = _require_app_price(resting.symbol, resting.product_id)
+    bid, ask = _venue_quote(client, resting.product_id)
+    if _price_tick(product) is None:
+        raise OrderError(
+            "market_unavailable", "Coinbase did not return order increments.", 503
+        )
+    held = Balance(Decimal("0"), resting.terms.size, [], True)
+    return Position(resting.symbol, held, resting.product_id, product, bid, ask, spot)
+
+
+def has_room(market: Position, stop: Decimal) -> bool:
+    """No stop starts, or moves, closer to the price than this app's own rule."""
+    room = holding_defense.closest_gap(market.price, market.price_tick)
+    return market.price - stop >= room
+
+
+def plan_raise(now: Terms, market: Position, target: Decimal) -> Terms:
+    """The terms of a stop that should rest at ``target``, in Coinbase's price
+    steps. Raises when the stop has to stay where it is."""
+    tick = market.price_tick
+    stop = _snap(target, tick, ROUND_FLOOR)
+    if stop <= now.stop:
+        raise _high_enough()
+    limit = Decimal(
+        str(holding_defense.stop_limit(stop, market.volume_24h_usd, _text(tick)))
+    )
+    limit = _snap(min(limit, stop - MIN_STOP_LIMIT_TICKS * tick), tick, ROUND_FLOOR)
+    # Less volume asks for a lower limit, but what the owner keeps never shrinks.
+    new = Terms(now.size, stop, max(limit, now.limit))
+    _require_raise(now, new, market)
+    return new
+
+
+def _high_enough() -> OrderError:
+    return OrderError("stop_high_enough", "This stop is already that high.", 409)
+
+
+def _require_raise(now: Terms, new: Terms, market: Position) -> None:
+    tick = market.price_tick
+    if new.size != now.size:
+        raise ValueError("a move never changes how much a stop sells")
+    if new.stop <= now.stop or new.limit < now.limit:
+        raise _high_enough()
+    room = new.stop - new.limit
+    if new.stop % tick or new.limit % tick or room < MIN_STOP_LIMIT_TICKS * tick:
+        raise OrderError(
+            "numbers_changed", "Coinbase's price steps for this coin changed.", 409
+        )
+    if not has_room(market, new.stop):
+        raise OrderError(
+            "price_too_near",
+            f"Price is ${_text(market.price)}, too close to a stop at "
+            f"${_text(new.stop)}.",
+            409,
+        )
+
+
+def raise_stop(
+    user: dict[str, Any], order_id: str, known: list[Terms], new: Terms
+) -> tuple[dict[str, Any], int]:
+    """Move one resting stop up to exactly these numbers. Safe to repeat: the same
+    change on the same order ends in the same place."""
+    return answer_for(lambda: _raise_stop(user, order_id, known, new))
+
+
+def can_raise(
+    user: dict[str, Any], order_id: str, known: list[Terms]
+) -> tuple[dict[str, Any], int]:
+    """Whether Coinbase would move this stop, asked for one price step up. Changes
+    nothing."""
+    return answer_for(lambda: _can_raise(user, order_id, known))
+
+
+def _edit_body(order_id: str, terms: Terms) -> dict[str, str]:
+    return {
+        "order_id": order_id,
+        "price": _text(terms.limit),
+        "size": _text(terms.size),
+        "stop_price": _text(terms.stop),
+    }
+
+
+def _edit_refusals(answer: dict[str, Any]) -> list[str]:
+    """Why Coinbase would not make the change. Empty when it says nothing."""
+    if answer.get("success") is True:
+        return []
+    parts = [*(answer.get("errors") or []), answer.get("error_response")]
+    found = [
+        str(reason)
+        for part in parts
+        if isinstance(part, dict)
+        for key, reason in part.items()
+        if key.endswith("failure_reason") and reason
+    ]
+    named = [reason for reason in found if not reason.startswith("UNKNOWN")]
+    if answer.get("success") is False or found:
+        return named or ["UNKNOWN_EDIT_FAILURE_REASON"]
+    return []
+
+
+def _move_refused(reasons: list[str]) -> OrderError:
+    if MOVE_LIMIT in reasons:
+        return OrderError(
+            "stop_not_movable",
+            "Coinbase allows no more changes to this order.",
+            409,
+            errors=reasons,
+        )
+    if UNMOVABLE & set(reasons):
+        return OrderError(
+            "stop_not_movable",
+            "Coinbase does not let this stop be moved.",
+            409,
+            errors=reasons,
+        )
+    return OrderError(
+        "move_refused", "Coinbase would not move this stop.", 409, errors=reasons
+    )
+
+
+def _for_moving(user: dict[str, Any], order_id: str, known) -> tuple[Any, RestingStop]:
+    require_order_access(user)
+    client = _order_client()
+    require_trade_key(client)
+    return client, read_stop(client, order_id, known)
+
+
+def _can_raise(user, order_id, known) -> tuple[dict[str, Any], int]:
+    client, resting = _for_moving(user, order_id, known)
+    tick, now = look_at(client, resting).price_tick, resting.terms
+    step_up = Terms(now.size, now.stop + tick, now.limit + tick)
+    try:
+        body = _edit_body(order_id, step_up)
+        reasons = _edit_refusals(client.send(EDIT_PREVIEW_PATH, body))
+    except OrderOutcomeUnknown as exc:
+        raise OrderError(
+            "coinbase_unavailable", "Coinbase could not check this stop.", 503
+        ) from exc
+    if reasons:
+        raise _move_refused(reasons)
+    return {"status": "movable", "order_id": order_id}, 200
+
+
+def _raise_stop(user, order_id, known, new) -> tuple[dict[str, Any], int]:
+    client, resting = _for_moving(user, order_id, known)
+    now = resting.terms
+    _require_raise(now, new, look_at(client, resting))
+    trail = (
+        f"{resting.product_id} order_id={order_id} size={_text(now.size)} "
+        f"stop={_text(now.stop)}->{_text(new.stop)} "
+        f"limit={_text(now.limit)}->{_text(new.limit)}"
+    )
+    log.info("[Orders] moving stop %s", trail)
+    reasons: list[str] = []
+    lost: Exception | None = None
+    try:
+        answer = client.send(EDIT_PATH, _edit_body(order_id, new))
+        reasons = _edit_refusals(answer)
+        if not reasons and answer.get("success") is not True:
+            lost = OrderOutcomeUnknown("no clear answer")
+    except OrderOutcomeUnknown as exc:
+        lost = exc
+    if reasons and SAME_EDIT not in reasons:
+        log.warning("[Orders] stop not moved (%s) %s", ", ".join(reasons), trail)
+        raise _move_refused(reasons)
+    shown = _shows(client, order_id, new)
+    if lost is not None and not shown:
+        log.warning("[Orders] move not confirmed (%s) %s", lost, trail)
+        raise OrderError(
+            UNKNOWN_OUTCOME,
+            f"Coinbase did not confirm the move, so this stop is at "
+            f"${_text(now.stop)} or ${_text(new.stop)}.",
+            502,
+        ) from lost
+    log.info("[Orders] stop moved confirmed=%s %s", shown, trail)
+    _bust_caches(user["id"])
+    return {
+        "status": "moved",
+        # False: Coinbase took the change, but does not show it yet.
+        "confirmed": shown or bool(reasons),
+        "order_id": order_id,
+        "stop_price": _text(new.stop),
+        "limit_price": _text(new.limit),
+    }, 200
+
+
+def _shows(client, order_id: str, terms: Terms) -> bool:
+    """Whether Coinbase shows the stop with these terms. Never raises."""
+    for wait in RECONCILE_WAITS:
+        time.sleep(wait)
+        try:
+            read_stop(client, order_id, [terms])
+            return True
+        except (OrderError, portfolio.PortfolioModeError):
+            continue
+    return False
 
 
 # --- routes -----------------------------------------------------------------
@@ -1456,6 +1839,17 @@ def json_body() -> dict[str, Any]:
     if not isinstance(data, dict):
         raise OrderError("invalid_request", "A JSON object is required.", 400)
     return data
+
+
+def for_owner(step, *, with_body: bool = True):
+    """A route for the portfolio's owner. ``step`` checks what else it needs."""
+
+    def handle():
+        user = signed_in_user()
+        require_portfolio_owner(user)
+        return step(user, json_body()) if with_body else step(user)
+
+    return private_json(*answer_for(handle))
 
 
 def _owner_request() -> tuple[dict[str, Any], dict[str, Any]]:

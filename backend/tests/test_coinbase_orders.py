@@ -48,6 +48,7 @@ class Coinbase:
         self.symbol = "BTC"
         self.balance, self.held = "2", "0"
         self.open_orders = []
+        self.closed_orders = []  # filled or cancelled: only a direct look finds them
         self.venue_preview = {
             "errs": [],
             "warning": [],
@@ -56,6 +57,9 @@ class Coinbase:
             "slippage": "0",
         }
         self.submit_answers = []
+        self.edit_answers = []
+        self.edit_preview = {"errors": []}
+        self.fees = {"fee_tier": {"taker_fee_rate": "0.006", "maker_fee_rate": "0.004"}}
         self.gets, self.posts = [], []
 
     @staticmethod
@@ -72,9 +76,20 @@ class Coinbase:
             **changes,
         }
 
+    def sent(self, path):
+        return [body for posted, body in self.posts if posted == path]
+
     @property
     def submits(self):
-        return [body for path, body in self.posts if path == orders.SUBMIT_PATH]
+        return self.sent(orders.SUBMIT_PATH)
+
+    @property
+    def edits(self):
+        """(stop, limit, size) of every change asked for."""
+        return [
+            (body["stop_price"], body["price"], body["size"])
+            for body in self.sent(orders.EDIT_PATH)
+        ]
 
     def get(self, url, params=None, headers=None, timeout=None):
         path = url.removeprefix(portfolio_mode.COINBASE_BASE_URL)
@@ -82,6 +97,8 @@ class Coinbase:
         params = params or {}
         if path.endswith("/key_permissions"):
             return Response(self.permissions)
+        if path.endswith("/transaction_summary"):
+            return self.answer([self.fees], None, Response)
         if path.endswith("/accounts"):
             account = {
                 "uuid": "a",
@@ -110,7 +127,16 @@ class Coinbase:
             return Response({"orders": self.open_orders, "has_next": False})
         if path.endswith("/historical/fills"):
             return Response({"fills": []})
+        if "/orders/historical/" in path:
+            order = self.order(path.rsplit("/", 1)[-1])
+            return Response({"order": order} if order else {}, 200 if order else 404)
         raise AssertionError(path)
+
+    def order(self, order_id):
+        for order in self.open_orders + self.closed_orders:
+            if order["order_id"] == order_id:
+                return order
+        return None
 
     def post(self, url, json=None, headers=None, timeout=None, allow_redirects=True):
         path = url.removeprefix(portfolio_mode.COINBASE_BASE_URL)
@@ -118,13 +144,32 @@ class Coinbase:
         assert allow_redirects is False
         if path == orders.PREVIEW_PATH:
             return Response(self.venue_preview)
+        if path == orders.EDIT_PREVIEW_PATH:
+            return self.answer([self.edit_preview], json, Response)
+        if path == orders.EDIT_PATH:
+            return self.answer(self.edit_answers, json, self.edit)
         assert path == orders.SUBMIT_PATH
-        answer = self.submit_answers.pop(0) if self.submit_answers else None
+        return self.answer(self.submit_answers, json, self.place)
+
+    @staticmethod
+    def answer(waiting, body, usual):
+        """The next answer in line, or the usual one."""
+        answer = waiting.pop(0) if waiting else None
         if callable(answer):
-            answer = answer(json)
+            answer = answer(body)
         if isinstance(answer, Exception):
             raise answer
-        return answer if answer is not None else self.place(json)
+        if isinstance(answer, dict):
+            answer = Response(answer)
+        return answer if answer is not None else usual(body)
+
+    def edit(self, body):
+        """Change a resting stop in place, as Coinbase does."""
+        terms = self.order(body["order_id"])["order_configuration"]
+        terms["stop_limit_stop_limit_gtc"].update(
+            stop_price=body["stop_price"], limit_price=body["price"]
+        )
+        return Response({"success": True, "errors": []})
 
     def place(self, body):
         """Accept an order. A repeated client_order_id returns the first one."""
