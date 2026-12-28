@@ -76,6 +76,9 @@ cannot place anything.
   says so. It locks Confirm if the price reaches the previewed stop.
 - **Book:** without `product_id`, the order uses the book the coin's open
   sells already rest on, then `-USD`, then `-USDC`.
+- **Quiet coins:** a Coinbase quote carries the time its book last changed. One
+  older than a minute is used, up to 30 minutes, only when BTC-USD in the same
+  answer changed within the last minute.
 - **Locked coins:** `balance` splits the holding into free and locked, with
   each open sell order. Asking for more than the free part is `balance_locked`.
 - **Lost answers:** if Coinbase does not answer a submit, the backend looks for

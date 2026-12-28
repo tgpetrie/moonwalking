@@ -1,6 +1,7 @@
 """Stops on many coins in one go. Every Coinbase answer here is a local fake,
 and every run uses the real background thread."""
 
+from datetime import timedelta
 from decimal import Decimal
 import threading
 import time
@@ -59,6 +60,7 @@ class Account(Coinbase):
         super().__init__()
         self.coins, self.listed, self.entries = {}, {}, {}
         self.total_usd, self.stale = 50_000, False
+        self.quiet = {}  # seconds since a book last changed, by coin
 
     def hold(self, symbol, free, bid, entry=None, *, held="0", **product):
         self.coins[symbol] = {"free": free, "held": held}
@@ -106,18 +108,22 @@ class Account(Coinbase):
             return Response({"accounts": accounts, "has_next": False})
         if path.endswith("/best_bid_ask"):
             self.gets.append(path)
-            stamp = self.quote_time().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-            books = [
-                {
-                    "product_id": product_id,
-                    "bids": [{"price": self.coins[product_id.split("-")[0]]["bid"]}],
-                    "asks": [{"price": self.coins[product_id.split("-")[0]]["bid"]}],
-                    "time": stamp,
-                }
-                for product_id in params["product_ids"]
-            ]
-            return Response({"pricebooks": books})
+            return Response(
+                {"pricebooks": [self.book(i) for i in params["product_ids"]]}
+            )
         return super().get(url, params=params, headers=headers, timeout=timeout)
+
+    def book(self, product_id):
+        """A quote carries the time its book last changed, as on Coinbase."""
+        symbol = product_id.split("-")[0]
+        coin = {"bid": "64000", **self.coins.get(symbol, {})}
+        changed = self.quote_time() - timedelta(seconds=self.quiet.get(symbol, 0))
+        return {
+            "product_id": product_id,
+            "bids": [{"price": coin["bid"]}],
+            "asks": [{"price": coin["bid"]}],
+            "time": changed.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        }
 
     def lock(self, product_id, size):
         coin = self.coins[product_id.split("-")[0]]
@@ -396,6 +402,29 @@ def test_a_stop_right_under_the_price_is_marked(desk):
         "aggressive": True,
         "very_aggressive": True,
     }
+
+
+def test_a_coin_nobody_traded_for_minutes_still_gets_its_stop(desk):
+    desk.quiet["AURORA"] = 25 * 60
+    ready = plan(desk)
+    assert ready["by"]["AURORA"]["skip"] is None
+    run = sweep(desk, AURORA="normal")
+    assert results(run) == {"AURORA": ("placed", None)}
+
+
+@pytest.mark.parametrize(
+    "quiet, stale",
+    [
+        ({"AURORA": 31 * 60}, {"AURORA"}),
+        # Nothing in the answer is fresh, so it may be an old one.
+        ({"AURORA": 90, "BTC": 61}, {"AURORA"}),
+        ({"AURORA": 90, "QNT": 90, "SOL": 59, "BTC": 90}, {"AURORA", "QNT"}),
+    ],
+)
+def test_a_quote_that_may_be_old_is_never_used(desk, quiet, stale):
+    desk.quiet = quiet
+    skipped = {c["symbol"]: c["skip"]["code"] for c in plan(desk)["coins"] if c["skip"]}
+    assert skipped == dict.fromkeys(stale, "stale_price")
 
 
 def test_a_plan_without_levels_fails_as_a_whole(desk, monkeypatch):

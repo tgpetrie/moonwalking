@@ -66,6 +66,11 @@ PREVIEW_TTL_SECONDS = 30.0
 # A finished submit is remembered so a repeated click gets the same answer.
 RESULT_RETENTION_SECONDS = 600.0
 MAX_QUOTE_AGE_SECONDS = 60.0
+# A quote carries the time its book last changed. On a quiet coin that is often
+# minutes ago, and the quote is still the current one if this book, which changes
+# many times a second, is fresh in the same answer.
+CLOCK_BOOK = "BTC-USD"
+MAX_QUIET_QUOTE_AGE_SECONDS = 1800.0
 MAX_CLOCK_SKEW_SECONDS = 5.0
 WIDE_SPREAD_PCT = Decimal("1")
 # A stop's limit rests at least this many price ticks under its trigger, so
@@ -369,16 +374,30 @@ def _timestamp(value: Any) -> float | None:
     return stamp.timestamp()
 
 
+def _changed_within(book: dict[str, Any] | None, seconds: float) -> bool:
+    stamp = _timestamp((book or {}).get("time"))
+    return (
+        stamp is not None and -MAX_CLOCK_SKEW_SECONDS <= time.time() - stamp <= seconds
+    )
+
+
 def _pricebooks(client, product_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Each book's best bid and ask. ``live`` is True when the answer itself is
+    known to be a current one."""
     found = {}
-    for start in range(0, len(product_ids), 50):
+    for start in range(0, len(product_ids), 49):
+        asked = [*product_ids[start : start + 49], CLOCK_BOOK]
         payload = client.get(
             "/api/v3/brokerage/best_bid_ask",
-            params={"product_ids": product_ids[start : start + 50]},
+            params={"product_ids": list(dict.fromkeys(asked))},
         )
-        for book in payload.get("pricebooks") or []:
-            if isinstance(book, dict):
-                found[book.get("product_id")] = book
+        books = {
+            book.get("product_id"): book
+            for book in payload.get("pricebooks") or []
+            if isinstance(book, dict)
+        }
+        live = _changed_within(books.get(CLOCK_BOOK), MAX_QUOTE_AGE_SECONDS)
+        found.update({key: {**book, "live": live} for key, book in books.items()})
     return found
 
 
@@ -395,15 +414,8 @@ def _read_quote(
         ask = _positive(book["asks"][0]["price"])
     except (KeyError, IndexError, TypeError):
         bid = ask = None
-    stamp = _timestamp(book.get("time"))
-    age = None if stamp is None else time.time() - stamp
-    if (
-        bid is None
-        or ask is None
-        or bid > ask
-        or age is None
-        or not -MAX_CLOCK_SKEW_SECONDS <= age <= MAX_QUOTE_AGE_SECONDS
-    ):
+    oldest = MAX_QUIET_QUOTE_AGE_SECONDS if book.get("live") else MAX_QUOTE_AGE_SECONDS
+    if bid is None or ask is None or bid > ask or not _changed_within(book, oldest):
         raise _stale(f"Coinbase has no fresh {product_id} quote. Try again shortly.")
     return bid, ask
 
