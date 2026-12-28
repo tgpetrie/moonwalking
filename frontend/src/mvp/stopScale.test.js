@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { backShare, evenFrom, feeOf, hitShare, kept, mostFrom, placeOf, riskLine, roundTrip, stepAt, tooClose, withSteps, worth } from "./stopScale.js";
+import { backShare, buyBack, evenFrom, feeOf, hitShare, kept, mostFrom, placeOf, riskLine, roundTrip, stepAt, tooClose, withSteps, worth } from "./stopScale.js";
 import { CLOSEST } from "./stopTiers.js";
 
 // Price 100. Conservative 8% under, Normal 4, Aggressive 3, Very aggressive 2,
@@ -92,6 +92,13 @@ describe("money", () => {
     expect(worth(coin)).toBe(1000);
     // 10 coins at the 95.62 limit, less 0.6%.
     expect(kept(coin, stepAt(coin, 10), FEE)).toBeCloseTo(950.46, 2);
+  });
+
+  it("says how low the price must be to buy the same coins back", () => {
+    // 95.62 less 0.6% for selling and 0.6% for buying.
+    expect(buyBack(coin, stepAt(coin, 10), FEE)).toBe("94.47");
+    expect(buyBack({ ...coin, base_size: "0.5" }, stepAt(coin, 10), FEE)).toBe("94.47");
+    expect(buyBack(coin, stepAt(coin, 10), { rate: 0 })).toBe("95.62");
   });
 
   it("uses the account's own fee, or an estimate that says so", () => {

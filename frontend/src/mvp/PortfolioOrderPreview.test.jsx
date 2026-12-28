@@ -36,6 +36,7 @@ const bare = () => row("BARE", 108);
 
 let holdings;
 let permissions;
+let feeRate;
 let plan;
 let onPreview;
 const json = (status, payload) => new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json" } });
@@ -85,11 +86,12 @@ async function openFromPlaybook(symbol) {
 beforeEach(() => {
   holdings = [press(), bare()];
   permissions = { can_view: true, can_trade: true, can_transfer: false };
+  feeRate = null;
   plan = null;
   onPreview = previewed;
   vi.stubGlobal("fetch", vi.fn(async (input, init) => {
     const url = String(input);
-    if (url.startsWith("/api/portfolio/intel")) return json(200, { status: "live", permissions, holdings });
+    if (url.startsWith("/api/portfolio/intel")) return json(200, { status: "live", permissions, fee_rate: feeRate, holdings });
     if (url.startsWith("/api/holdings-brief")) return json(403, { error: "owner only" });
     if (url === PREVIEW) return onPreview(JSON.parse(init.body));
     if (url === `${STOPS}status`) return json(200, { status: "ok", run: null });
@@ -209,6 +211,19 @@ describe("Preview on Coinbase", () => {
     expect(screen.getByRole("button", { name: "Confirm & Place on Coinbase" })).toBeDisabled();
     expect(screen.getByText(/2 coins · View only/)).toBeInTheDocument();
     expect(requests(SUBMIT)).toEqual([]);
+  });
+
+  it("counts with what Coinbase charges this account, in the window and on the cards", async () => {
+    feeRate = 0.004;
+    onPreview = () => json(403, { status: "rejected", code: "live_orders_disabled", error: "Live orders are turned off on this server." });
+    openPage();
+    const { playbook } = await openFromPlaybook("PRESS");
+    await screen.findByText("Read-only preview");
+    expect(line("Estimated fee")).toHaveTextContent("$3.59 (0.40%)");
+    // 10 sold at $89.64 leave $892.81. At $88.92 they cost $892.76 with the fee, at $88.93 $892.86.
+    expect(line("Buy the same back at")).toHaveTextContent("$88.92 or lower");
+    expect(within(playbook).getByRole("region", { name: "Trim at" })).toHaveTextContent("Buy the same back at$119.04 or lower");
+    expect(within(playbook).getByLabelText("Coinbase fee %")).toHaveValue(0.4);
   });
 
   it("uses the levels the playbook borrowed when the row has none", async () => {

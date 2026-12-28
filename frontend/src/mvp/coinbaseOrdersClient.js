@@ -1,6 +1,6 @@
 import Decimal from "decimal.js";
 import { getBackendBase } from "../config/api.js";
-import { DEFAULT_ASSUMPTIONS, buildPlaybook, loadProductRules } from "./levelPlaybook.js";
+import { assumptionsFor, buildPlaybook, loadProductRules } from "./levelPlaybook.js";
 import { decimal, quantize } from "./portfolioPlan.js";
 import { passedNote, tiersFor } from "./stopGuard.js";
 import { tierLabel } from "./stopTiers.js";
@@ -199,7 +199,8 @@ export function buildOrderTicket({ holding, rules, intent, tier, slicePct, size 
   if (!limit?.gt(0)) return { unavailable: "Coinbase's price step for this coin leaves no room for a limit under this stop." };
 
   const gross = amount.times(limit);
-  const fee = gross.times(DEFAULT_ASSUMPTIONS.feePct).div(100);
+  const { feePct } = assumptionsFor(holding);
+  const fee = gross.times(feePct).div(100);
   const gap = stop?.minus(limit);
   return {
     body: {
@@ -213,7 +214,7 @@ export function buildOrderTicket({ holding, rules, intent, tier, slicePct, size 
     estimate: {
       base_size: amount.toFixed(), limit_price: limit.toFixed(), stop_price: stop?.toFixed() ?? null,
       gross_proceeds: gross.toFixed(), estimated_fee: fee.toFixed(), net_proceeds: gross.minus(fee).toFixed(),
-      commission_rate_pct: DEFAULT_ASSUMPTIONS.feePct,
+      commission_rate_pct: feePct,
       limit_buffer: gap ? { pct: gap.div(stop).times(100).toNumber(), value: gap.times(amount).toFixed() } : null,
     },
   };

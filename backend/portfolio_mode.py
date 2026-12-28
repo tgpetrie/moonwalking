@@ -301,6 +301,18 @@ class CoinbaseAdvancedTradeClient:
     def get_key_permissions(self) -> dict[str, Any]:
         return self.get("/api/v3/brokerage/key_permissions")
 
+    def sell_fee_rate(self) -> float | None:
+        """What Coinbase charges this account when a stop sells, or None."""
+        try:
+            summary = self.get(
+                "/api/v3/brokerage/transaction_summary", params={"product_type": "SPOT"}
+            )
+        except PortfolioModeError:
+            return None
+        tier = summary.get("fee_tier")
+        rate = _float(tier.get("taker_fee_rate") if isinstance(tier, dict) else None)
+        return rate if rate is not None and 0 <= rate < 0.1 else None
+
     def list_accounts(self, *, require_complete: bool = False) -> PageResult:
         return self._pages(
             "/api/v3/brokerage/accounts",
@@ -746,6 +758,7 @@ class PortfolioService:
         self.stale_ttl_seconds = max(self.cache_ttl_seconds, stale_ttl_seconds)
         self._cache: dict[str, Any] | None = None
         self._cache_time = 0.0
+        self._fee_rate: float | None = None
         # Bumped by invalidate(): a load that began earlier must not be cached.
         self._generation = 0
         # _lock guards only the cache and is never held across network calls,
@@ -1093,6 +1106,10 @@ class PortfolioService:
         holdings.sort(key=lambda row: _decimal(row["market_value_usd"]), reverse=True)
         open_orders = [_serialize_open_order(order) for order in active_orders]
         attach_open_orders(holdings, open_orders, orders_known=orders_page.complete)
+        read_fee = getattr(self.client, "sell_fee_rate", None)
+        fee_rate = read_fee() if callable(read_fee) else None
+        if fee_rate is not None:
+            self._fee_rate = fee_rate
 
         return {
             "status": "live",
@@ -1100,6 +1117,8 @@ class PortfolioService:
             "updated_at": _iso_now(),
             "cache": "refreshed",
             "permissions": permissions,
+            # The last known one: it hardly ever changes, and a guess would.
+            "fee_rate": self._fee_rate,
             "summary": {
                 "total_value_usd": _float(total_value),
                 "cash_value_usd": _float(cash_value),

@@ -186,20 +186,6 @@ def _offer(
     return None, _skip(refusal.code, str(refusal))
 
 
-def _fee_rate(client) -> float | None:
-    """What Coinbase charges this account when a stop sells, or None."""
-    try:
-        summary = client.get(
-            "/api/v3/brokerage/transaction_summary", params={"product_type": "SPOT"}
-        )
-    except portfolio.PortfolioModeError:
-        return None
-    tier = summary.get("fee_tier")
-    rate = tier.get("taker_fee_rate") if isinstance(tier, dict) else None
-    rate = portfolio._float(rate)
-    return rate if rate is not None and 0 <= rate < 0.1 else None
-
-
 def _tier_json(ticket: orders.Ticket, price: Decimal) -> dict[str, Any]:
     distance = float((price - ticket.stop_price) / price * 100)
     return {
@@ -348,7 +334,7 @@ def _make_plan(user: dict[str, Any]) -> tuple[dict[str, Any], int]:
         "expires_in_seconds": int(PLAN_TTL_SECONDS),
         "placing": orders.placing(user, client),
         "can_move": moving_stops.enabled(),
-        "fee_rate": _fee_rate(client),
+        "fee_rate": client.sell_fee_rate(),
         "levels_stale": bool(levels.get("stale")),
         "coins": coins,
     }, 200

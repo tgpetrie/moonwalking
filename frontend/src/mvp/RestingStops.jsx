@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Notice, cash, exact, price } from "./orderDialog.jsx";
+import { Leaves, Notice, exact, holding, price } from "./orderDialog.jsx";
 import { dateTime } from "./portfolioFormat.js";
+import { buyBackPrice } from "./portfolioPlan.js";
 import { levelPrice } from "./postureResolver.js";
 import { movingStops, startMoving, stopMoving } from "./stopSweepClient.js";
 
@@ -113,9 +114,14 @@ export default function RestingStops({ coins, moving, live, fee }) {
           const at = moved ? moved.resting_stop : stop.stop_price;
           const limit = moved ? moved.limit_price : stop.limit_price;
           const under = coin.price ? (1 - Number(at) / Number(coin.price)) * 100 : null;
+          const left = Number(stop.size) * Number(limit) * (1 - fee.rate);
+          const facts = [
+            under > 0 && `${under.toFixed(2)}% under ${price(coin.price)}, the price of one ${coin.symbol} now`,
+            coin.covered_pct < 99.5 && `sells ${exact(stop.size)} of your ${exact(coin.total)} ${coin.symbol}`,
+          ].filter(Boolean);
           return (
             <li key={id} data-resting="">
-              <p className="stop-sweep__coin"><b>{coin.symbol}</b> {coin.value_usd === null ? "" : cash(coin.value_usd)}</p>
+              <p className="stop-sweep__coin"><b>{coin.symbol}</b> {holding(coin)}</p>
               {switches && movable ? (
                 <label className="stop-sweep__switch">
                   <input type="checkbox" role="switch" checked={on} disabled={busy !== null}
@@ -126,11 +132,8 @@ export default function RestingStops({ coins, moving, live, fee }) {
               ) : null}
               <div className="stop-sweep__level">
                 <p><b>Stop {price(at)}</b>{limit ? ` · limit ${price(limit)}` : ""}</p>
-                <p>{[
-                  under > 0 && `${under.toFixed(2)}% under ${price(coin.price)}`,
-                  limit && `keeps at least ${cash(Number(stop.size) * Number(limit) * (1 - fee.rate))}`,
-                  coin.covered_pct < 99.5 && `sells ${exact(stop.size)} of your ${exact(coin.total)} ${coin.symbol}`,
-                ].filter(Boolean).join(" · ")}</p>
+                {facts.length ? <p>{facts.join(" · ")}</p> : null}
+                {limit ? <Leaves money={left} size={stop.size} symbol={coin.symbol} again={buyBackPrice(left, stop.size, fee.rate, coin.price, at, limit)} /> : null}
                 {follow ? <Follow follow={follow} live={live} /> : null}
                 {switches && !movable ? <p>It cannot move up: only a plain stop-limit order can.</p> : null}
                 {failed?.orderId === id ? <p data-tone="caution" role="alert">{failed.error.message}</p> : null}

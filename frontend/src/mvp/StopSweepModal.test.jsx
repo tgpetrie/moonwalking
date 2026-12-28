@@ -93,10 +93,12 @@ describe("the list", () => {
     expect(calls("status")[0][1].method).toBe("GET");
     expect(bodies("plan")).toEqual([{}]);
     expect(calls("start")).toEqual([]);
-    expect(line("QNT")).toHaveTextContent("QNT $1,178.70");
+    expect(line("QNT")).toHaveTextContent("QNT 10 coins, worth $1,178.70");
     expect(line("QNT")).toHaveTextContent("Stop $114.87 · limit $114.41");
-    expect(line("QNT")).toHaveTextContent("2.55% under $117.87 · keeps at least $1,137.24");
-    expect(tile("You keep at least")).toHaveTextContent("$2,274.47 of $2,357.40 now, if both stops sell, after fees. A stop may not sell if price falls right past its limit.");
+    expect(line("QNT")).toHaveTextContent("2.55% under $117.87, the price of one QNT now");
+    // 10 coins at $113.04 and the fee cost $1,137.18. At $113.05 it is $1,137.28, more than the sale left.
+    expect(line("QNT")).toHaveTextContent("Keeps at least $1,137.24. That buys the same 10 QNT back at $113.04 or lower");
+    expect(tile("You keep at least")).toHaveTextContent("$2,274.47 of the $2,357.40 they are worth now, if both stops sell, after fees. A stop may not sell if price falls right past its limit.");
     expect(place(2)).toBeEnabled();
     expect(screen.getByRole("timer")).toHaveTextContent(/^Prices are good for (3:00|2:59)$/);
   });
@@ -109,6 +111,7 @@ describe("the list", () => {
     slide(15);
     expect(slider()).toHaveAttribute("aria-valuetext", "Between Normal and Aggressive, keeps at least $2,283.22");
     expect(line("QNT")).toHaveTextContent("Stop $115.32 · limit $114.85");
+    expect(line("QNT")).toHaveTextContent("back at $113.48 or lower");
     expect(line("SOL")).toHaveTextContent("Stop $115.32");
     expect(tile("You keep at least")).toHaveTextContent("$2,283.22");
     expect(localStorage.getItem(KEY)).toBe("15");
@@ -156,7 +159,7 @@ describe("the list", () => {
     slide(0, "SOL");
     expect(slider("SOL")).toHaveAttribute("aria-valuetext", "Conservative: stop $113.07, 4.07% under the price, keeps at least $1,119.34");
     slide(15);
-    expect(line("SOL")).toHaveTextContent("SOL $200.00 · set on its own");
+    expect(line("SOL")).toHaveTextContent("SOL 10 coins, worth $200.00 · set on its own");
     expect(line("SOL")).toHaveTextContent("Stop $113.07");
     expect(line("QNT")).toHaveTextContent("Stop $115.32");
     expect(localStorage.getItem(KEY)).toBe("15");
@@ -181,7 +184,7 @@ describe("the list", () => {
     await listed();
     fireEvent.click(tick("QNT"));
     expect(screen.getByText("1 of 2 coins")).toBeInTheDocument();
-    expect(tile("You keep at least")).toHaveTextContent("$1,137.24 of $1,178.70 now, if that stop sells, after fees");
+    expect(tile("You keep at least")).toHaveTextContent("$1,137.24 of the $1,178.70 it is worth now, if that stop sells, after fees");
     fireEvent.click(place(1));
     await waitFor(() => expect(bodies("start")).toEqual([{ plan_id: "plan-1", coins: [{ symbol: "SOL", rung: 2, tier: "normal" }] }]));
   });
@@ -249,7 +252,7 @@ describe("the list", () => {
     await listed();
     expect(line("QNT")).toHaveTextContent("covers 40% of your QNT, the rest is in other Coinbase orders");
     expect(within(screen.getByRole("region", { name: "Left out" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "ABC $1,178.70: 0 of your 5 ABC is free to sell.",
+      "ABC, worth $1,178.70: 0 of your 5 ABC is free to sell.",
       "GONE: Coinbase cannot take a sell order for GONE.",
       "Stablecoins need no stop: DAI",
       "Too small for a Coinbase order: 7 coins",
@@ -333,9 +336,9 @@ describe("past prices", () => {
     expect(marks()).toEqual([["Normal hour", expect.closeTo(83.9, 0)], ["Fees", expect.closeTo(65.8, 0)]]);
     const about = screen.getByRole("region", { name: "How close to the price" });
     expect(about).toHaveTextContent("Normal hour: none of 2 stops are closer than its coin moves in a normal hour. Past the line, most are.");
-    expect(about).toHaveTextContent("Fees: none of 2 stops are closer than it costs to sell and buy back (0.6% each way, plus the spread). Past the line, most are.");
+    expect(about).toHaveTextContent("Fees: none of 2 stops are closer than it costs to sell and buy the same coins back (0.6% each way, plus the spread). Past the line, most are.");
     fireEvent.click(button("Very aggressive"));
-    expect(about).toHaveTextContent("Fees: 2 of 2 stops are closer than it costs to sell and buy back");
+    expect(about).toHaveTextContent("Fees: 2 of 2 stops are closer than it costs to sell and buy the same coins back");
   });
 
   it("are shown for one coin against what it cost", async () => {
@@ -345,11 +348,14 @@ describe("past prices", () => {
     const about = await screen.findByRole("region", { name: "QNT stop" });
     await waitFor(() => expect(tile("Hit within 8 hours")).toHaveTextContent("14% of the time, last 25 days"));
     expect(tile("Back up within a day")).toHaveTextContent("45% of the times it was hit");
+    expect(tile("You keep at least")).toHaveTextContent("$1,137.24 of the $1,178.70 your 10 QNT is worth now, if it sells, after the fee.");
+    expect(tile("Buy the same back at")).toHaveTextContent("$113.04 or lower for one QNT. Then that money buys 10 QNT again, after both fees");
     expect(tile("Against what you paid")).toHaveTextContent("-$2.76 at worst, after the fee");
-    expect(within(about).getByRole("img", { name: /^Last 7 days, between \$110\.00 and \$119\.00\. Price is \$117\.87, the stop \$114\.87\.$/ })).toBeInTheDocument();
+    expect(within(about).getByRole("img", { name: /^Price of one QNT, last 7 days, between \$110\.00 and \$119\.00\. It is \$117\.87 now, the stop \$114\.87\.$/ })).toBeInTheDocument();
     expect(marks().map(([label]) => label)).toEqual(["Normal hour 0.80%", "Fees 1.30%", "You paid $114.00"]);
     expect(about).toHaveTextContent("a stop closer than this mark sells above that, after the fee.");
     slide(15, "QNT");
+    expect(tile("Buy the same back at")).toHaveTextContent("$113.48 or lower");
     expect(tile("Against what you paid")).toHaveTextContent("+$1.61 at least, after the fee");
   });
 
@@ -357,14 +363,14 @@ describe("past prices", () => {
     coins = [coin("QNT")];
     open();
     await listed();
-    const week = await screen.findByRole("img", { name: /^Last 7 days/ });
+    const week = await screen.findByRole("img", { name: /^Price of one QNT, last 7 days/ });
     week.getBoundingClientRect = () => ({ left: 100, width: 300 });
     const title = week.previousSibling;
-    expect(title).toHaveTextContent("Last 7 days");
+    expect(title).toHaveTextContent("Price of one QNT, last 7 days");
     fireEvent.pointerMove(week, { clientX: 250, pointerType: "mouse" });
     expect(title).toHaveTextContent(/: between \$112\.00 and \$118\.00$/);
     fireEvent.pointerLeave(week, { pointerType: "mouse" });
-    expect(title).toHaveTextContent("Last 7 days");
+    expect(title).toHaveTextContent("Price of one QNT, last 7 days");
     fireEvent.pointerDown(week, { clientX: 390, pointerType: "touch" });
     fireEvent.pointerLeave(week, { pointerType: "touch" });
     expect(title).toHaveTextContent(/: between \$115\.00 and \$119\.00$/);
@@ -380,6 +386,7 @@ describe("past prices", () => {
     await waitFor(() => expect(tile("Hit within 8 hours")).toHaveTextContent("Unknown Too new for a price history."));
     expect(tile("Back up within a day")).toHaveTextContent("Unknown Too new for a price history.");
     expect(tile("You keep at least")).toHaveTextContent("now, if it sells, after the estimated fee.");
+    expect(tile("Buy the same back at")).toHaveTextContent("$113.04 or lower");
     expect(tile("Against what you paid")).toHaveTextContent("Unknown cost not known");
     expect(marks().map(([label]) => label)).toEqual(["Fees 1.20%"]);
     expect(about).toHaveTextContent("0.6% each way, an estimate, plus the spread");
@@ -512,7 +519,9 @@ describe("stops that move up", () => {
     const region = await resting();
     await within(region).findAllByRole("switch");
     expect(line("BTC")).toHaveTextContent("Stop $111.50 · limit $111.00");
-    expect(line("BTC")).toHaveTextContent("5.40% under $117.87 · keeps at least $1,103.34");
+    expect(line("BTC")).toHaveTextContent("BTC 10 coins, worth $1,178.70");
+    expect(line("BTC")).toHaveTextContent("5.40% under $117.87, the price of one BTC now");
+    expect(line("BTC")).toHaveTextContent("Keeps at least $1,103.34. That buys the same 10 BTC back at $109.67 or lower");
     expect(line("BTC")).toHaveTextContent("moved once, last");
     expect(line("ETH")).toHaveTextContent("It no longer moves up. This stop was changed on Coinbase.");
     expect(line("ETH")).toHaveTextContent("Stop $100.00 · limit $99.50"); // what they changed it to
@@ -520,7 +529,9 @@ describe("stops that move up", () => {
     expect(line("SOL")).toHaveTextContent("Coinbase has not confirmed the move to $112.00 yet.");
     expect(line("ADA")).toHaveTextContent("only a plain stop-limit order can");
     expect(within(region).getAllByRole("switch")).toHaveLength(4);
-    expect(within(region).getByText("ZEC").closest("li")).toHaveTextContent("sells 4 of your 10 ZEC");
+    const part = within(region).getByText("ZEC").closest("li");
+    expect(part).toHaveTextContent("sells 4 of your 10 ZEC");
+    expect(part).toHaveTextContent("Keeps at least $435.37. That buys the same 4 ZEC back at $108.19 or lower");
     expect(region).toHaveTextContent("No stop is moving right now");
     expect(region).not.toHaveTextContent("OLD stop");
     expect(within(region).getByText("What happened lately").closest("details")).toHaveTextContent(/BTC: moved from \$110\.00 to \$111\.50.*OLD \(practice\): This stop has sold\./);

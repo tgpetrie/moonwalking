@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { Notice, cash, price } from "./orderDialog.jsx";
+import { Leaves, Notice, cash, holding, price } from "./orderDialog.jsx";
+import { coins as count } from "./portfolioFormat.js";
 import { levelPrice } from "./postureResolver.js";
 import RestingStops from "./RestingStops.jsx";
 import { PastWeek, StopScale, percentOf } from "./StopScale.jsx";
@@ -60,7 +61,7 @@ function AllCoins({ rows, place, fee, line, entries, reading, disabled, onPlace 
   return (
     <section className="stop-sweep__scale" aria-label="How close to the price">
       <dl><Tile lead name="You keep at least" value={many ? keeps : "—"}>
-        {many ? <>of {cash(sum(chosen, (row) => worth(row.coin)))} now, if {many === 1 ? "that stop sells" : many === 2 ? "both stops sell" : `all ${many} stops sell`}, after {fee.known ? "" : "estimated "}fees. A stop may not sell {MAY_NOT_SELL}</>
+        {many ? <>of the {cash(sum(chosen, (row) => worth(row.coin)))} {many === 1 ? "it is" : "they are"} worth now, if {many === 1 ? "that stop sells" : many === 2 ? "both stops sell" : `all ${many} stops sell`}, after {fee.known ? "" : "estimated "}fees. A stop may not sell {MAY_NOT_SELL}</>
           : "Tick a coin to see what its stop would leave you."}
       </Tile></dl>
       <StopScale label="How close to the price" said={many ? `${nameOf(place)}, keeps at least ${keeps}` : nameOf(place)} place={place} risk={line} marks={marks} disabled={disabled} onChange={onPlace}
@@ -83,7 +84,7 @@ function AllCoins({ rows, place, fee, line, entries, reading, disabled, onPlace 
         </dl>
         <Marks marks={[
           { key: "swing", name: "Normal hour:", text: `${closer("swing", swing, "its coin moves in a normal hour")} An ordinary dip can hit a stop that close.` },
-          { key: "cost", name: "Fees:", text: `${closer("cost", cost, `it costs to sell and buy back (${feeText(fee)} each way${fee.known ? "" : ", an estimate"}, plus the spread)`)}` },
+          { key: "cost", name: "Fees:", text: `${closer("cost", cost, `it costs to sell and buy the same coins back (${feeText(fee)} each way${fee.known ? "" : ", an estimate"}, plus the spread)`)}` },
         ]} />
       </> : null}
     </section>
@@ -92,8 +93,9 @@ function AllCoins({ rows, place, fee, line, entries, reading, disabled, onPlace 
 
 /** The slider for one coin, with its last week of prices. */
 function OneCoin({ row, place, fee, reading, disabled, onPlace }) {
-  const { coin, step, history, paid, gain } = row;
+  const { coin, step, history, paid, gain, again } = row;
   const { symbol } = coin;
+  const size = `${count(coin.base_size)} ${symbol}`;
   const line = useMemo(() => riskLine([{ coin, history }]), [coin, history]);
   const swing = coin.hour_swing_pct;
   const cost = roundTrip(coin, fee);
@@ -107,24 +109,25 @@ function OneCoin({ row, place, fee, reading, disabled, onPlace }) {
   const [none, why] = missing(history, reading);
   return (
     <section className="stop-sweep__scale" aria-label={`${symbol} stop`}>
-      <dl><Tile lead name="You keep at least" value={cash(row.kept)}>of {cash(worth(coin))} now, if it sells, after the {fee.known ? "" : "estimated "}fee. It may not {MAY_NOT_SELL}</Tile></dl>
-      {known ? <PastWeek chart={history.chart} price={Number(coin.price)} stop={Number(step.stop)} lowest={Number(coin.steps[0].stop)}
+      <dl><Tile lead name="You keep at least" value={cash(row.kept)}>of the {cash(worth(coin))} your {size} is worth now, if it sells, after the {fee.known ? "" : "estimated "}fee. It may not {MAY_NOT_SELL}</Tile></dl>
+      {known ? <PastWeek symbol={symbol} chart={history.chart} price={Number(coin.price)} stop={Number(step.stop)} lowest={Number(coin.steps[0].stop)}
         level={paid === null ? null : { price: paid, label: `You paid ${levelPrice(paid)}` }} /> : null}
       <StopScale label={`${symbol} stop, how close to the price`} said={`${nameOf(place)}: stop ${price(step.stop)}, ${step.under.toFixed(2)}% under the price, keeps at least ${cash(row.kept)}`}
         place={place} risk={line} marks={marks} disabled={disabled} onChange={onPlace}
         waiting={history?.reason ?? (reading ? "Reading past prices…" : "No past prices to show")} />
-      <p className="order-preview__message">Stop {price(step.stop)} · limit {price(step.limit)} · {step.under.toFixed(2)}% under the price</p>
+      <p className="order-preview__message">Stop {price(step.stop)} · limit {price(step.limit)} for one {symbol} · {step.under.toFixed(2)}% under its price now</p>
       <dl className="stop-sweep__tiles">
+        <Tile name="Buy the same back at" value={again ? `${price(again)} or lower` : "Unknown"}>for one {symbol}. Then that money buys {size} again, after both fees</Tile>
+        <Tile name="Against what you paid" value={gain === null ? "Unknown" : signed(gain)}>{gain === null ? "cost not known" : `at ${gain < 0 ? "worst" : "least"}, after the fee`}</Tile>
         <Tile name="Hit within 8 hours" value={known ? percentOf(row.hit) : none}>{known ? `of the time, last ${history.days} days` : why}</Tile>
         <Tile name="Back up within a day" value={!known ? none : row.back === null ? "Unknown" : percentOf(row.back)}>
           {!known ? why : row.back === null ? "too few hits to say" : "of the times it was hit"}
         </Tile>
-        <Tile name="Against what you paid" value={gain === null ? "Unknown" : signed(gain)}>{gain === null ? "cost not known" : `at ${gain < 0 ? "worst" : "least"}, after the fee`}</Tile>
       </dl>
       <Marks marks={[
         swing !== null && { key: "swing", name: `Normal hour ${swing.toFixed(2)}%:`, text: `how far ${symbol} moves in one. An ordinary dip can hit a closer stop.` },
-        { key: "cost", name: `Fees ${cost.toFixed(2)}%:`, text: `what selling and buying back costs (${feeText(fee)} each way${fee.known ? "" : ", an estimate"}, plus the spread). When a closer stop is hit and price returns, the fees cost more than the dip.` },
-        even !== null && { key: "paid", name: `You paid ${levelPrice(paid)}:`, text: even === -Infinity ? "every stop here sells above that, after the fee."
+        { key: "cost", name: `Fees ${cost.toFixed(2)}%:`, text: `what selling and buying the same ${size} back costs (${feeText(fee)} each way${fee.known ? "" : ", an estimate"}, plus the spread). If a closer stop is hit and price comes right back, the fees cost more than the dip.` },
+        even !== null && { key: "paid", name: `You paid ${levelPrice(paid)} for one:`, text: even === -Infinity ? "every stop here sells above that, after the fee."
           : even === Infinity ? "every stop here sells below that, after the fee." : "a stop closer than this mark sells above that, after the fee." },
       ].filter(Boolean)} />
     </section>
@@ -133,22 +136,23 @@ function OneCoin({ row, place, fee, reading, disabled, onPlace }) {
 
 /** One coin: whether it gets a stop, exactly where, and its own slider. */
 function PlanRow({ row, alone, open, disabled, onTick, onOpen, onFollow, children }) {
-  const { coin, step, own, on, kept, hit } = row;
+  const { coin, step, own, on, kept, hit, again } = row;
   const { symbol, hour_swing_pct: swing } = coin;
   return (
     <li data-off={!on || undefined}>
       <label className="stop-sweep__pick">
         <input type="checkbox" aria-label={`Set a stop on ${symbol}`} checked={on} disabled={disabled} onChange={(event) => onTick(event.target.checked)} />
       </label>
-      <p className="stop-sweep__coin"><b>{symbol}</b> {cash(coin.value_usd)}{own === undefined || alone ? "" : " · set on its own"}</p>
+      <p className="stop-sweep__coin"><b>{symbol}</b> {holding(coin)}{own === undefined || alone ? "" : " · set on its own"}</p>
       {alone ? null : <button type="button" className="stop-sweep__adjust" aria-expanded={open} aria-label={`Adjust the ${symbol} stop`} onClick={onOpen}>Adjust</button>}
       <div className="stop-sweep__level">
         <p><b>Stop {price(step.stop)}</b> · limit {price(step.limit)}</p>
         <p>{[
-          `${step.under.toFixed(2)}% under ${price(coin.price)}`, `keeps at least ${cash(kept)}`,
+          `${step.under.toFixed(2)}% under ${price(coin.price)}, the price of one ${symbol} now`,
           hit !== null && `hit within 8 hours ${percentOf(hit)} of the time`,
           coin.protects_pct < 99.5 && `covers ${coin.protects_pct}% of your ${symbol}, the rest is in other Coinbase orders`,
         ].filter(Boolean).join(" · ")}</p>
+        <Leaves money={kept} size={coin.base_size} symbol={symbol} again={again} />
         {tooClose(step) ? <p data-tone="caution">This close to the price it could sell right away. Tick it only if you want that, or move it further away.</p>
           : swing !== null && step.under < swing ? <p data-tone="caution">Closer than {symbol} moves in a normal hour ({swing.toFixed(2)}%), so an ordinary dip can hit it.</p> : null}
       </div>
@@ -175,7 +179,7 @@ function LeftOut({ coins }) {
       <h3>Left out</h3>
       <ul>
         {others.map((coin) => (
-          <li key={coin.symbol}><b>{coin.symbol}</b>{coin.value_usd === null ? "" : ` ${cash(coin.value_usd)}`}: {coin.skip.error}</li>
+          <li key={coin.symbol}><b>{coin.symbol}</b>{coin.value_usd === null ? "" : `, worth ${cash(coin.value_usd)}`}: {coin.skip.error}</li>
         ))}
         {stable.length ? <li>Stablecoins need no stop: {names(stable)}</li> : null}
         {small.length ? <li>Too small for a Coinbase order: {small.length > 6 ? `${small.length} coins` : names(small)}</li> : null}

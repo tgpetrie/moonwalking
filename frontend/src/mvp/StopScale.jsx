@@ -54,8 +54,8 @@ export function StopScale({ label, said, place, risk, waiting, marks, disabled, 
   );
 }
 
-/** The coin's last week with the stop under it. `level` marks a price worth comparing. */
-export function PastWeek({ chart, price, stop, lowest, level }) {
+/** What one coin cost in the last week, with the stop under it. `level` marks a price worth comparing. */
+export function PastWeek({ symbol, chart, price, stop, lowest, level }) {
   const [hour, setHour] = useState(null);
   const hours = chart.close.length;
   const closes = [...chart.close, price];
@@ -71,13 +71,14 @@ export function PastWeek({ chart, price, stop, lowest, level }) {
   // A finger is gone as soon as it lifts, but its hour is still being read.
   const leave = ({ pointerType }) => { if (pointerType !== "touch") setHour(null); };
   // Its label goes on the side of its line that is away from the stop.
+  const title = `Price of one ${symbol}, last 7 days`;
   const shown = level && level.price > bottom && level.price < top && (level.price < stop ? "under" : "over");
   return (
     <figure className="past-week">
-      <figcaption>{hour === null ? "Last 7 days"
+      <figcaption>{hour === null ? title
         : `${dateTime((chart.start + hour * 3600) * 1000)}: between ${levelPrice(chart.low[hour])} and ${levelPrice(chart.high[hour])}`}</figcaption>
       <div className="past-week__plot" role="img" onPointerDown={look} onPointerMove={look} onPointerLeave={leave}
-        aria-label={`Last 7 days, between ${levelPrice(Math.min(...chart.low))} and ${levelPrice(Math.max(...chart.high))}. Price is ${levelPrice(price)}, the stop ${levelPrice(stop)}.`}>
+        aria-label={`${title}, between ${levelPrice(Math.min(...chart.low))} and ${levelPrice(Math.max(...chart.high))}. It is ${levelPrice(price)} now, the stop ${levelPrice(stop)}.`}>
         <svg viewBox={`0 0 ${hours} 100`} preserveAspectRatio="none">
           <path className="past-week__band" d={band} />
           <path className="past-week__line" d={`M${path(closes)}`} />

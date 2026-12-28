@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { DEFAULT_ASSUMPTIONS, buildPlaybook, loadProductRules, paperPlanFrom } from "./levelPlaybook.js";
+import { assumptionsFor, buildPlaybook, loadProductRules, paperPlanFrom } from "./levelPlaybook.js";
+import { price } from "./orderDialog.jsx";
 import { orderLines } from "./orderProtection.js";
-import { money, percent, unitPrice } from "./portfolioFormat.js";
+import { coins as count, money, percent, unitPrice } from "./portfolioFormat.js";
 import { noPairText, passedNote } from "./stopGuard.js";
 import { stopLimitText } from "./stopLimit.js";
 import { savePaperPlan } from "./portfolioPlan.js";
@@ -10,7 +11,8 @@ import "../styles/level-playbook.css";
 const SLICES = [25, 50, 100];
 const AMOUNTS = [100, 250, 500];
 
-const coins = (value, symbol) => `${Number(value).toLocaleString("en-US", value >= 1000 ? { maximumFractionDigits: 0 } : { maximumSignificantDigits: 6 })} ${symbol}`;
+const coins = (value, symbol) => `${count(value)} ${symbol}`;
+const buyBackRow = (at) => (at ? [["Buy the same back at", `${price(at)} or lower`]] : []);
 const away = (value) => (value === null || value === undefined ? "" : `${percent(value, { signed: true })} from price`);
 
 function Picker({ label, options, value, onChange, format }) {
@@ -48,11 +50,12 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
   const { symbol } = holding;
   const [slicePct, setSlicePct] = useState(25);
   const [addUsd, setAddUsd] = useState(100);
-  const [assumptions, setAssumptions] = useState(DEFAULT_ASSUMPTIONS);
+  const [typed, setTyped] = useState({});
   const [fetched, setFetched] = useState(null);
   const [saved, setSaved] = useState(null);
   const known = holding.price_increment ?? holding.quote_increment;
   const haveRules = Boolean(known && holding.base_increment);
+  const assumptions = useMemo(() => ({ ...assumptionsFor({ fee_rate: holding.fee_rate }), ...typed }), [holding.fee_rate, typed]);
 
   useEffect(() => {
     let active = true;
@@ -71,7 +74,7 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
   const shown = protect.breached ? protect.fallback : protect;
   const plan = addOnly ? null : paperPlanFrom(playbook, { slicePct, assumptions });
   const planKey = JSON.stringify(plan);
-  const assume = (key) => (event) => setAssumptions((current) => ({ ...current, [key]: event.target.value }));
+  const assume = (key) => (event) => setTyped((current) => ({ ...current, [key]: event.target.value }));
 
   return (
     <section className="playbook" aria-label="Level and slice playbook">
@@ -85,6 +88,7 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
               ["Before fee", money(trim.gross)],
               ["Fee", money(trim.fee)],
               ["You keep", money(trim.net)],
+              ...buyBackRow(trim.buyBack),
               ["Portfolio weight", trim.weightAfter === null ? "Unavailable" : `${percent(trim.weightBefore)} → ${percent(trim.weightAfter)}`],
             ])]} />
           <Card tone="hot" title="Protect / stop at" level={unitPrice(shown?.trigger)}
@@ -99,7 +103,7 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
               [`Suggested stop-limit (${protect.bufferPct}% cushion)`, shown?.limit ? stopLimitText(shown.trigger, shown.limit) : noPairText(protect.guard)],
               ["Value at risk", protect.atRisk === null ? "Unavailable" : money(protect.atRisk)],
               ...(protect.fallback ? [["At risk to the new level", money(protect.fallback.atRisk)]] : []),
-              ...(shown?.net == null ? [] : [["You keep if stopped", money(shown.net)]]),
+              ...(shown?.net == null ? [] : [["You keep if stopped", money(shown.net)], ...buyBackRow(shown.buyBack)]),
             ])]} />
           <Card tone="cool" title="Lock gains" level={unitPrice(lock.trigger)}
             note={lock.trigger ? `${away(lock.distancePct)} · Tight stop: ${lock.basis}. Follows the live price until you place it.` : ""}
@@ -109,6 +113,7 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
               [`Suggested stop-limit (${lock.bufferPct}% cushion)`, stopLimitText(lock.trigger, lock.limit)],
               ["Given up from here", money(lock.atRisk)],
               ["You keep if stopped", money(lock.net)],
+              ...buyBackRow(lock.buyBack),
             ]} />
         </div>
       </>}
@@ -136,7 +141,7 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
           <label>Coinbase fee %<input type="number" min="0" step="0.05" value={assumptions.feePct} onChange={assume("feePct")} /></label>
           <label>Slippage %<input type="number" min="0" step="0.05" value={assumptions.slippagePct} onChange={assume("slippagePct")} /></label>
         </div>
-        <p>The fee applies to every fill. Slippage applies to stops and buys, not to a trim resting at its target.</p>
+        <p>{holding.fee_rate == null ? "The fee is a guess" : "The fee is what Coinbase charges your account now"} and applies to every fill. Slippage applies to stops and buys, not to a trim resting at its target. “Buy the same back at” is the price of one coin at which that sale pays for the same coins again, with both fees. For a stop it counts from the limit, the least it can sell at.</p>
       </details>
     </section>
   );

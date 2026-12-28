@@ -702,6 +702,7 @@ export default function PortfolioModePage({ owner }) {
       } : levels,
     };
     merged.price_feed_stale = priceStale;
+    merged.fee_rate = portfolio?.fee_rate ?? null;
     merged.reported_proximity_state = row?.proximity_state ?? holding.proximity_state;
     merged.proximity_state = consistentProximityState(merged.reported_proximity_state, merged);
     return merged;

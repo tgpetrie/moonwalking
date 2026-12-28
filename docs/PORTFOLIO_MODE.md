@@ -67,6 +67,17 @@ rests 0.1% above the live price, because a limit at the target would sell at
 once. While live orders are off, the screen shows BHABIT's own estimates and
 cannot place anything.
 
+- **Buy the same back at:** on every sale, the highest price of one coin at which
+  the money from it buys the same coins again, with the fee paid both times:
+  `limit x (1 - fee) / (1 + fee)`, rounded down. Selling at $790 with a fee of
+  0.6% needs $780.57 or lower. It counts from the limit, because a stop can sell
+  that low, and is worked out in the page (`buyBackPrice` in
+  `frontend/src/mvp/portfolioPlan.js`).
+- **The fee** is what Coinbase charges this account when an order fills at once
+  (`fee_rate` in the portfolio, `taker_fee_rate` at Coinbase). When it cannot be
+  read, 0.6% is used and called an estimate. Once Coinbase has previewed an
+  order, its own fee counts for the sale. Buying back always counts the higher
+  of the two.
 - **Rounding:** size rounds down. A trim's limit rounds up. A stop rounds up,
   unless that would reach the bid, then down. The stop's limit rounds down and
   stays at least 2 ticks under the stop. `adjustments` says when it was moved.
@@ -169,8 +180,10 @@ it asks the server nothing.
   limit. If price falls right past the limit, it may not sell at all.
 - **Normal hour:** how far the coin moves in one (its hourly ATR). An ordinary
   dip can hit a closer stop.
-- **Fees:** the fee twice plus the spread, so what selling and buying back costs.
-  When a closer stop is hit and price returns, that costs more than the dip.
+- **Buy the same back at:** see above. Each coin's line in the list shows it too.
+- **Fees:** the fee twice plus the spread, so what selling and buying the same
+  coins back costs. When a closer stop is hit and price returns, that costs more
+  than the dip.
 - **You paid:** from where on a sale brings back what the coin cost, after the
   fee. Only where the cost of the whole holding is known.
 - **Hit within 8 hours, back up within a day:** from the coin's own last 25 days
@@ -181,8 +194,7 @@ it asks the server nothing.
   prices show none. It says what happened, not what will.
 
 With many coins the lines mark where most of the stops are closer than their
-coin's own number. When the fee cannot be read, 0.6% is used and called an
-estimate.
+coin's own number.
 
 ### Stops that move up
 

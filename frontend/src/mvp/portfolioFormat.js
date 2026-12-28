@@ -26,6 +26,9 @@ export function unitPrice(value) {
   return `$${parsed.toLocaleString("en-US", { maximumFractionDigits: 12 })}`;
 }
 
+/** How many coins, short enough to read. An order shows every digit instead. */
+export const coins = (value) => Number(value).toLocaleString("en-US", value >= 1000 ? { maximumFractionDigits: 0 } : { maximumSignificantDigits: 6 });
+
 export function percent(value, { signed = false } = {}) {
   if (value === null || value === undefined || value === "") return "Unavailable";
   const parsed = Number(value);

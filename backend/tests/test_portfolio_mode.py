@@ -220,6 +220,19 @@ def test_a_failed_batch_falls_back_to_one_request_per_coin():
     assert client.single_calls == ["BTC-USD"]
 
 
+def test_the_accounts_fee_comes_along_and_outlasts_a_failed_read():
+    class Fees(FakeCoinbaseClient):
+        rates = [None, 0.004, None, 0.0025]
+
+        def sell_fee_rate(self):
+            return self.rates.pop(0)
+
+    service = PortfolioService(Fees())
+    seen = [service.snapshot(force=True)["fee_rate"] for _ in range(4)]
+    assert seen == [None, 0.004, 0.004, 0.0025]
+    assert PortfolioService(FakeCoinbaseClient()).snapshot()["fee_rate"] is None
+
+
 def test_list_products_sends_ids_in_chunks_of_100():
     calls = []
 

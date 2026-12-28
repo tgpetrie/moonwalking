@@ -296,7 +296,20 @@ describe("OrderPreviewModal", () => {
     expect(row("Slippage buffer")).toHaveTextContent("0.41% · up to $6.68");
     expect(row("Coinbase fee")).toHaveTextContent("$6.57 (0.40%)");
     expect(row("You keep at the limit")).toHaveTextContent("$1,634.86");
+    // 15.19 coins at $107.19 cost $1,634.73 with Coinbase's 0.4%.
+    expect(row("Buy the same back at")).toHaveTextContent("$107.19 or lower");
+    expect(screen.getByText(/^Price has to drop/)).toHaveTextContent("Price has to drop 0.81% below your limit before that money buys the same 15.19 QNT again. The fee is counted both times.");
     expect(sent(SUBMIT)).toEqual([]);
+  });
+
+  it.each([
+    ["the account's fee when the sale is charged less", 0.006, "$106.98"],
+    ["the sale's own fee when that is higher", 0.0025, "$107.19"],
+  ])("buys back at %s", async (_name, fee_rate, most) => {
+    open(qnt({ fee_rate }));
+    await ready();
+    expect(row("Coinbase fee")).toHaveTextContent("$6.57 (0.40%)");
+    expect(row("Buy the same back at")).toHaveTextContent(`${most} or lower`);
   });
 
   it.each([
@@ -332,6 +345,7 @@ describe("OrderPreviewModal", () => {
     await waitFor(() => expect(sent(PREVIEW)).toHaveLength(5));
     expect(sent(PREVIEW).slice(2)).toEqual(["3.797", "7.595", "15.19"].map((base_size) => ({ symbol: "QNT", intent: "trim", base_size, limit_price: "130" })));
     await ready();
+    expect(row("Buy the same back at")).toHaveTextContent("$129.05 or lower");
     expect(row("Slippage buffer")).toHaveTextContent("can't sell below the limit");
     expect(button("100%")).toHaveAttribute("aria-pressed", "true");
   });
@@ -342,6 +356,7 @@ describe("OrderPreviewModal", () => {
     await ready();
     expect(row("Stop")).toHaveTextContent("$0.0004301");
     expect(row("Limit")).toHaveTextContent("$0.0004283");
+    expect(row("Buy the same back at")).toHaveTextContent("$0.0004004 or lower");
     expect(row("Sell")).toHaveTextContent("250,000 AMP");
   });
 
@@ -356,6 +371,7 @@ describe("OrderPreviewModal", () => {
     expect(row("Limit")).toHaveTextContent("$130.00");
     fireEvent.click(confirmButton());
     await screen.findByText("Order placed on Coinbase");
+    expect(row("Buy the same back at")).toHaveTextContent("$127.75 or lower");
     expect(sent(SUBMIT)).toEqual([{ preview_id: "preview-1", client_order_id: "client-1" }]);
   });
 
@@ -396,6 +412,7 @@ describe("OrderPreviewModal", () => {
     expect(screen.getByText("Estimate")).toBeInTheDocument();
     expect(row("Estimated fee")).toHaveTextContent("$9.85 (0.60%)");
     expect(row("You keep at the limit")).toHaveTextContent("$1,631.58");
+    expect(row("Buy the same back at")).toHaveTextContent("$106.77 or lower");
     expect(confirmButton()).toBeDisabled();
     expect(screen.queryByRole("timer")).toBeNull();
     fireEvent.click(button("Aggressive"));

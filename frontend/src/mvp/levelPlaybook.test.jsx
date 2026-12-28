@@ -30,6 +30,7 @@ describe("buildPlaybook", () => {
     const { trim } = build(amp({ price_usd: 0.0005 }));
     expect(trim.reached).toBe(true);
     expect(trim.gross).toBeCloseTo(562.5, 6);
+    expect(trim.buyBack).toBe("0.000494"); // from the price, not the 0.0004818 target
   });
 
   it("gives the stop trigger, a limit under it and the same risk as the table at 100%", () => {
@@ -67,6 +68,36 @@ describe("buildPlaybook", () => {
     expect(screen.getByRole("region", { name: "Protect / stop at" })).toHaveTextContent("Stop $680.70 / Limit $677.97");
     // 3.5% under 770 beats 1.2 x 12.
     expect(screen.getByRole("region", { name: "Lock gains" })).toHaveTextContent("Stop $743.05 / Limit $740.07");
+  });
+
+  it("says on every card that sells how low the price must be to buy the same back", () => {
+    render(<LevelPlaybook holding={{ ...zec, ...zecRules, price_usd: 770, risk_levels: { ...zec.risk_levels, hourly_atr: 12 } }} owner="alpha" />);
+    const back = (name) => within(screen.getByRole("region", { name })).getByText("Buy the same back at").nextSibling;
+    // 0.6% each way, from the target or from a stop's limit: $677.97 and $740.07.
+    const read = () => ["Trim at", "Protect / stop at", "Lock gains"].map((name) => back(name).textContent);
+    expect(read()).toEqual(["$834.36 or lower", "$669.88 or lower", "$731.24 or lower"]);
+    fireEvent.click(screen.getByRole("button", { name: "100%" }));
+    expect(read()).toEqual(["$834.36 or lower", "$669.88 or lower", "$731.24 or lower"]);
+    fireEvent.change(screen.getByLabelText("Coinbase fee %"), { target: { value: "0" } });
+    expect(back("Trim at")).toHaveTextContent("$844.44 or lower");
+    expect(within(screen.getByRole("region", { name: "Dip / add zone" })).queryByText("Buy the same back at")).toBeNull();
+  });
+
+  it("starts from the account's own fee, and keeps what was typed over it", () => {
+    const at = (fee_rate) => <LevelPlaybook holding={{ ...zec, ...zecRules, fee_rate }} owner="alpha" />;
+    const { rerender } = render(at(undefined));
+    const trim = screen.getByRole("region", { name: "Trim at" });
+    const fee = screen.getByLabelText("Coinbase fee %");
+    expect(fee).toHaveValue(0.6);
+    expect(screen.getByText(/The fee is a guess/)).toBeInTheDocument();
+    rerender(at(0.0025));
+    expect(fee).toHaveValue(0.25);
+    expect(screen.getByText(/what Coinbase charges your account now/)).toBeInTheDocument();
+    expect(trim).toHaveTextContent("Buy the same back at$840.22 or lower");
+    fireEvent.change(fee, { target: { value: "1" } });
+    rerender(at(0.004));
+    expect(fee).toHaveValue(1);
+    expect(trim).toHaveTextContent("Buy the same back at$827.71 or lower");
   });
 
   it("widens lock gains to 1.2 hourly ATR and drops it when it adds nothing", () => {
@@ -116,6 +147,7 @@ describe("buildPlaybook", () => {
     expect(card.querySelector(".playbook-level strong")).toHaveTextContent("$0.024882");
     expect(card).toHaveTextContent("Suggested stop-limit (1.5% cushion)Stop $0.024882 / Limit $0.024508");
     expect(card).not.toHaveTextContent("Stop $0.026309 / Limit");
+    expect(card).toHaveTextContent("Buy the same back at$0.024215 or lower");
     // The feed stalls: still labelled, but no level is offered against an old price.
     rerender(<LevelPlaybook holding={{ ...aurora, price_feed_stale: true }} owner="alpha" />);
     expect(card).toHaveTextContent("Stop already breached ($0.026309 passed) at the last price seen");

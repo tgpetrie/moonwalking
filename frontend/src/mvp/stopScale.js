@@ -1,4 +1,5 @@
 import { DEFAULT_ASSUMPTIONS } from "./levelPlaybook.js";
+import { buyBackPrice } from "./portfolioPlan.js";
 import { CLOSEST, TIERS } from "./stopTiers.js";
 
 // The numbers behind the stop slider. Every stop is one the server offered
@@ -60,6 +61,8 @@ export const feeOf = (plan) => ({ rate: plan.fee_rate ?? DEFAULT_ASSUMPTIONS.fee
 export const worth = (coin) => Number(coin.base_size) * Number(coin.price);
 /** The least a sale brings, after the fee: a filled stop never sells under its limit. */
 export const kept = (coin, step, fee) => Number(coin.base_size) * Number(step.limit) * (1 - fee.rate);
+/** The highest price at which that money buys the same coins back. */
+export const buyBack = (coin, step, fee) => buyBackPrice(kept(coin, step, fee), coin.base_size, fee.rate, coin.price, step.stop, step.limit);
 /** What selling and buying back costs, in percent of the price. */
 export const roundTrip = (coin, fee) => fee.rate * 200 + (coin.spread_pct ?? 0);
 /** From which place on a sale brings back `paid` for each coin: -Infinity for all of them, Infinity for none. */

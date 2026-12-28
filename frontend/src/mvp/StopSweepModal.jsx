@@ -4,7 +4,7 @@ import { Notice, note, price, useDialogKeys, useSecondsLeft } from "./orderDialo
 import { dateTime } from "./portfolioFormat.js";
 import { useMovingStops } from "./RestingStops.jsx";
 import StopPlan from "./StopPlan.jsx";
-import { backShare, feeOf, hitShare, kept, stepAt, tooClose, withSteps } from "./stopScale.js";
+import { backShare, buyBack, feeOf, hitShare, kept, stepAt, tooClose, withSteps } from "./stopScale.js";
 import { HISTORY_COINS, haltStops, planStops, startStops, stopHistories, stopsStatus } from "./stopSweepClient.js";
 import { savePlace, savedPlace, tierLabel } from "./stopTiers.js";
 import "../styles/order-preview.css";
@@ -239,7 +239,7 @@ export default function StopSweepModal({ owner, symbols = null, costs = NO_COSTS
     const paid = costs[symbol] ?? null;
     const keeps = kept(coin, step, fee);
     return {
-      coin, step, history, paid, own: own[symbol], on: ticks[symbol] ?? !tooClose(step), kept: keeps,
+      coin, step, history, paid, own: own[symbol], on: ticks[symbol] ?? !tooClose(step), kept: keeps, again: buyBack(coin, step, fee),
       gain: paid === null ? null : keeps - paid * Number(coin.base_size),
       hit: hitShare(history, step.under), back: backShare(history, step.under), days: history?.days ?? 0,
     };

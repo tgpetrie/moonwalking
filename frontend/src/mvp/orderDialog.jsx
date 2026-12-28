@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { coins as count } from "./portfolioFormat.js";
 import { decimal } from "./portfolioPlan.js";
 
 // What the two order windows share: one order (OrderPreviewModal.jsx) and many
@@ -24,6 +25,14 @@ export function cash(value) {
   if (!number) return "Unavailable";
   return number.gt(0) && number.lt(0.01) ? "Under $0.01" : `$${exact(number.toFixed(2), 2)}`;
 }
+
+/** How many of a coin there are, and what all of them together are worth. */
+export const holding = ({ total, value_usd: value }) => `${count(total)} ${Number(total) === 1 ? "coin" : "coins"}${value === null ? "" : `, worth ${cash(value)}`}`;
+
+/** What a sale leaves, and how low the price must be for that to buy the same coins back. */
+export const Leaves = ({ money, size, symbol, again }) => (
+  <p>Keeps at least {cash(money)}{again ? <>. That buys the same {count(size)} {symbol} back at <b>{price(again)} or lower</b></> : null}</p>
+);
 
 export function Notice({ tone = "caution", title, children, ...rest }) {
   return (

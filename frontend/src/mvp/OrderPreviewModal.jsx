@@ -2,7 +2,7 @@ import { useEffect, useId, useReducer, useRef } from "react";
 import { createPortal } from "react-dom";
 import { buildOrderTicket, freeSize, loadOrderRules, previewOrder, rowBalance, snapSize, submitOrder } from "./coinbaseOrdersClient.js";
 import { Picker, cash, exact, note, price, useDialogKeys, useSecondsLeft } from "./orderDialog.jsx";
-import { decimal } from "./portfolioPlan.js";
+import { buyBackPrice, decimal } from "./portfolioPlan.js";
 import { postureFacts } from "./postureResolver.js";
 import { LIMIT_BUFFER_PCT, MID_LIMIT_BUFFER_PCT } from "./stopLimit.js";
 import { TIER_OPTIONS, USUAL_TIER } from "./stopTiers.js";
@@ -79,7 +79,7 @@ function LockedNotice({ balance, symbol, short }) {
   );
 }
 
-function PlacedOrder({ result }) {
+function PlacedOrder({ result, again }) {
   const { payload: order } = result;
   return (
     <section className="order-preview__notice" data-tone="ok" role="status">
@@ -89,6 +89,7 @@ function PlacedOrder({ result }) {
         ["Sell", `${exact(order.base_size)} ${order.symbol} on ${order.product_id}`],
         order.stop_price && ["Stop", price(order.stop_price)],
         ["Limit", price(order.limit_price)],
+        again && ["Buy the same back at", `${price(again)} or lower`],
         order.venue_status && ["Status", String(order.venue_status).toLowerCase()],
         ["Order ID", <code key="id">{order.order_id}</code>],
       ]} />
@@ -198,6 +199,9 @@ function OrderDialog({ holding, initialIntent, initialTier, onClose, onPlaced })
   const hasLock = Boolean(decimal(balance?.locked)?.gt(0));
   const protect = choice.intent === "protect";
   const buffer = terms?.limit_buffer;
+  // A resting sale can cost less than the fee for buying at once, so the higher one counts.
+  const buyFee = terms && Math.max(terms.commission_rate_pct / 100, holding.fee_rate ?? 0);
+  const again = terms && buyBackPrice(terms.net_proceeds, terms.base_size, buyFee, terms.limit_price, terms.stop_price, rules?.price_increment);
   const notes = preview ? [...(preview.warnings || []), ...(preview.adjustments || [])] : [];
 
   return createPortal(
@@ -208,7 +212,7 @@ function OrderDialog({ holding, initialIntent, initialTier, onClose, onPlaced })
           <button type="button" className="order-preview__close" aria-label="Close order preview" disabled={phase.kind === "sending"} onClick={close}>×</button>
         </header>
 
-        {phase.kind === "placed" ? <PlacedOrder result={phase.result} /> : <>
+        {phase.kind === "placed" ? <PlacedOrder result={phase.result} again={again} /> : <>
           <div className="order-preview__choices">
             <Picker label="Order type" options={INTENTS} value={choice.intent} disabled={locked}
               onChange={(intent) => choose({ intent, size: freeSize(latest.current, choice.shares[intent]) })} />
@@ -247,7 +251,13 @@ function OrderDialog({ holding, initialIntent, initialTier, onClose, onPlaced })
                 ["Before fee", cash(terms.gross_proceeds)],
                 [preview ? "Coinbase fee" : "Estimated fee", `${cash(terms.estimated_fee)} (${share(terms.commission_rate_pct)})`],
                 ["You keep at the limit", cash(terms.net_proceeds), true],
+                again && ["Buy the same back at", `${price(again)} or lower`, true],
               ]} />
+              {again ? (
+                <p className="order-preview__message">
+                  Price has to drop {share((1 - again / terms.limit_price) * 100)} below your limit before that money buys the same {exact(terms.base_size)} {symbol} again. The fee is counted both times.
+                </p>
+              ) : null}
               {protect && ticket.bufferPct ? (
                 <p className="order-preview__message">
                   The limit sits about {ticket.bufferPct}% under the stop so a fast drop can still fill{ticket.bufferPct > LIMIT_BUFFER_PCT ? `. It is wider here because this coin trades under ${ticket.bufferPct > MID_LIMIT_BUFFER_PCT ? "$250K" : "$1M"} a day` : ""}. If price falls past the limit, the order may not fill.
