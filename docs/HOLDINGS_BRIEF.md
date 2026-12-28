@@ -86,9 +86,9 @@ portfolio, whichever qualifies first:
 
 | Tier | Rule (defaults) | Alerts |
 | --- | --- | --- |
-| Large | ≥ $5,000 or ≥ 10% of the portfolio | Everything below, widest bands, lowest move and volume lines, "LOOK NOW" wording. Stop hit, near stop, trim hit and sharp drops are **urgent**. |
-| Medium | ≥ $500 or ≥ 2% of the portfolio | Narrower bands, higher lines, "Heads up" wording. Only a stop hit is urgent. |
-| Small | anything smaller | Page only, except a stop hit (urgent). |
+| Large | ≥ $5,000 or ≥ 10% of the portfolio | Everything below, widest bands, lowest move and volume lines. Stop hit, near stop, trim hit and sharp drops are **urgent**. |
+| Medium | ≥ $500 or ≥ 2% of the portfolio | Narrower bands, higher lines. Only a stop hit is urgent. |
+| Small | anything smaller | Page only: no message, unless the coin cannot be traded. `MW_WATCH_SMALL_TELEGRAM=1` sends them again. |
 
 Why these defaults: a 10% position moving 10% is a 1% hit to the whole
 account, which is worth stopping for; under 2% (and under $500) a coin can
@@ -181,27 +181,22 @@ Sharp moves and volume spikes are unchanged and described below.
 
 ## What an alert message says
 
-Each holdings alert (`backend/holding_alert_context.py`) carries the level table
-and up to three lines of real context instead of the old "Why this alert" FAQ:
+Each holdings alert is two or three lines: what happened (the headline opens
+the coin's row), then the price, the level and what is held, then, for a stop
+level, whether a real Coinbase stop stands behind it. With made-up numbers:
 
-- **Structure**: how the support zone behaved over the cached hourly candles,
-  e.g. "Support 0.000449–0.000450 tested 3 times in 50 h, held each time; price
-  is below it now". A touch is a run of hourly bars whose low reached the zone;
-  it held when the run's last close stayed at or above the zone low.
-- **Trend vs BTC**: the coin's 1 h and 24 h move next to BTC's, read as weaker,
-  in line or stronger (2-point gap).
-- **Catalyst**: the newest verified or corroborated report naming the coin in
-  the last hour, or "No verified news or vetted social catalyst in the last
-  hour". Unverified claims never reach Telegram.
+    SOL is at or below its stop
+    $94.00 now · stop $95.00 · you hold $1,000
+    No Coinbase stop on this coin.
 
-Candles come from the level cache the half-hourly brief already fills (it also
-warms BTC and ETH now); the watch never fetches candles. A missing input drops
-its line.
+Messages arrive **without sound**, except a large holding at its stop, a coin
+that cannot be traded, a disk that is filling up and a resting stop that could
+not be moved.
 
 Buttons under each alert:
 
-- **Open SYMBOL** goes to `https://bhabit.net/app/portfolio?focus=SYMBOL`. The
-  text link under the message goes there too.
+- **Open SYMBOL** goes to `https://bhabit.net/app/portfolio?focus=SYMBOL`, as
+  the headline does.
 - **Snooze 1h / Snooze 4h** mutes that coin's alerts. Snoozed alerts are still
   recorded (`SNOOZED`) and shown on the page. A snooze never mutes a stop hit
   or a halted pair, and stop-hit messages have no Snooze button. Open snoozes

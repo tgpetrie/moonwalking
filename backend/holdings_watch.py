@@ -480,11 +480,11 @@ def format_message(event: dict[str, Any], *, escalation: bool = False) -> str:
         return "🔴 " + html.escape(_headline(event))
     kind = event["kind"]
     dot = {"stop_hit": "🔴", "sharp_rise": "🟢", "trim_hit": "🟢"}.get(kind, "🟡")
-    facts = [f"${hb.fmt_price(event['price'])} now"]
+    facts = [f"{short_price(event['price'])} now"]
     if event.get("stop") and kind in STOP_KINDS:
-        facts.append(f"stop ${hb.fmt_price(event['stop'])}")
+        facts.append(f"stop {short_price(event['stop'])}")
     if event.get("trim") and kind in ("trim_hit", "near_trim"):
-        facts.append(f"take profit ${hb.fmt_price(event['trim'])}")
+        facts.append(f"take profit {short_price(event['trim'])}")
     facts.append(f"you hold {hb.fmt_usd(event['value_usd'])}")
     url = html.escape(alert_context.focus_url(event["symbol"]))
     lines = [
@@ -498,6 +498,12 @@ def format_message(event: dict[str, Any], *, escalation: bool = False) -> str:
     return "\n".join(lines)
 
 
+def short_price(value: float) -> str:
+    """Four figures are enough to read on a phone: $0.001234, $97.00, $1,234.56."""
+    places = max(2, 3 - math.floor(math.log10(value))) if value > 0 else 2
+    return f"${value:,.{places}f}"
+
+
 def coinbase_line(event: dict[str, Any]) -> str:
     """Whether a real order stands behind the level: the one thing to act on."""
     orders = [o for o in event.get("stop_orders") or [] if o.get("stop_price")]
@@ -507,7 +513,7 @@ def coinbase_line(event: dict[str, Any]) -> str:
         if not o.get("stop_triggered") and o["stop_price"] < event["price"]
     ]
     if armed:
-        levels = ", ".join(f"${hb.fmt_price(o['stop_price'])}" for o in armed)
+        levels = ", ".join(short_price(o["stop_price"]) for o in armed)
         return f"Your Coinbase stop is at {levels}."
     if orders:
         return "Your Coinbase stop was reached. Check that it sold."
