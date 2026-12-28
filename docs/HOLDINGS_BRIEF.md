@@ -400,11 +400,12 @@ minutes while the tab is visible) and, only when late, **Levels**.
 
 A held stop only moves up, so once the price falls through it the saved level is
 at or above spot, where Coinbase refuses a sell stop. No screen or message offers
-it as an order then. They say **Stop already breached ($X passed)** and show a new
-stop and limit under the live price: the stop a new position would get now, and
-at least 0.4% or one price step under it, whichever is more. Without a live price
-there is only the saved level, with no stop/limit pair. The saved level itself
-does not change, and alerts still use it. The rule lives in
+it as an order then. Both show a new stop and limit under the live price: the stop
+a new position would get now, and at least 0.4% or one price step under it,
+whichever is more. The screens show only that. Messages also name the old level:
+**Stop already breached ($X passed)**. Without a live price there is only the
+saved level, with no stop/limit pair. The saved level itself does not change, and
+alerts still use it. The rule lives in
 [stopGuard.js](../frontend/src/mvp/stopGuard.js) and in `next_stop` in
 [holding_defense.py](../backend/holding_defense.py), held to one table of cases.
 

@@ -64,8 +64,14 @@ order screen (`frontend/src/mvp/OrderPreviewModal.jsx`) filled in from that
 coin's own levels: a stop-limit for everything that is free to sell, or a trim
 of 25% (less if less is free). Once price is past the trim target, the limit
 rests 0.1% above the live price, because a limit at the target would sell at
-once. While live orders are off, the screen shows BHABIT's own estimates and
-cannot place anything.
+once.
+
+The screen asks one thing at a time: what to do, how much of the coin, and how
+far it may fall before it sells (a slider, see "The stop slider"). Under that it
+says what the order does: the least it leaves, the price to buy the same coins
+back at, and one sentence in plain words. Fees, limit and past prices are folded
+away. While live orders are off it shows BHABIT's own estimates, which follow
+the live price, and cannot place anything.
 
 - **Buy the same back at:** on every sale, the highest price of one coin at which
   the money from it buys the same coins again, with the fee paid both times:
@@ -83,8 +89,9 @@ cannot place anything.
   stays at least 2 ticks under the stop. `adjustments` says when it was moved.
 - **Stops the price has reached:** both steps refuse a stop at or above the live
   bid or the app's own live price (`invalid_stop_price`). When the coin's saved
-  stop is already passed, the screen fills in the new level under the price and
-  says so. It locks Confirm if the price reaches the previewed stop.
+  stop is already passed, the screen goes by the new level under the price and
+  leaves the old one out. It locks Confirm if the price reaches the previewed
+  stop.
 - **Book:** without `product_id`, the order uses the book the coin's open
   sells already rest on, then `-USD`, then `-USDC`.
 - **Quiet coins:** a Coinbase quote carries the time its book last changed. One
@@ -105,9 +112,9 @@ Coinbase before placing another.
 
 ### Stop tiers
 
-The owner picks how far from the price a stop starts. The pick is remembered on
-that device. It sets the stops of a sweep, where these four are places on a
-slider, and the tier the order screen starts on.
+The owner picks how far from the price a stop starts, on a slider. These four are
+places on it, and in between it goes by the name of the nearest. Where it is left
+for many coins is remembered on that device, and single orders start there too.
 One rule makes all four, from the coin's *room*: 2x its 14-hour ATR or 2.5x its
 48-hour ATR, whichever is wider (`tier_stops` in `backend/holding_defense.py`,
 `tierStops` in `frontend/src/mvp/stopGuard.js`).
@@ -140,7 +147,8 @@ in the sweep says so.
 ### Stops on many coins at once
 
 `Set stops` on the Portfolio page lists every held coin with the stop it would
-get, or why it gets none. One button places the ticked ones
+get, what that leaves and the price to buy back at, or why it gets none. One
+button places the ticked ones
 (`frontend/src/mvp/StopSweepModal.jsx`, `backend/stop_sweep.py`). Ticking rows on
 the page first limits it to those coins.
 
@@ -170,17 +178,25 @@ the page first limits it to those coins.
 
 ### The stop slider
 
-One slider sets every stop of the sweep, and each coin can get one of its own
-(`frontend/src/mvp/StopScale.jsx`, `stopScale.js`). Between two tiers it takes
-the nearest stop the server offered, so the page never makes up a price. Moving
-it asks the server nothing.
+One slider sets every stop of the sweep, and each coin can get one of its own. A
+single order has the same one (`frontend/src/mvp/StopPicker.jsx`,
+`StopScale.jsx`, `stopScale.js`). Its name and numbers change as it moves.
+
+- **Where it can stop:** at the four tiers and at even steps between them, up to
+  as close as a stop may start (`stop_ladder` in `backend/holding_defense.py`). A
+  sweep uses the stops the server sent. A single order works them out in the page
+  by the same rule (`stopLadder` in `frontend/src/mvp/stopGuard.js`), and the
+  server checks the one it gets.
+- **What it asks for:** nothing in a sweep. A single order asks Coinbase for a new
+  preview once the slider has been still for 0.4 seconds, and not at all while
+  live orders are off.
 
 - **You keep at least:** size times the limit price, less the fee Coinbase
   charges this account when a stop sells. A filled stop never sells under its
   limit. If price falls right past the limit, it may not sell at all.
 - **Normal hour:** how far the coin moves in one (its hourly ATR). An ordinary
   dip can hit a closer stop.
-- **Buy the same back at:** see above. Each coin's line in the list shows it too.
+- **Buy the same back at:** see above. In the list it is a column of its own.
 - **Fees:** the fee twice plus the spread, so what selling and buying the same
   coins back costs. When a closer stop is hit and price returns, that costs more
   than the dip.
@@ -199,7 +215,7 @@ coin's own number.
 ### Stops that move up
 
 A stop on Coinbase stays where it was put. The owner can let one follow its coin
-up, when placing it or later under `Stops on Coinbase`
+up, when placing it or later under `Stops you already have on Coinbase`
 (`backend/moving_stops.py`, `frontend/src/mvp/RestingStops.jsx`).
 
 - **When it moves:** only after an hour has closed high enough, never on a tick.
