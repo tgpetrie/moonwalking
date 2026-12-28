@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import OrderPreviewModal from "./OrderPreviewModal.jsx";
 import { buildOrderTicket, previewOrder, submitOrder } from "./coinbaseOrdersClient.js";
+import { TIERS } from "./stopTiers.js";
 
 // The network is faked at fetch, so these run the real client under the modal.
 
@@ -70,7 +71,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("the ticket", () => {
-  const ticket = (holding, choice = {}) => buildOrderTicket({ holding, rules: holding, intent: "protect", preset: "swing", slicePct: 100, ...choice });
+  const ticket = (holding, choice = {}) => buildOrderTicket({ holding, rules: holding, intent: "protect", tier: "normal", slicePct: 100, ...choice });
   const penny = (symbol, price, tick, stop) => qnt({
     symbol, quantity: 250000, price_usd: price, market_value_usd: price * 250000, price_increment: tick, base_increment: "1",
     risk_levels: { stop, support_low: stop, support_high: price, trim: price * 1.2, hourly_atr: price * 0.01 },
@@ -84,9 +85,8 @@ describe("the ticket", () => {
     ["LMTS", 0.013, "0.00001", 0.0125],
     ["LMTS on a coarse step", 0.013, "0.0001", 0.0125],
   ])("keeps 2 price steps between stop and limit for %s", (_name, price, tick, stop) => {
-    for (const preset of ["swing", "tight"]) {
-      const { body, unavailable } = ticket(penny("AMP", price, tick, stop), { preset });
-      if (unavailable) { expect(preset).toBe("tight"); continue; } // a coarse step can make both stops the same
+    for (const { key: tier } of TIERS) {
+      const { body } = ticket(penny("AMP", price, tick, stop), { tier });
       const gap = new Decimal(body.stop_price).minus(body.limit_price);
       expect(gap.gte(new Decimal(tick).times(2))).toBe(true);
       for (const value of [body.stop_price, body.limit_price]) {
@@ -115,7 +115,6 @@ describe("the ticket", () => {
   it.each([
     ["a stale price", { price_feed_stale: true }, {}, /no live price for this coin right now/],
     ["a passed stop with nothing to work a new one out from", { price_usd: 108, risk_levels: { stop: 108.5 } }, {}, /^Stop already breached \(\$108\.50 passed\)\. No level under the live price/],
-    ["a tight stop once the swing stop is passed", { price_usd: 108 }, { preset: "tight" }, /already under the swing stop/],
     ["a slice under one size step", { base_increment: "100" }, {}, /smaller than Coinbase can sell/],
     ["no levels", { risk_levels: {} }, {}, /No stop level yet/],
   ])("makes no order for %s", (_name, holding, choice, reason) => {
@@ -125,8 +124,32 @@ describe("the ticket", () => {
   });
 });
 
+describe("the stop tiers", () => {
+  const ticket = (holding, tier) => buildOrderTicket({ holding: qnt(holding), rules: RULES, intent: "protect", slicePct: 100, tier });
+  const deep = { risk_levels: { ...qnt().risk_levels, stop: 114 } };
+
+  it.each([
+    ["conservative", deep, "110.2", "Conservative: 4.8x hourly ATR under the live price"],
+    ["normal", deep, "114", "Your swing stop level"],
+    ["aggressive", {}, "111.15", "Aggressive: Halfway between Normal and Very aggressive"],
+    ["very_aggressive", {}, "113.8", "Very aggressive: 1.2x hourly ATR under the live price"],
+    // The saved stop is already further away than this tier would start.
+    ["conservative", {}, "108.5", "Same as Normal for this coin. Your swing stop level"],
+    // And here it is already closer.
+    ["very_aggressive", deep, "114", "Same as Normal for this coin. Your swing stop level"],
+  ])("rests a %s stop where the shared rule puts it", (tier, holding, stop_price, basis) => {
+    expect(ticket(holding, tier)).toMatchObject({ basis, body: { stop_price } });
+  });
+
+  it("starts every tier under the price once the saved stop is passed", () => {
+    const stops = TIERS.map(({ key }) => ticket({ price_usd: 108 }, key));
+    expect(stops.map(({ body }) => body.stop_price)).toEqual(["103.2", "105", "105.9", "106.8"]);
+    for (const { warning } of stops) expect(warning).toMatch(/^Stop already breached \(\$108\.50 passed\)/);
+  });
+});
+
 describe("a stop the price has already passed", () => {
-  const ticket = (holding, choice = {}) => buildOrderTicket({ holding, rules: holding, intent: "protect", preset: "swing", slicePct: 100, ...choice });
+  const ticket = (holding, choice = {}) => buildOrderTicket({ holding, rules: holding, intent: "protect", tier: "normal", slicePct: 100, ...choice });
   const aurora = {
     symbol: "AURORA", quantity: 1000, available_quantity: 1000, price_usd: 0.025757, volume_24h_usd: 90_000, tier: "small",
     price_increment: "0.000001", base_increment: "0.1", risk_levels: { stop: 0.026309, support_low: 0.0242, support_high: 0.0246, trim: 0.029 },
@@ -286,16 +309,24 @@ describe("OrderPreviewModal", () => {
     expect(screen.getByText(/^The limit sits/)).toHaveTextContent(`The limit sits about ${words}`);
   });
 
-  it("re-previews for the tight preset, a trim and each share", async () => {
+  it("opens at the tier it is given", async () => {
+    open(qnt(), { initialTier: "very_aggressive" });
+    await ready();
+    expect(button("Very aggressive")).toHaveAttribute("aria-pressed", "true");
+    expect(sent(PREVIEW)).toEqual([expect.objectContaining({ stop_price: "113.8", limit_price: "113.34" })]);
+  });
+
+  it("re-previews for another tier, a trim and each share", async () => {
     open();
     await ready();
-    fireEvent.click(button("Tight Lock-Gains"));
+    expect(button("Normal")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(button("Aggressive"));
     await waitFor(() => expect(sent(PREVIEW)).toHaveLength(2));
-    expect(sent(PREVIEW)[1]).toMatchObject({ intent: "protect", stop_price: "110.97", limit_price: "110.52" });
+    expect(sent(PREVIEW)[1]).toMatchObject({ intent: "protect", stop_price: "111.15", limit_price: "110.7" });
 
     fireEvent.click(button("Trim / Limit Sell"));
     await waitFor(() => expect(sent(PREVIEW)).toHaveLength(3));
-    expect(screen.queryByRole("group", { name: "Stop preset" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Stop tier" })).toBeNull();
     fireEvent.click(button("50%"));
     fireEvent.click(button("100%"));
     await waitFor(() => expect(sent(PREVIEW)).toHaveLength(5));
@@ -367,8 +398,8 @@ describe("OrderPreviewModal", () => {
     expect(row("You keep at the limit")).toHaveTextContent("$1,631.58");
     expect(confirmButton()).toBeDisabled();
     expect(screen.queryByRole("timer")).toBeNull();
-    fireEvent.click(button("Tight Lock-Gains"));
-    await waitFor(() => expect(row("Stop")).toHaveTextContent("$110.97"));
+    fireEvent.click(button("Aggressive"));
+    await waitFor(() => expect(row("Stop")).toHaveTextContent("$111.15"));
     expect(screen.getByText("Read-only preview")).toBeInTheDocument();
   });
 

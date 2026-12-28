@@ -248,13 +248,14 @@ def _make_plan(user: dict[str, Any]) -> tuple[dict[str, Any], int]:
     for position in positions:
         if position.symbol in STABLECOINS:
             skip = _skip("stablecoin", "A stablecoin needs no stop.")
-        elif position.problem is not None:
-            skip = _skip(position.problem.code, str(position.problem))
-        elif position.value < position.minimum_usd:
+        elif position.price and position.value < position.minimum_usd:
+            # First, because a coin this small needs no other reason.
             skip = _skip(
                 "size_too_small",
                 f"Worth less than Coinbase's ${position.minimum_usd:f} minimum order.",
             )
+        elif position.problem is not None:
+            skip = _skip(position.problem.code, str(position.problem))
         else:
             skip = _nothing_free(position)
         skips[position.symbol] = skip

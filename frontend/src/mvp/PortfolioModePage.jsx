@@ -24,8 +24,10 @@ import { dateTime, money, percent, signClass, unitPrice } from "./portfolioForma
 import { MATERIAL_USD, marketTrend, stopRollup } from "./postureResolver.js";
 import OrderPreviewModal from "./OrderPreviewModal.jsx";
 import PortfolioTriage from "./PortfolioTriage.jsx";
+import StopSweepModal from "./StopSweepModal.jsx";
 import { positionWithPlan } from "./positionLevels.js";
 import { portfolioTotals, revalue, withAllocation } from "./portfolioTotals.js";
+import { savedTier } from "./stopTiers.js";
 import { CleanZoneRadar } from "./PortfolioCockpitExtensions.jsx";
 
 const BACKGROUND_RETRY_MS = 20000;
@@ -559,7 +561,9 @@ export default function PortfolioModePage({ owner }) {
   const [state, setState] = useState({ loading: true, error: null });
   const [focusedSymbol, setFocusedSymbol] = useState(() => new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
   const [controls, setControls] = useDeskControls();
-  const [order, setOrder] = useState(null); // { holding, intent, plan } behind the open order preview
+  const [order, setOrder] = useState(null); // { holding, intent, plan, tier } behind the open order preview
+  const [sweep, setSweep] = useState(null); // { symbols } behind the open stop sweep, null symbols for every coin
+  const previewOrder = (holding, intent, plan) => setOrder({ holding, intent, plan, tier: savedTier(owner) });
   const [brief, setBrief] = useState();
   // Undefined means the initial request is pending. Null means use portfolio levels.
   const onBrief = useCallback((update) => {
@@ -711,7 +715,7 @@ export default function PortfolioModePage({ owner }) {
     if (!positions.has(symbol)) positions.set(symbol, {
       ...holding, owner, portfolio_total_usd: portfolioTotal, cash_usd: totals.cash,
       // The sheet is drawn outside this page. The order screen stays here, so it outlives the sheet.
-      onPreviewOrder: (intent, plan) => setOrder({ holding, intent, plan }),
+      onPreviewOrder: (intent, plan) => previewOrder(holding, intent, plan),
     });
   }
   // Looked up on every render, so Refresh Preview never reuses the levels from the click.
@@ -788,6 +792,11 @@ export default function PortfolioModePage({ owner }) {
             Balances updated {dateTime(portfolio?.updated_at)}
             {servedFromBackground ? " · refreshing in the background" : ""}
           </span>
+          {cryptoHoldings.length ? (
+            <button type="button" className="mw-button mw-button--primary" aria-haspopup="dialog" onClick={() => setSweep({ symbols: null })}>
+              Set stops
+            </button>
+          ) : null}
           <button type="button" className="mw-button mw-button--ghost" disabled={state.loading} onClick={() => load({ force: true })}>
             {state.loading ? "Refreshing" : "Refresh Coinbase"}
           </button>
@@ -804,9 +813,11 @@ export default function PortfolioModePage({ owner }) {
       <HoldingsBriefPanel onBrief={onBrief} controls={controls} holdings={displayedHoldings} onOpenCoin={openAlertCoin} />
       <PortfolioTriage key={owner} owner={owner} observationsReady={brief !== undefined && marketContext !== undefined}
         holdings={displayedHoldings} market={marketTrend(marketContext, cryptoHoldings)}
-        onOpen={openHolding} onPreviewOrder={(holding, intent) => setOrder({ holding, intent })} focusedSymbol={focusedSymbol} />
-      {order && <OrderPreviewModal holding={positionWithPlan(orderRow, order.plan)} initialIntent={order.intent}
+        onOpen={openHolding} onPreviewOrder={(holding, intent) => previewOrder(holding, intent)}
+        onSetStops={(symbols) => setSweep({ symbols })} focusedSymbol={focusedSymbol} />
+      {order && <OrderPreviewModal holding={positionWithPlan(orderRow, order.plan)} initialIntent={order.intent} initialTier={order.tier}
         onClose={() => setOrder(null)} onPlaced={() => load({ force: true })} />}
+      {sweep && <StopSweepModal owner={owner} symbols={sweep.symbols} onClose={() => setSweep(null)} onPlaced={() => load({ force: true })} />}
       <CleanZoneRadar />
       <details className="desk-more"><summary>Portfolio metrics, cost basis &amp; open orders</summary>
       <PortfolioPulseBar holdings={displayedHoldings} summary={summary} total={portfolioTotal} marketContext={marketContext} />

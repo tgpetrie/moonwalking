@@ -308,6 +308,15 @@ def _closed(desk):
         desk.listed[f"QNT-{quote}"]["trading_disabled"] = True
 
 
+def _tiny(desk):
+    desk.hold("QNT", "0.005", "117.87", QNT)
+
+
+def _tiny_and_closed(desk):
+    _tiny(desk)
+    _closed(desk)
+
+
 def _no_level(desk):
     desk.entries["QNT"] = {
         "symbol": "QNT",
@@ -327,7 +336,9 @@ def _no_level(desk):
             "stop_stranded",
             "have not sold",
         ),
-        (lambda desk: desk.hold("QNT", "0.005", "117.87", QNT), "size_too_small", "$1"),
+        (_tiny, "size_too_small", "$1"),
+        # Too small says enough. The owner need not look into the rest.
+        (_tiny_and_closed, "size_too_small", "$1"),
         (_closed, "market_unavailable", "cannot take a sell order"),
         (
             lambda desk: backend_app.last_current_prices.update(timestamp=1),

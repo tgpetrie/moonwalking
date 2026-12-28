@@ -96,6 +96,7 @@
 .triage-details .is-negative { color: var(--signal-negative); }
 .triage-note { margin: 12px 0; color: var(--mw-muted); font-size: 12px; }
 .triage > :is(footer, .triage-empty) { margin: 0; padding: 11px 16px; color: var(--mw-muted); font-size: 13px; }
+.triage > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 
 /* Narrow list: brief and range move under the coin and its value. */
 @container (max-width: 760px) {

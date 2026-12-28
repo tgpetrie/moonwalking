@@ -61,6 +61,7 @@
 
 @media (max-width: 480px) {
   .order-preview { padding: 0; place-items: end stretch; }
+  .order-preview__picker[data-count="4"] { display: grid; grid-template-columns: 1fr 1fr; }
   .order-preview__panel { max-width: none; padding: var(--space-4); }
   /* The details scroll; the time left and the buttons stay in view. */
   .order-preview footer { position: sticky; bottom: 0; margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-4)); padding: var(--space-3) var(--space-4); background: #0c0912; border-top: 1px solid var(--mw-line); }
