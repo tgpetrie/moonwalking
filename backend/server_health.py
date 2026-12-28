@@ -26,7 +26,9 @@ CHECK_EVERY_SECONDS = 300
 MACHINE = {"Darwin": "Mac", "Windows": "Windows PC"}.get(platform.system(), "server")
 
 # One switch for the check and its message: MW_DISK_WATCH_ENABLED.
-disk_sender = TelegramSender(enabled_env="MW_DISK_WATCH_ENABLED", topic="SERVER")
+disk_sender = TelegramSender(
+    enabled_env="MW_DISK_WATCH_ENABLED", topic="SERVER", loud=True
+)
 
 
 def disk_free_gb() -> float | None:

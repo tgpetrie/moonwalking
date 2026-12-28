@@ -74,14 +74,15 @@ def test_persisted_zec_defense_is_live_in_every_mode(tmp_path, monkeypatch, mode
     tick(1009, 690)
     assert any(
         "above its stop" in s
-        and "Spot $690.00 · Protect Stop $680.70 (-1.35% · ~$20 at risk)" in s
-        and "UNPROTECTED — no Coinbase stop order" in s
+        and "$690.00 now · stop $680.70" in s
+        and "No Coinbase stop on this coin." in s
         for s in sender.messages
     )
     tick(1017, 679)
     assert any(
         "at or below its stop" in s
-        and "Spot $679.00 · Stop already breached ($680.70 passed)" in s
+        and "$679.00 now · stop $680.70" in s
+        and "breached" not in s
         for s in sender.messages
     )
     assert published()["stop_trigger"] == 680.70

@@ -35,7 +35,7 @@ The Fed feed starts with a byte-order mark; it is decoded as `utf-8-sig`.
    a coin you hold (from the latest holdings brief).
 3. The same story from other outlets is merged. Score = points x best source
    weight + 0.8 per extra outlet (up to 3).
-4. Score >= 3.0 alerts ("Heads up"); >= 4.6 is urgent. A Fed rate decision
+4. Score >= 3.0 alerts; >= 4.6 is urgent. A Fed rate decision
    or FOMC statement from the Fed's own feed is always urgent.
 5. A story alerts once. If it later turns urgent, one follow-up goes out.
 

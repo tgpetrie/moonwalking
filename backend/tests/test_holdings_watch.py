@@ -80,8 +80,8 @@ def test_large_position_near_stop_is_urgent_look_now():
     event = events[0]
     assert event["tier"] == "large" and event["urgent"] is True
     text = hw.format_message(event)
-    assert "LOOK NOW" in text and "SOL is 2.1% above its stop" in text
-    assert "no orders placed" in text and "/app/portfolio" in text
+    assert "SOL is 2.1% above its stop" in text and "stop $95.00" in text
+    assert "/app/portfolio?focus=SOL" in text and len(text.splitlines()) <= 3
 
 
 def test_medium_position_has_a_narrower_band():
@@ -96,7 +96,7 @@ def test_medium_position_has_a_narrower_band():
         [entry], {"SOL": 96.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
     )
     assert _kinds(events) == ["near_stop"] and events[0]["urgent"] is False
-    assert "Heads up" in hw.format_message(events[0])
+    assert "you hold $768" in hw.format_message(events[0])
 
 
 def test_small_position_alerts_only_on_stop_hit():
@@ -105,7 +105,8 @@ def test_small_position_alerts_only_on_stop_hit():
     assert hw.evaluate([entry], {"SOL": 95.5}, tape=tape, now=1, total_usd=50_000) == []
     events = hw.evaluate([entry], {"SOL": 94.0}, tape=tape, now=1, total_usd=50_000)
     assert _kinds(events) == ["stop_hit"] and events[0]["urgent"] is True
-    assert "small position" in hw.format_message(events[0])
+    assert "you hold $94" in hw.format_message(events[0])
+    assert hw.quiet_small(events[0])
 
 
 def test_trim_hit_and_near_trim():
@@ -189,7 +190,7 @@ def test_volume_spike_uses_tier_multiple():
         volume_ratios={"SOL": 3.5},
     )
     assert _kinds(events) == ["volume_spike"]
-    assert "3.5× the previous hour" in hw.format_message(events[0])
+    assert "trading 3.5× more than the hour before" in hw.format_message(events[0])
     medium = _entry(qty=8)
     assert (
         hw.evaluate(
@@ -259,7 +260,7 @@ def test_escalation_only_when_materially_worse(store):
     )
     result = hw.deliver(much, store=store, sender=sender, now=1020)
     assert result[0]["delivery"] == "sent"
-    assert "worse than the last alert" in sender.sent[-1]
+    assert "Worse than the last alert." in sender.sent[-1]
 
 
 def test_minor_alerts_respect_daily_cap_but_urgent_do_not(store, monkeypatch):
@@ -385,17 +386,35 @@ def test_expire_carried_only_touches_old_carried_levels(monkeypatch):
     assert out["ETH"]["atr_pct"] == carried["atr_pct"]
 
 
-def test_alert_carries_context_lines_not_the_old_faq():
+def test_an_alert_is_short_and_says_whether_a_real_stop_is_there():
     events = hw.evaluate(
         [_entry()], {"SOL": 97.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
     )
-    text = hw.format_message(
-        events[0],
-        context_lines=["1h -2.0% vs BTC -0.1%: weaker than BTC."],
+    event = {**events[0], "orders_known": True, "stop_orders": []}
+    lines = hw.format_message(event).splitlines()
+    assert len(lines) == 3 and lines[2] == "No Coinbase stop on this coin."
+    armed = {**event, "stop_orders": [{"stop_price": 94.0}]}
+    assert "Your Coinbase stop is at $94.00." in hw.format_message(armed)
+    passed = {**event, "stop_orders": [{"stop_price": 99.0, "stop_triggered": True}]}
+    assert "Check that it sold." in hw.format_message(passed)
+
+
+def test_a_small_holding_is_listed_but_sends_no_message(store, monkeypatch):
+    events = hw.evaluate(
+        [_entry(qty=1)], {"SOL": 94.0}, tape=hw.PriceTape(), now=1, total_usd=50_000
     )
-    assert "Why this alert" not in text and "<blockquote" not in text
-    assert "• 1h -2.0% vs BTC -0.1%: weaker than BTC." in text
-    assert "/app/portfolio?focus=SOL" in text
+    sender = FakeSender()
+    result = hw.deliver(events, store=store, sender=sender, now=1)
+    assert sender.sent == [] and result[0]["delivery"] == "skipped:small_holding"
+    monkeypatch.setenv("MW_WATCH_SMALL_TELEGRAM", "1")
+    assert not hw.quiet_small(events[0])
+
+
+def test_only_a_large_stop_or_a_halt_makes_a_sound():
+    assert hw.makes_a_sound("stop_hit", "large")
+    assert hw.makes_a_sound("pair_halted", "medium")
+    assert not hw.makes_a_sound("stop_hit", "medium")
+    assert not hw.makes_a_sound("near_stop", "large")
 
 
 def test_cap_reset_reopens_the_daily_minor_cap(store, monkeypatch):

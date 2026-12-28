@@ -174,31 +174,22 @@ def tag_for(symbol: str, held: set[str] | None, watched: set[str]) -> str:
 
 
 def format_message(coin: dict[str, Any], tag: str) -> str:
+    """Two lines: which coin ran how far, then its price and what was traded."""
     symbol = coin["symbol"]
     minutes = coin.get("window_minutes")
-    window = "1h" if minutes is None or minutes >= 55 else f"{minutes}m"
-    if coin["kind"] == "breakout":
-        why = f"Cleared +{coin['tier']}% over 24 hours"
-    else:
-        why = f"Up {BURST_1H_PCT:.0f}% or more within an hour"
-    stats = (
-        f"{symbol} {_pct(coin['pct_24h'])} (24h) · {_pct(coin['pct_1h'])} ({window})"
-        f" · Spot ${hb.fmt_price(coin['price'])}"
-        f" · 24h Vol {_volume(coin['volume_usd'])} · Pair {coin['pair']}"
+    window = "1 hour" if minutes is None or minutes >= 55 else f"{minutes} min"
+    head = f"{symbol} {_pct(coin['pct_24h'])} today"
+    facts = (
+        f"{_pct(coin['pct_1h'])} in {window} · ${hb.fmt_price(coin['price'])} now"
+        f" · {_volume(coin['volume_usd'])} traded"
     )
     if coin["limit_only"]:
-        stats += " (limit orders only)"
-    return "\n".join(
-        [
-            "<b>🚀 MARKET MOVER · TRADABLE ON COINBASE</b>",
-            f"<b>{html.escape(tag)}</b> · {html.escape(why)}",
-            "",
-            html.escape(stats),
-            "",
-            f'<a href="{html.escape(focus_url(symbol))}">'
-            f"Open {html.escape(symbol)} in BHABIT →</a>",
-            "<i>A price move, not a forecast. Alert only: no orders placed.</i>",
-        ]
+        facts += " · limit orders only"
+    if tag in ("In Portfolio", "On Watchlist"):
+        facts += f" · {tag.lower()}"
+    return (
+        f'🚀 <a href="{html.escape(focus_url(symbol))}"><b>{html.escape(head)}</b></a>\n'
+        f"{html.escape(facts)}"
     )
 
 

@@ -315,6 +315,8 @@ describe("OrderPreviewModal", () => {
     expect(row("Slippage buffer")).toHaveTextContent("0.41% · up to $6.68");
     expect(row("Coinbase fee")).toHaveTextContent("$6.57 (0.40%)");
     expect(row("You keep at least")).toHaveTextContent("$1,634.86 after the fee. Worth $1,746.85 now.");
+    // In sight before anything is pressed, not only inside the folded details.
+    expect(screen.getByText(/^Coinbase fee if it sells/)).toHaveTextContent("Coinbase fee if it sells: about $6.57, already taken off what you keep.");
     // 15.19 coins at $107.19 cost $1,634.73 with Coinbase's 0.4%.
     expect(row("Buy the same back at")).toHaveTextContent("$107.19 or lower for one QNT, both fees counted.");
     expect(screen.getByText(/^Price has to drop/)).toHaveTextContent("Price has to drop 0.81% below your limit before that money buys the same 15.19 QNT again. The fee is counted both times.");

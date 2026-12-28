@@ -97,7 +97,7 @@ def test_a_healthy_usdc_pair_survives_a_halted_usd_pair(scan):
         product("META-USD", 58, trading_disabled=True),
         product("META-USDC", 58),
     )
-    assert "Pair META-USDC" in scan.sender.sent[0][0]
+    assert "META " in scan.sender.sent[0][0]
 
 
 def test_volume_floor_defaults_to_one_million_and_is_configurable(scan, monkeypatch):
@@ -117,7 +117,7 @@ def test_volume_falls_back_to_base_volume_times_price(scan):
 def test_usd_and_usdc_books_alert_once_as_usd(scan):
     result = scan(product("META-USDC", 58), product("META-USD", 58))
     assert len(result["alerts"]) == 1
-    assert "Pair META-USD" in scan.sender.sent[0][0]
+    assert "META " in scan.sender.sent[0][0]
     assert "META-USDC" not in scan.sender.sent[0][0]
 
 
@@ -148,12 +148,8 @@ def test_unheld_meta_breakout_fires_once(scan):
         assert scan(meta, at=NOW + step * POLL)["alerts"] == []
     text, topic, markup = scan.sender.sent[0]
     assert len(scan.sender.sent) == 1 and topic == "MOVERS"
-    assert "🚀 MARKET MOVER · TRADABLE ON COINBASE" in text
-    assert "Unheld Opportunity" in text and "Cleared +50% over 24 hours" in text
-    assert (
-        "META +58.2% (24h) · n/a (1h) · Spot $2.84 · 24h Vol $1.3M · Pair META-USD"
-        in text
-    )
+    assert "META +58.2% today" in text and len(text.splitlines()) == 2
+    assert "$2.84 now · $1.3M traded" in text
     link = "https://bhabit.net/app/portfolio?focus=META"
     assert f'href="{link}"' in text
     assert markup["inline_keyboard"][0][0]["url"] == link
@@ -198,7 +194,7 @@ def test_exactly_fifteen_percent_in_an_hour_fires_once(scan):
     scan(product("A-USD", 1, price=100))
     result = scan(product("A-USD", 16, price=115), at=NOW + 3600)
     assert [a["kind"] for a in result["alerts"]] == ["burst"]
-    assert "+15.0% (1h)" in scan.sender.sent[0][0]
+    assert "+15.0% in 1 hour" in scan.sender.sent[0][0]
     later = scan(product("A-USD", 20, price=119), at=NOW + 3600 + POLL)
     assert later["alerts"] == []
 
@@ -211,7 +207,7 @@ def test_under_fifteen_percent_stays_quiet(scan):
 def test_a_burst_with_little_history_shows_its_real_window(scan):
     scan(product("A-USD", 1, price=100))
     scan(product("A-USD", 20, price=120), at=NOW + 1200)
-    assert "+20.0% (20m)" in scan.sender.sent[0][0]
+    assert "+20.0% in 20 min" in scan.sender.sent[0][0]
 
 
 def test_the_hour_uses_the_price_an_hour_ago_not_an_older_one(scan):

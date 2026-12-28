@@ -117,6 +117,23 @@ def max_urgent_per_hour() -> int:
     return hb.env_int("MW_WATCH_MAX_URGENT_PER_HOUR", 12, 1, 120)
 
 
+STOP_KINDS = ("near_stop", "stop_hit", "support_broken", "sharp_drop")
+
+
+def makes_a_sound(kind: str, tier: str) -> bool:
+    """A large holding at its stop, or a coin that cannot be sold."""
+    return kind == "pair_halted" or (kind == "stop_hit" and tier == "large")
+
+
+def quiet_small(event: dict[str, Any]) -> bool:
+    """Small holdings stay on the Portfolio page and send no message."""
+    return (
+        event.get("tier") == "small"
+        and event.get("kind") != "pair_halted"
+        and not hb.env_int("MW_WATCH_SMALL_TELEGRAM", 0, 0, 1)
+    )
+
+
 def is_urgent(kind: str, tier: str) -> bool:
     if kind in ("stop_hit", "pair_halted"):
         return True
@@ -441,9 +458,9 @@ def _headline(event: dict[str, Any]) -> str:
     if kind == "near_stop":
         return f"{s} is {event['stop_dist']:.1f}% above its stop"
     if kind == "trim_hit":
-        return f"{s} reached its first trim"
+        return f"{s} reached its take-profit level"
     if kind == "near_trim":
-        return f"{s} is {event['trim_dist']:.1f}% below its first trim"
+        return f"{s} is {event['trim_dist']:.1f}% below its take-profit level"
     if kind == "support_broken":
         return f"{s} slipped below its support zone ({hb.fmt_price(event.get('support_low'))})"
     if kind == "support_held":
@@ -451,82 +468,60 @@ def _headline(event: dict[str, Any]) -> str:
     if kind in {"sharp_drop", "sharp_rise"}:
         verb = "fell" if kind == "sharp_drop" else "rose"
         return (
-            f"{s} {verb} {abs(event['move_pct']):.1f}% in {event['window_minutes']} min "
-            f"(its alert line is {event['line_pct']:.1f}%)"
+            f"{s} {verb} {abs(event['move_pct']):.1f}% in {event['window_minutes']} min"
         )
     if kind == "volume_spike":
-        return f"{s} traded {event['volume_ratio']:.1f}× the previous hour's volume"
+        return f"{s} is trading {event['volume_ratio']:.1f}× more than the hour before"
     return f"{s} alert"
 
 
-def format_message(
-    event: dict[str, Any],
-    *,
-    escalation: bool = False,
-    context_lines: list[str] | None = None,
-) -> str:
-    """Telegram HTML, laid out to scan: alert level, what happened, the
-    position, an aligned block of levels, up to three lines of real context
-    (:mod:`holding_alert_context`), then the coin's link and the caveat."""
-    tier = event["tier"]
+def format_message(event: dict[str, Any], *, escalation: bool = False) -> str:
+    """Telegram HTML that reads at a glance: what happened, then the price, the
+    level it is about and what is held. The headline opens the coin's row."""
     if event["kind"] == "pair_halted":
-        return "🔴 " + _headline(event)
-    if tier == "large":
-        lead = "🔴 LOOK NOW" if event["urgent"] else "🟠 LOOK NOW"
-    elif tier == "medium":
-        lead = "🔴 Heads up" if event["urgent"] else "🟡 Heads up"
-    else:
-        lead = "🔴 Stop hit · small position"
-    size = f"{tier.capitalize()} position · {hb.fmt_usd(event['value_usd'])}"
-    if event.get("share_pct") is not None:
-        size += f" · {event['share_pct']:.0f}% of portfolio"
-
-    rows = [("Price", hb.fmt_price(event["price"]), "")]
-    if event.get("stop"):
-        rows.append(
-            ("Stop", hb.fmt_price(event["stop"]), f"{-event['stop_dist']:+.1f}%")
-        )
-    if event.get("trim"):
-        rows.append(
-            ("Trim", hb.fmt_price(event["trim"]), f"{event['trim_dist']:+.1f}%")
-        )
-    width = max(len(price) for _, price, _ in rows)
-    table = "\n".join(
-        f"{label:<6}{price:>{width}}  {dist}".rstrip() for label, price, dist in rows
-    )
-
-    lines = [f"<b>{html.escape(lead)}</b>"]
+        return "🔴 " + html.escape(_headline(event))
+    kind = event["kind"]
+    dot = {"stop_hit": "🔴", "sharp_rise": "🟢", "trim_hit": "🟢"}.get(kind, "🟡")
+    facts = [f"{short_price(event['price'])} now"]
+    if event.get("stop") and kind in STOP_KINDS:
+        facts.append(f"stop {short_price(event['stop'])}")
+    if event.get("trim") and kind in ("trim_hit", "near_trim"):
+        facts.append(f"take profit {short_price(event['trim'])}")
+    facts.append(f"you hold {hb.fmt_usd(event['value_usd'])}")
+    url = html.escape(alert_context.focus_url(event["symbol"]))
+    lines = [
+        f'{dot} <a href="{url}"><b>{html.escape(_headline(event))}</b></a>',
+        html.escape(" · ".join(facts)),
+    ]
+    if kind in STOP_KINDS and event.get("stop"):
+        lines.append(html.escape(coinbase_line(event)))
     if escalation:
-        lines.append("<i>⚠️ worse than the last alert</i>")
-    lines += [
-        "",
-        f"<b>{html.escape(_headline(event))}</b>",
-        html.escape(size),
-        "",
-        f"<pre>{html.escape(table)}</pre>",
-    ]
-    if context_lines:
-        lines += [""] + ["• " + html.escape(line) for line in context_lines]
-    if event.get("stop") and event["kind"] in (
-        "near_stop",
-        "stop_hit",
-        "support_broken",
-        "sharp_drop",
-    ):
-        lines.append(html.escape(hb.risk_text(event, event["price"], event["stop"])))
-    if event.get("transition") and event["kind"] != "stop_hit":
-        lines.append(
-            "<i>"
-            + html.escape(f"Sends again only when {event['symbol']}'s state changes.")
-            + "</i>"
-        )
-    lines += [
-        "",
-        f'<a href="{html.escape(alert_context.focus_url(event["symbol"]))}">'
-        f"Open {html.escape(event['symbol'])} on the Portfolio page →</a>",
-        "<i>Sell-level formula, not proven to predict. Alert only: no orders placed.</i>",
-    ]
+        lines.append("Worse than the last alert.")
     return "\n".join(lines)
+
+
+def short_price(value: float) -> str:
+    """Four figures are enough to read on a phone: $0.001234, $97.00, $1,234.56."""
+    places = max(2, 3 - math.floor(math.log10(value))) if value > 0 else 2
+    return f"${value:,.{places}f}"
+
+
+def coinbase_line(event: dict[str, Any]) -> str:
+    """Whether a real order stands behind the level: the one thing to act on."""
+    orders = [o for o in event.get("stop_orders") or [] if o.get("stop_price")]
+    armed = [
+        o
+        for o in orders
+        if not o.get("stop_triggered") and o["stop_price"] < event["price"]
+    ]
+    if armed:
+        levels = ", ".join(short_price(o["stop_price"]) for o in armed)
+        return f"Your Coinbase stop is at {levels}."
+    if orders:
+        return "Your Coinbase stop was reached. Check that it sold."
+    if event.get("orders_known") is True:
+        return "No Coinbase stop on this coin."
+    return "Coinbase stop order status unknown."
 
 
 def plain_message(event: dict[str, Any]) -> str:
@@ -673,6 +668,18 @@ def deliver(events, *, store, sender, now, market=None):
                 store.pending_alerts.append(item)
                 results.append(dict(symbol=symbol, kind=kind, delivery="SNOOZED"))
                 continue
+            if quiet_small(event):
+                delivery = "skipped:small_holding"
+                if event.get("breach"):
+                    breach.settle(store, event, delivery, now)
+                text = optional(
+                    "message layout", lambda: format_message(event)
+                ) or plain_message(event)
+                item = (event, now, delivery, None, None, escalation, text)
+                recent.append(item)
+                store.pending_alerts.append(item)
+                results.append(dict(symbol=symbol, kind=kind, delivery=delivery))
+                continue
             queue.append((event, escalation))
         held, digest_id = optional(
             "dip digest",
@@ -682,19 +689,9 @@ def deliver(events, *, store, sender, now, market=None):
         for index, (event, escalation) in enumerate(queue):
             symbol, kind = event["symbol"], event["kind"]
             held_back = index in held
-            context_lines = (
-                None
-                if held_back
-                else optional(
-                    "alert context",
-                    lambda: alert_context.lines(store, event, market, now),
-                )
-            )
             text = optional(
                 "message layout",
-                lambda: format_message(
-                    event, escalation=escalation, context_lines=context_lines
-                ),
+                lambda: format_message(event, escalation=escalation),
             ) or plain_message(event)
             receipt = None
             bundle = (
@@ -738,8 +735,12 @@ def deliver(events, *, store, sender, now, market=None):
                             )
                             else "TRIMS"
                         )
+                        sound = makes_a_sound(kind, event["tier"])
                         ok, detail = sender.dispatch(
-                            text, topic, markup=alert_context.buttons(event)
+                            text,
+                            topic,
+                            markup=alert_context.buttons(event),
+                            **({"loud": True} if sound else {}),
                         )
                         receipt = sender.local.receipt
                     else:

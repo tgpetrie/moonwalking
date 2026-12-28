@@ -100,6 +100,7 @@ describe("the list", () => {
     // 10 coins at $113.04 and the fee cost $1,137.18. At $113.05 it is $1,137.28, more than the sale left.
     expect(line("QNT")).toHaveTextContent("Stop at$114.87 2.55% underYou keep at least$1,137.24 of $1,178.70Buy back at$113.04 or lower");
     expect(tile("You keep at least")).toHaveTextContent("$2,274.47 of the $2,357.40 they are worth now, if both stops sell, after fees.");
+    expect(step("What these stops do")).toHaveTextContent("Coinbase fees if they sell: about $");
     expect(step("What these stops do")).toHaveTextContent("A stop may not sell if the price drops right past its limit.");
     expect(place(2)).toBeEnabled();
     expect(screen.getByRole("timer")).toHaveTextContent(/^Prices are good for (3:00|2:59)$/);

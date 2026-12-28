@@ -137,7 +137,7 @@ def test_fomc_statement_is_urgent_and_sent_once(tmp_path):
     net.set(FED, [("Federal Reserve issues FOMC statement", NOW + 100)])
     result = watcher.tick(store=store, sender=sender, now=NOW + 120)
     assert [r["urgent"] for r in result["news"]] == [True]
-    assert "URGENT · Fed / rates" in sender.sent[0]
+    assert "Urgent · Fed / rates" in sender.sent[0]
     again = watcher.tick(store=store, sender=sender, now=NOW + 300)
     assert again["news"] == [] and len(sender.sent) == 1
 
@@ -178,7 +178,7 @@ def test_one_outlet_war_story_waits_for_corroboration_then_alerts_once(tmp_path)
     )
     result = watcher.tick(store=store, sender=sender, now=NOW + 400)
     assert len(result["news"]) == 1 and len(sender.sent) == 1
-    assert "also" in sender.sent[0]
+    assert "more" in sender.sent[0]
 
 
 def test_old_headlines_are_ignored(tmp_path):
@@ -328,7 +328,7 @@ def test_messages_escape_html():
     text = nw.format_story(story, urgent=False, now=NOW + 300)
     assert "<script>" not in text and "&lt;script&gt;" in text
     assert 'href="https://a.test/?a=1&amp;b=2"' in text
-    assert "Heads up" in text and "5 min ago" in text
+    assert "Urgent" not in text and "5 min ago" in text
 
 
 def test_news_sender_has_its_own_switch(monkeypatch):
@@ -416,7 +416,7 @@ def test_restart_still_sends_the_urgent_follow_up(tmp_path):
     )
     result = watcher.tick(store=store, sender=sender, now=NOW + 200)
     assert [r["delivery"] for r in result["news"]] == ["sent"]
-    assert "update" in sender.sent[0] and "URGENT" in sender.sent[0]
+    assert "update" in sender.sent[0] and "Urgent" in sender.sent[0]
 
 
 def test_story_out_at_startup_stays_quiet_when_other_outlets_copy_it(tmp_path):

@@ -82,7 +82,7 @@ FINE = frozenset({"price_too_near", "stop_high_enough"})
 
 # One switch for the whole thing and its message.
 SWITCH = "MW_MOVING_STOPS_ENABLED"
-sender = TelegramSender(enabled_env=SWITCH, topic="STOPS")
+sender = TelegramSender(enabled_env=SWITCH, topic="STOPS", loud=True)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS moving_stops (
