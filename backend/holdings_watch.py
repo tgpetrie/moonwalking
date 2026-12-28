@@ -467,7 +467,9 @@ def _headline(event: dict[str, Any]) -> str:
         return f"{s} reclaimed its support zone after breaking it"
     if kind in {"sharp_drop", "sharp_rise"}:
         verb = "fell" if kind == "sharp_drop" else "rose"
-        return f"{s} {verb} {abs(event['move_pct']):.1f}% in {event['window_minutes']} min"
+        return (
+            f"{s} {verb} {abs(event['move_pct']):.1f}% in {event['window_minutes']} min"
+        )
     if kind == "volume_spike":
         return f"{s} is trading {event['volume_ratio']:.1f}× more than the hour before"
     return f"{s} alert"
