@@ -12,38 +12,56 @@ import { LIMIT_BUFFER_PCT, limitUnder } from "./stopLimit.js";
 const MAX_DISTANCE = 0.08;
 const MAX_LARGE_RISK_USD = 120;
 const LARGE_DEFENSE_VALUE_USD = 1000;
+// The outer stop tiers, as shares of the room Normal starts with.
+const WIDE_SHARE = 1.6;
+const CLOSE_SHARE = 0.4;
 
 export const positive = (value) => {
   const parsed = Number(value);
   return value !== null && value !== undefined && value !== "" && Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 };
 
+/** How far under its peak a new swing stop starts, in hourly ATRs. Null without an ATR. */
+function swingRoom({ fastAtr, slowAtr }) {
+  const fast = positive(fastAtr);
+  const slow = positive(slowAtr);
+  if (fast === null) return null;
+  if (slow === null) return { times: 3, atr: new Decimal(fast) };
+  const trail = new Decimal(slow).times(2.5);
+  return trail.gte(new Decimal(fast).times(2)) ? { times: 2.5, atr: new Decimal(slow) } : { times: 2, atr: new Decimal(fast) };
+}
+const atrText = (times) => `${Number(times.toFixed(1))}x hourly ATR under the live price`;
+
+/** The loss cap per coin, widened by `share` for the conservative tier. */
+function lossRoom(spot, { units, tier }, share = 1) {
+  const percent = MAX_DISTANCE * share;
+  const cap = spot.times(MAX_DISTANCE).times(share);
+  const dollarCap = units > 0 && (tier === "large" || spot.times(units).gte(LARGE_DEFENSE_VALUE_USD));
+  const dollars = dollarCap ? new Decimal(MAX_LARGE_RISK_USD).div(units).times(share) : null;
+  return dollars?.lt(cap) ? { room: dollars, name: `$${Math.round(MAX_LARGE_RISK_USD * share)} loss cap` }
+    : { room: cap, name: `${Number((percent * 100).toFixed(1))}% loss cap` };
+}
+
+/** No stop starts closer to the price than this. */
+const closestGap = (spot, step) => Decimal.max(positive(step) ?? 0, spot.times(LIMIT_BUFFER_PCT).div(100));
+const stepDown = (level, step) => quantize(level, step, Decimal.ROUND_FLOOR) ?? level.toSignificantDigits(6, Decimal.ROUND_FLOOR);
+
 /**
  * The stop a position opened at this price would get: the app's swing rule,
  * started again. Null when there is nothing to work one out from.
  */
-function nextStop({ price, floor, fastAtr, slowAtr, units, tier, volumeUsd, step }) {
+function nextStop({ price, floor, volumeUsd, step, ...rule }) {
   const spot = new Decimal(price);
-  const fast = positive(fastAtr);
-  const slow = positive(slowAtr);
+  const swing = swingRoom(rule);
   const anchors = [];
-  if (fast !== null) {
-    const twice = new Decimal(fast).times(2);
-    const trail = slow === null ? null : new Decimal(slow).times(2.5);
-    const [room, name] = trail === null ? [new Decimal(fast).times(3), "3x"] : trail.gte(twice) ? [trail, "2.5x"] : [twice, "2x"];
-    anchors.push([spot.minus(room), `${name} hourly ATR under the live price`]);
-  }
+  if (swing) anchors.push([spot.minus(swing.atr.times(swing.times)), atrText(swing.times)]);
   // An ordinary hour would hit a floor closer than one hourly ATR.
-  if (positive(floor) !== null && spot.minus(fast ?? 0).gte(floor) && spot.gt(floor)) anchors.push([new Decimal(floor), "Deep structure floor"]);
+  if (positive(floor) !== null && spot.minus(positive(rule.fastAtr) ?? 0).gte(floor) && spot.gt(floor)) anchors.push([new Decimal(floor), "Deep structure floor"]);
   if (!anchors.length) return null;
-  const share = spot.times(MAX_DISTANCE);
-  const dollarCap = units > 0 && (tier === "large" || spot.times(units).gte(LARGE_DEFENSE_VALUE_USD));
-  const dollars = dollarCap ? new Decimal(MAX_LARGE_RISK_USD).div(units) : null;
-  anchors.push(dollars?.lt(share) ? [spot.minus(dollars), `$${MAX_LARGE_RISK_USD} loss cap`] : [spot.minus(share), "8% loss cap"]);
+  const cap = lossRoom(spot, rule);
+  anchors.push([spot.minus(cap.room), cap.name]);
   const [level, basis] = anchors.reduce((best, next) => (next[0].gt(best[0]) ? next : best));
-  const gap = Decimal.max(positive(step) ?? 0, spot.times(LIMIT_BUFFER_PCT).div(100));
-  const at = Decimal.min(level, spot.minus(gap));
-  const trigger = (quantize(at, step, Decimal.ROUND_FLOOR) ?? at.toSignificantDigits(6, Decimal.ROUND_FLOOR)).toNumber();
+  const trigger = stepDown(Decimal.min(level, spot.minus(closestGap(spot, step))), step).toNumber();
   return trigger > 0 ? { trigger, limit: limitUnder(trigger, { volumeUsd, step }), basis } : null;
 }
 
@@ -75,23 +93,64 @@ export function guardStop({ level: saved, price: seen, live = false, aligned = f
   };
 }
 
-/** The same judgement for a holding's stop, or for the estimate that stands in for a missing one. */
-export function stopFor(holding, { step } = {}) {
+/**
+ * The stop-limit of every tier under a live price, by `tier_stops` in
+ * backend/holding_defense.py: { conservative, normal, aggressive, very_aggressive },
+ * each { trigger, limit, basis }. Normal is the pair guardStop gives. Conservative is
+ * never closer than Normal and the aggressive two are never further, so a tier
+ * with nowhere to go equals Normal. Null when there is no pair to start from.
+ */
+export function tierStops(input) {
+  const { pair: normal } = guardStop(input);
+  if (!normal) return null;
+  const tiers = { conservative: normal, normal, aggressive: normal, very_aggressive: normal };
+  const swing = swingRoom(input);
+  if (!swing) return tiers;
+  const { step, volumeUsd } = input;
+  const spot = new Decimal(input.price);
+  const room = swing.atr.times(swing.times);
+  const at = (level, basis) => {
+    const trigger = stepDown(level, step).toNumber();
+    return { trigger, limit: limitUnder(trigger, { volumeUsd, step }), basis };
+  };
+  const cap = lossRoom(spot, input, WIDE_SHARE);
+  const wide = room.times(WIDE_SHARE);
+  const furthest = cap.room.lt(wide) ? at(spot.minus(cap.room), cap.name) : at(spot.minus(wide), atrText(swing.times * WIDE_SHARE));
+  if (furthest.trigger > 0 && furthest.trigger < normal.trigger) tiers.conservative = furthest;
+  const gap = closestGap(spot, step);
+  const close = room.times(CLOSE_SHARE);
+  const near = Decimal.max(normal.trigger, spot.minus(Decimal.max(close, gap)));
+  const closest = at(near, gap.gt(close) ? "As close to the price as a stop may start" : atrText(swing.times * CLOSE_SHARE));
+  if (closest.trigger > normal.trigger) tiers.very_aggressive = closest;
+  const middle = at(near.plus(normal.trigger).div(2), "Halfway between Normal and Very aggressive");
+  if (middle.trigger > normal.trigger) tiers.aggressive = middle;
+  return tiers;
+}
+
+/** What the rules above need to know about a holding. */
+function holdingRule(holding, step) {
   const facts = postureFacts(holding);
   const entry = holding?.briefEntry ?? {};
   return {
+    level: facts.stop ?? facts.derivedStop, price: facts.price, live: Boolean(facts.priceTrusted),
+    // The published defense already sits on a price step.
+    aligned: positive(entry.deep_structure_floor) !== null,
+    floor: entry.deep_structure_floor, slowAtr: entry.atr_48h,
+    fastAtr: positive(entry.hourly_atr) ?? positive(facts.hourlyAtr) ?? positive(entry.atr) ?? positive(facts.atr),
+    units: facts.units, tier: holding?.tier ?? entry.tier,
+    volumeUsd: holding?.volume_24h_usd, step: step ?? holding?.price_increment,
     estimated: facts.stop === null && facts.derivedStop !== null,
-    ...guardStop({
-      level: facts.stop ?? facts.derivedStop, price: facts.price, live: Boolean(facts.priceTrusted),
-      // The published defense already sits on a price step.
-      aligned: positive(entry.deep_structure_floor) !== null,
-      floor: entry.deep_structure_floor, slowAtr: entry.atr_48h,
-      fastAtr: positive(entry.hourly_atr) ?? positive(facts.hourlyAtr) ?? positive(entry.atr) ?? positive(facts.atr),
-      units: facts.units, tier: holding?.tier ?? entry.tier,
-      volumeUsd: holding?.volume_24h_usd, step: step ?? holding?.price_increment,
-    }),
   };
 }
+
+/** The same judgement for a holding's stop, or for the estimate that stands in for a missing one. */
+export function stopFor(holding, { step } = {}) {
+  const { estimated, ...rule } = holdingRule(holding, step);
+  return { estimated, ...guardStop(rule) };
+}
+
+/** Every tier's stop for a holding. Null while there is no level or no live price. */
+export const tiersFor = (holding, { step } = {}) => tierStops(holdingRule(holding, step));
 
 /** The same judgement for a row of the holdings brief, whose stop the backend has already put on a price step. */
 export const stopForRow = (row, feedLive = true) => guardStop({

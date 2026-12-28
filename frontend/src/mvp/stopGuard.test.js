@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildCoinStrip } from "../components/CoinHeaderStrip.jsx";
 import { riskLevelsForPosition } from "./positionLevels.js";
-import { guardStop, passedNote, stopFor } from "./stopGuard.js";
+import { guardStop, passedNote, stopFor, tiersFor, tierStops } from "./stopGuard.js";
 
 // The two live cases from 2026-12-24. Quantities are made up.
 const AURORA = {
@@ -108,6 +108,79 @@ describe("guardStop", () => {
   });
 });
 
+const ladder = (input) => {
+  const tiers = tierStops(input);
+  return tiers && [tiers.conservative, tiers.normal, tiers.aggressive, tiers.very_aggressive].map((stop) => stop.trigger);
+};
+
+describe("tierStops", () => {
+  // backend/tests/test_holding_defense.py holds tier_stops to the same table.
+  it.each([
+    ["a new level once the saved stop is passed", 118.65, 117.87, {}, [113.07, 114.87, 115.77, 116.67]],
+    ["the saved stop while it holds", 118.65, 121, {}, [116.2, 118.65, 119.22, 119.8]],
+    ["three hourly ATR without 48 clean hours", 118.65, 117.87, { slowAtr: null }, [112.59, 114.57, 115.56, 116.55]],
+    ["support right under the price", 118.65, 117.87, { floor: 116.2 }, [113.07, 116.2, 116.43, 116.67]],
+    ["support closer than the closest tier", 118.65, 117.87, { fastAtr: 0.5, slowAtr: 2, floor: 117 }, [109.87, 117, 117, 117]],
+    ["the dollar cap, widened for conservative", 118.65, 117.87, { units: 100, tier: "large" }, [115.95, 116.67, 116.67, 116.67]],
+    ["the 8% cap, widened for conservative", 118.65, 117.87, { fastAtr: 6, slowAtr: 6 }, [102.78, 108.44, 110.15, 111.87]],
+    ["a quiet coin, where every tier is the closest allowed", 118.65, 117.87, { fastAtr: 0.01, slowAtr: 0.01 }, [117.39, 117.39, 117.39, 117.39]],
+    ["a structural stop further off than conservative", 100.004, 117.87, { tier: "small", floor: null }, [100, 100, 108.33, 116.67]],
+    ["no volatility on file", 118.65, 117.87, { fastAtr: null, slowAtr: null, floor: 112 }, [112, 112, 112, 112]],
+    ["nothing to work a level out from", 118.65, 117.87, { fastAtr: null, slowAtr: null, floor: 118 }, null],
+    ["no level on file", null, 117.87, {}, null],
+  ])("handles %s", (_, level, price, change, expected) => {
+    expect(ladder({ ...QNT, aligned: change.floor !== null, ...change, level, price })).toEqual(expected);
+  });
+
+  it("gives each tier the same limit buffer", () => {
+    expect(tierStops(AURORA)).toMatchObject({
+      conservative: { trigger: 0.024357, limit: 0.023991 }, normal: { trigger: 0.024882, limit: 0.024508 },
+      aggressive: { trigger: 0.025144, limit: 0.024766 }, very_aggressive: { trigger: 0.025407, limit: 0.025025 },
+    });
+  });
+
+  it("says where each level comes from", () => {
+    const words = (input) => Object.values(tierStops(input)).map((stop) => stop.basis);
+    expect(words(QNT)).toEqual(["4x hourly ATR under the live price", "2.5x hourly ATR under the live price",
+      "Halfway between Normal and Very aggressive", "1x hourly ATR under the live price"]);
+    expect(tierStops({ ...QNT, units: 100, tier: "large" }).conservative.basis).toBe("$192 loss cap");
+    expect(tierStops({ ...QNT, fastAtr: 6, slowAtr: 6 }).conservative.basis).toBe("12.8% loss cap");
+    // A tier that could not move says what Normal says.
+    expect(tierStops({ ...QNT, fastAtr: 0.5, slowAtr: 2, floor: 117 }).very_aggressive.basis).toBe("Deep structure floor");
+  });
+
+  it("offers nothing while the price is not live", () => {
+    expect(tierStops({ ...QNT, live: false })).toBeNull();
+    expect(tierStops({ ...QNT, price: null, live: false })).toBeNull();
+  });
+
+  it("never crosses tiers or reaches the price, whatever the numbers", () => {
+    let offered = 0;
+    for (const price of [0.00001, 0.00046, 0.025757, 1.04, 117.87, 61234.5]) {
+      for (const step of [undefined, "0.01", "0.000001", "0.0000001"]) {
+        for (const at of [0.5, 0.92, 0.9999, 1, 1.02, 3]) {
+          for (const atr of [null, 0.0001, 0.01, 0.2, 2]) {
+            for (const floor of [null, 0.4, 0.99995, 1.5]) {
+              for (const tier of ["small", "large"]) {
+                const levels = ladder({
+                  level: price * at, price, live: true, step, tier, units: 5000, volumeUsd: 90000,
+                  fastAtr: atr && price * atr, slowAtr: atr && price * atr * 1.1, floor: floor && price * floor,
+                });
+                if (!levels) continue;
+                offered += 1;
+                expect(levels).toEqual([...levels].sort((a, b) => a - b));
+                expect(levels[0]).toBeGreaterThan(0);
+                expect(levels[3]).toBeLessThan(price);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(offered).toBeGreaterThan(3000);
+  });
+});
+
 describe("stopFor", () => {
   const holding = {
     symbol: "AURORA", quantity: 1000, price_usd: 0.025757, market_value_usd: 25.76, tier: "small",
@@ -119,6 +192,13 @@ describe("stopFor", () => {
     expect(stopFor(holding)).toMatchObject({ state: "passed", estimated: false, pair: { trigger: 0.024882, limit: 0.024508 } });
     expect(stopFor({ ...holding, price_feed_stale: true })).toMatchObject({ state: "passed", pair: null });
     expect(stopFor({ ...holding, price_usd: 0.028 })).toMatchObject({ state: "clear", pair: { trigger: 0.026309, limit: 0.025914 } });
+  });
+
+  it("reads every tier from the same holding", () => {
+    expect(Object.values(tiersFor(holding)).map((stop) => stop.trigger)).toEqual([0.024357, 0.024882, 0.025144, 0.025407]);
+    expect(tiersFor({ ...holding, price_feed_stale: true })).toBeNull();
+    // Normal is what every card already shows.
+    expect(tiersFor({ ...holding, price_usd: 0.028 }).normal).toEqual(stopFor({ ...holding, price_usd: 0.028 }).pair);
   });
 
   it("guards the estimate that stands in for a missing stop", () => {

@@ -1,7 +1,7 @@
 """The held position's published trigger, shared by the brief, watch and portfolio."""
 
 from contextlib import closing
-from decimal import Context, Decimal, ROUND_CEILING, ROUND_FLOOR
+from decimal import Context, Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 
 
 MAX_DISTANCE = 0.08
@@ -16,6 +16,14 @@ MID_LIMIT_BUFFER = 0.010
 THIN_LIMIT_BUFFER = 0.015
 MID_VOLUME_USD = 1_000_000.0
 THIN_VOLUME_USD = 250_000.0
+
+# How far from the price the owner wants a stop. Normal is the published one. The
+# outer two are shares of the room Normal starts with: 2.5x hourly ATR, so 4x and
+# 1x. Aggressive sits halfway between Normal and very aggressive. No width is
+# proven to earn more: docs/PORTFOLIO_MODE.md has how often each one was hit.
+STOP_TIERS = ("conservative", "normal", "aggressive", "very_aggressive")
+WIDE_SHARE = Decimal("1.6")
+CLOSE_SHARE = Decimal("0.4")
 
 
 def limit_buffer(volume_24h_usd=None):
@@ -66,6 +74,46 @@ def risk_capped(entry, spot):
     return tier != "small" and loss_ceiling(spot, qty, tier) < 2 * atr
 
 
+def _swing_room(entry):
+    """How far under its peak a new swing stop starts. 0 without an ATR."""
+    fast = Decimal(str(entry.get("hourly_atr") or entry.get("atr") or 0))
+    slow = Decimal(str(entry.get("atr_48h") or 0))
+    if fast <= 0:
+        return Decimal(0)
+    return max(2 * fast, slow * Decimal("2.5")) if slow > 0 else 3 * fast
+
+
+def _loss_room(entry, price):
+    """The loss cap per coin, from the size and tier in ``entry``."""
+    from holdings_brief import position_tier
+
+    qty = entry.get("quantity") or 0
+    tier = entry.get("tier") or position_tier(
+        qty * float(price), entry.get("share_pct")
+    )
+    cap = price * Decimal(str(MAX_DISTANCE))
+    units = Decimal(str(qty))
+    if units > 0 and uses_dollar_cap(price * units, tier):
+        cap = min(cap, Decimal(str(MAX_LARGE_RISK_USD)) / units)
+    return cap
+
+
+def _tick(entry):
+    step = entry.get("price_increment")
+    return Decimal(str(step)) if step else Decimal(0)
+
+
+def _step_down(level, tick):
+    if tick > 0:
+        return (level / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
+    return Context(prec=6, rounding=ROUND_FLOOR).plus(level)
+
+
+def _closest_gap(price, tick):
+    """No stop starts closer to the price than this."""
+    return max(tick, price * Decimal(str(LIMIT_BUFFER)))
+
+
 def next_stop(entry, spot):
     """(trigger, limit) under spot once price has passed the saved stop, else None.
 
@@ -76,38 +124,73 @@ def next_stop(entry, spot):
     # Without this key the entry is too old, or too thin, to match the app's level.
     if "atr_48h" not in entry or not spot or spot <= 0:
         return None
-    price = Decimal(str(spot))
+    price, tick = Decimal(str(spot)), _tick(entry)
     fast = Decimal(str(entry.get("hourly_atr") or entry.get("atr") or 0))
-    slow = Decimal(str(entry.get("atr_48h") or 0))
     floor = Decimal(str(entry.get("deep_structure_floor") or 0))
     anchors = []
     if fast > 0:
-        room = max(2 * fast, slow * Decimal("2.5")) if slow > 0 else 3 * fast
-        anchors.append(price - room)
+        anchors.append(price - _swing_room(entry))
     # An ordinary hour would hit a floor closer than one hourly ATR.
     if 0 < floor < price and price - fast >= floor:
         anchors.append(floor)
     if not anchors:
         return None
-    from holdings_brief import position_tier
-
-    qty = entry.get("quantity") or 0
-    tier = entry.get("tier") or position_tier(qty * spot, entry.get("share_pct"))
-    cap = price * Decimal(str(MAX_DISTANCE))
-    units = Decimal(str(qty))
-    if units > 0 and uses_dollar_cap(price * units, tier):
-        cap = min(cap, Decimal(str(MAX_LARGE_RISK_USD)) / units)
-    step = entry.get("price_increment")
-    tick = Decimal(str(step)) if step else Decimal(0)
-    gap = max(tick, price * Decimal(str(LIMIT_BUFFER)))
-    level = min(max(*anchors, price - cap), price - gap)
-    if tick > 0:
-        trigger = (level / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
-    else:
-        trigger = Context(prec=6, rounding=ROUND_FLOOR).plus(level)
+    level = max(*anchors, price - _loss_room(entry, price))
+    trigger = _step_down(min(level, price - _closest_gap(price, tick)), tick)
     if trigger <= 0:
         return None
-    return float(trigger), stop_limit(trigger, entry.get("volume_24h_usd"), step)
+    limit = stop_limit(
+        trigger, entry.get("volume_24h_usd"), entry.get("price_increment")
+    )
+    return float(trigger), limit
+
+
+def _normal_stop(entry, price):
+    """The published stop on a price step, or a new one once price has passed it."""
+    saved = Decimal(str(entry.get("active_stop") or entry.get("stop_trigger") or 0))
+    if saved <= 0:
+        return None
+    if saved >= price:
+        found = next_stop(entry, float(price))
+        return Decimal(str(found[0])) if found else None
+    tick = _tick(entry)
+    # The published defense already sits on a price step.
+    if tick > 0 and not entry.get("deep_structure_floor"):
+        near = (saved / tick).to_integral_value(rounding=ROUND_HALF_UP) * tick
+        saved = near if near < price else _step_down(saved, tick)
+    return saved if saved > 0 else None
+
+
+def tier_stops(entry, spot):
+    """``{tier: (trigger, limit)}`` under spot, or {} without a level to start from.
+
+    Conservative is never closer than Normal and the aggressive two are never
+    further, so a tier with nowhere to go equals Normal. Conservative also widens
+    the loss caps by its own share, or it would do nothing on a large position.
+    frontend/src/mvp/stopGuard.js applies the same rule.
+    """
+    if not spot or spot <= 0:
+        return {}
+    price, tick = Decimal(str(spot)), _tick(entry)
+    normal = _normal_stop(entry, price)
+    if normal is None:
+        return {}
+    levels = dict.fromkeys(STOP_TIERS, normal)
+    room = _swing_room(entry)
+    if room > 0:
+        furthest = min(room, _loss_room(entry, price)) * WIDE_SHARE
+        closest = max(room * CLOSE_SHARE, _closest_gap(price, tick))
+        near = max(normal, price - closest)
+        wide = _step_down(price - furthest, tick)
+        if 0 < wide < normal:
+            levels["conservative"] = wide
+        levels["very_aggressive"] = max(normal, _step_down(near, tick))
+        levels["aggressive"] = max(normal, _step_down((normal + near) / 2, tick))
+    volume, step = entry.get("volume_24h_usd"), entry.get("price_increment")
+    return {
+        tier: (float(level), stop_limit(level, volume, step))
+        for tier, level in levels.items()
+    }
 
 
 def project(entry, state):

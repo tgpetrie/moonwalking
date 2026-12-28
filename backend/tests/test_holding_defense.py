@@ -314,3 +314,117 @@ def test_the_next_stop_always_rests_under_spot():
                             offered += 1
                             assert 0 < found[1] < found[0] < spot
     assert offered > 500
+
+
+def ladder(entry, spot):
+    """The four triggers from furthest to closest, or [] when there are none."""
+    found = defense.tier_stops(entry, spot)
+    return [found[tier][0] for tier in defense.STOP_TIERS if found]
+
+
+# frontend/src/mvp/stopGuard.test.js holds the app to the same table.
+@pytest.mark.parametrize(
+    "stop, spot, change, expected",
+    [
+        # Price is through the saved stop, so Normal is the new level under it.
+        (118.65, 117.87, {}, [113.07, 114.87, 115.77, 116.67]),
+        # The saved stop still holds: Normal is that level, untouched.
+        (118.65, 121, {}, [116.2, 118.65, 119.22, 119.8]),
+        (118.65, 117.87, {"atr_48h": None}, [112.59, 114.57, 115.56, 116.55]),
+        # Support right under the price: little room left to go closer, or none.
+        (
+            118.65,
+            117.87,
+            {"deep_structure_floor": 116.2},
+            [113.07, 116.2, 116.43, 116.67],
+        ),
+        (
+            118.65,
+            117.87,
+            {"hourly_atr": 0.5, "atr_48h": 2, "deep_structure_floor": 117},
+            [109.87, 117.0, 117.0, 117.0],
+        ),
+        # The loss caps widen for Conservative only: $120 to $192, 8% to 12.8%.
+        (
+            118.65,
+            117.87,
+            {"quantity": 100, "tier": "large"},
+            [115.95, 116.67, 116.67, 116.67],
+        ),
+        (
+            118.65,
+            117.87,
+            {"hourly_atr": 6, "atr_48h": 6},
+            [102.78, 108.44, 110.15, 111.87],
+        ),
+        # A quiet coin: every tier ends at the closest a stop may start.
+        (
+            118.65,
+            117.87,
+            {"hourly_atr": 0.01, "atr_48h": 0.01},
+            [117.39, 117.39, 117.39, 117.39],
+        ),
+        # A small coin's stop is structural, so it can be the furthest already.
+        (
+            100.004,
+            117.87,
+            {"tier": "small", "deep_structure_floor": None},
+            [100.0, 100.0, 108.33, 116.67],
+        ),
+        # No volatility on file: nothing to widen or tighten by.
+        (
+            118.65,
+            117.87,
+            {"hourly_atr": None, "atr_48h": None, "deep_structure_floor": 112},
+            [112.0, 112.0, 112.0, 112.0],
+        ),
+        (
+            118.65,
+            117.87,
+            {"hourly_atr": None, "atr_48h": None, "deep_structure_floor": 118},
+            [],
+        ),
+        (None, 117.87, {}, []),
+    ],
+)
+def test_the_app_and_the_server_agree_on_every_stop_tier(stop, spot, change, expected):
+    assert ladder({**QNT, "active_stop": stop, **change}, spot) == expected
+
+
+def test_each_tier_carries_the_same_limit_buffer():
+    entry = {**AURORA, "active_stop": 0.026309}
+    assert defense.tier_stops(entry, 0.025757) == {
+        "conservative": (0.024357, 0.023991),
+        "normal": (0.024882, 0.024508),
+        "aggressive": (0.025144, 0.024766),
+        "very_aggressive": (0.025407, 0.025025),
+    }
+
+
+def test_tiers_never_cross_and_always_rest_under_spot():
+    offered = 0
+    for spot in (0.00001, 0.00046, 0.025757, 1.04, 117.87, 61234.5):
+        for step in (None, "0.01", "0.000001", "0.0000001"):
+            for at in (0.5, 0.92, 0.9999, 1, 1.02, 3):
+                for atr in (None, 0.0001, 0.01, 0.2, 2):
+                    for floor in (None, 0.4, 0.99995, 1.5):
+                        for tier in ("small", "large"):
+                            entry = dict(
+                                active_stop=spot * at,
+                                quantity=5000,
+                                tier=tier,
+                                hourly_atr=atr and spot * atr,
+                                atr_48h=atr and spot * atr * 1.1,
+                                deep_structure_floor=floor and spot * floor,
+                                price_increment=step,
+                                volume_24h_usd=90_000,
+                            )
+                            found = defense.tier_stops(entry, spot)
+                            if not found:
+                                continue
+                            offered += 1
+                            levels = [found[t][0] for t in defense.STOP_TIERS]
+                            assert levels == sorted(levels)
+                            assert 0 < levels[0] and levels[-1] < spot
+                            assert all(0 < low < high for high, low in found.values())
+    assert offered > 3000
