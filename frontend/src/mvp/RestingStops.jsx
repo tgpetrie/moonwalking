@@ -107,9 +107,11 @@ export default function RestingStops({ coins, moving, live, fee }) {
         {stops.map(({ coin, stop, follow }) => {
           const { order_id: id, movable } = stop;
           const on = follow?.state === "on";
-          // The server may have moved it since the list was made.
-          const at = follow?.resting_stop ?? stop.stop_price;
-          const limit = follow?.live ? follow.limit_price : stop.limit_price;
+          // The server may have moved it since the list was made. Once it no longer
+          // does, only Coinbase's own list is right.
+          const moved = on && follow.live ? follow : null;
+          const at = moved ? moved.resting_stop : stop.stop_price;
+          const limit = moved ? moved.limit_price : stop.limit_price;
           const under = coin.price ? (1 - Number(at) / Number(coin.price)) * 100 : null;
           return (
             <li key={id} data-resting="">

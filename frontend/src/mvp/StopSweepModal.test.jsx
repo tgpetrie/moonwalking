@@ -495,7 +495,7 @@ describe("stops that move up", () => {
 
   it("show where the stop is by now, and what holds one up", async () => {
     coins = [
-      covered("BTC", stop("order-1")), covered("ETH", stop("order-2", { product_id: "ETH-USD" })), covered("SOL", stop("order-3", { product_id: "SOL-USD" })),
+      covered("BTC", stop("order-1")), covered("ETH", stop("order-2", { product_id: "ETH-USD", stop_price: "100", limit_price: "99.5" })), covered("SOL", stop("order-3", { product_id: "SOL-USD" })),
       covered("ADA", stop("order-4", { product_id: "ADA-USD", movable: false })), coin("ZEC", { covered_pct: 40, protects_pct: 60, resting: [stop("order-5", { size: "4" })] }),
     ];
     on.moving = () => movers([
@@ -514,6 +514,7 @@ describe("stops that move up", () => {
     expect(line("BTC")).toHaveTextContent("5.40% under $117.87 · keeps at least $1,103.34");
     expect(line("BTC")).toHaveTextContent("moved once, last");
     expect(line("ETH")).toHaveTextContent("It no longer moves up. This stop was changed on Coinbase.");
+    expect(line("ETH")).toHaveTextContent("Stop $100.00 · limit $99.50"); // what they changed it to
     expect(toggle(/ETH/)).not.toBeChecked();
     expect(line("SOL")).toHaveTextContent("Coinbase has not confirmed the move to $112.00 yet.");
     expect(line("ADA")).toHaveTextContent("only a plain stop-limit order can");
