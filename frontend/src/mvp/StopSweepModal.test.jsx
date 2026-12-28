@@ -87,10 +87,10 @@ describe("the list", () => {
     open();
     await listed();
     expect(button("Normal")).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText(/About 1 in 5 of these stops got hit within 8 hours/)).toBeInTheDocument();
+    expect(screen.getByText(/about 1 in 5 of these stops were hit within 8 hours/)).toBeInTheDocument();
     fireEvent.click(button("Conservative"));
     expect(line("QNT")).toHaveTextContent("Stop $113.07 · limit $112.61");
-    expect(screen.getByText(/About 1 in 16 of these stops/)).toBeInTheDocument();
+    expect(screen.getByText(/about 1 in 16 of these stops/)).toBeInTheDocument();
     expect(calls("plan")).toHaveLength(1);
     expect(localStorage.getItem(KEY)).toBe("conservative");
   });
@@ -165,6 +165,25 @@ describe("the list", () => {
     expect(tick("NEAR")).not.toBeChecked();
     fireEvent.click(tick("NEAR"));
     expect(place(2)).toBeEnabled();
+  });
+
+  it("says when a coin's stop is closer than its tier usually is", async () => {
+    const at = level("117", "116.5", 0.74, 8.7);
+    coins = [
+      coin("QNT"),
+      coin("ZEC", { tiers: { conservative: level("113", "112.5", 4.13, 48.7), normal: at, aggressive: at, very_aggressive: at } }),
+      coin("AMP", { tiers: { conservative: at, normal: at, aggressive: at, very_aggressive: at } }),
+    ];
+    open();
+    await listed();
+    expect(line("QNT")).not.toHaveTextContent("As close as");
+    expect(line("ZEC")).toHaveTextContent("As close as Very aggressive on this coin, so an ordinary dip could hit it. Conservative gives it more room.");
+    expect(line("AMP")).toHaveTextContent(/so an ordinary dip could hit it\.$/); // no tier has more room
+    expect(tick("ZEC")).toBeChecked();
+    for (const tier of ["Conservative", "Very aggressive"]) {
+      fireEvent.click(button(tier));
+      expect(line("ZEC")).not.toHaveTextContent("As close as");
+    }
   });
 
   it("asks for another tier where this one does not fit", async () => {

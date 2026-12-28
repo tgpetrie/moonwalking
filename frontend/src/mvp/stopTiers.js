@@ -6,7 +6,7 @@
 // tiers"). It describes the past. No tier earned more than another.
 export const TIERS = [
   { key: "conservative", label: "Conservative", note: "Furthest from the price. Rides out big swings, and loses the most when it is hit.", hit: "1 in 16" },
-  { key: "normal", label: "Normal", note: "BHABIT's usual distance.", hit: "1 in 5" },
+  { key: "normal", label: "Normal", note: "BHABIT's usual distance, set by how much each coin swings.", hit: "1 in 5" },
   { key: "aggressive", label: "Aggressive", note: "Closer to the price. Loses less when it is hit, but ordinary dips hit it more often.", hit: "1 in 3" },
   { key: "very_aggressive", label: "Very aggressive", note: "As close as still makes sense. Loses the least, and ordinary dips hit it the most.", hit: "half" },
 ];

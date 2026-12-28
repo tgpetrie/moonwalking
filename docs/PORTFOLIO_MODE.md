@@ -89,6 +89,70 @@ Previews live in process memory, so the backend must stay at one worker. A
 restart also forgets an order whose outcome is unknown: check open orders on
 Coinbase before placing another.
 
+### Stop tiers
+
+The owner picks how far from the price a stop starts. The pick is remembered on
+that device. It sets the stops of a sweep, and where the order screen starts.
+One rule makes all four, from the coin's *room*: 2x its 14-hour ATR or 2.5x its
+48-hour ATR, whichever is wider (`tier_stops` in `backend/holding_defense.py`,
+`tierStops` in `frontend/src/mvp/stopGuard.js`).
+
+- **Conservative:** 1.6x the room, with loss caps 1.6x as wide. Never closer
+  than Normal.
+- **Normal:** the coin's published stop, or a new one under the price once that
+  has been passed.
+- **Aggressive:** halfway between Normal and Very aggressive.
+- **Very aggressive:** 0.4x the room, and at least 0.4% under the price. Never
+  further than Normal.
+
+How often stops like these were hit when they were placed once and left alone:
+
+| Tier | Typical distance | Hit within 8 hours | 24 hours | 3 days | 7 days | Price back up within a day of the hit | Price lower a day after the hit |
+|---|---|---|---|---|---|---|---|
+| Conservative | 5.7% | 6% | 21% | 46% | 65% | 26% | 49% |
+| Normal | 3.2% | 21% | 45% | 68% | 81% | 48% | 51% |
+| Aggressive | 2.3% | 32% | 58% | 76% | 86% | 59% | 51% |
+| Very aggressive | 1.4% | 52% | 72% | 85% | 92% | 72% | 52% |
+
+This is about a year of hourly candles: 116,525 test positions of $1,800 in 403 coins
+(`scripts/calibration/resting_tiers.py`). "Back up" means at the price the stop
+was placed at. No tier picks better moments to sell: a day after the hit, price
+was lower about half the time with each of them. A tight stop is sold out by
+ordinary dips more often. A wide one loses more when the drop goes on. A coin
+whose saved stop is already near the price is hit more often than this. Its row
+in the sweep says so.
+
+### Stops on many coins at once
+
+`Set stops` on the Portfolio page lists every held coin with the stop it would
+get, or why it gets none. One button places the ticked ones
+(`frontend/src/mvp/StopSweepModal.jsx`, `backend/stop_sweep.py`). Ticking rows on
+the page first limits it to those coins.
+
+1. `POST /api/portfolio/stops/plan` reads the account and works out all four
+   tiers for each coin. It sends nothing, works while live orders are off, and
+   is good for 3 minutes.
+2. `POST /api/portfolio/stops/start` with `plan_id` and
+   `coins: [{symbol, tier}]` places exactly the prices and sizes of that plan,
+   the biggest coin first. Starting the same plan again returns the same run.
+3. `GET /api/portfolio/stops/status` follows the run.
+   `POST /api/portfolio/stops/halt` stops it after the order on its way.
+
+- **It runs on the server**, one coin after the other, each through the preview
+  and submit checks above. Closing the page or locking the phone changes nothing.
+- **Resting orders are never touched.** A coin with stops on 95% of it is left
+  out. One that is partly covered gets a stop for the part that is free.
+- **A coin whose price reached its new stop** in the meantime is reported and
+  not placed. The others go on. Three refusals in a row, a lost permission or
+  15 minutes end the run.
+- **Lost answers** are looked up at the end by `client_order_id` and never sent
+  again.
+- **A restart** ends the run. The next plan starts from the stops that really
+  rest on Coinbase, so no coin gets a second one.
+
+A resting stop does not follow the price up. Moving one means cancelling it on
+Coinbase and setting a new one.
+
 ## Deliberate omissions
 
 There is no order cancelling or replacing, buying,

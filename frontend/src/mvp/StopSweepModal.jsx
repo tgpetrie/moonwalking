@@ -127,7 +127,10 @@ function LastRun({ run }) {
 /** One coin: whether it gets a stop, at which tier, and exactly where. */
 function PlanRow({ row, disabled, onTick, onTier }) {
   const { coin, tier, level, on } = row;
-  const { symbol } = coin;
+  const { symbol, tiers } = coin;
+  // The saved stop is already near the price, so Normal leaves less room than it usually does.
+  const near = level && ["normal", "aggressive"].includes(tier) && level.stop_price === tiers.very_aggressive?.stop_price;
+  const roomier = near && tiers.conservative && tiers.conservative.stop_price !== level.stop_price;
   return (
     <li data-off={!on || undefined}>
       <label className="stop-sweep__pick">
@@ -136,7 +139,7 @@ function PlanRow({ row, disabled, onTick, onTier }) {
       <p className="stop-sweep__coin"><b>{symbol}</b> {cash(coin.value_usd)}</p>
       <select aria-label={`${symbol} tier`} value={tier} disabled={disabled} onChange={(event) => onTier(event.target.value)}>
         {TIERS.map(({ key, label }) => (
-          <option key={key} value={key} disabled={!coin.tiers[key]}>{label}{coin.tiers[key] ? ` ${coin.tiers[key].distance_pct.toFixed(1)}%` : ""}</option>
+          <option key={key} value={key} disabled={!tiers[key]}>{label}{tiers[key] ? ` ${tiers[key].distance_pct.toFixed(1)}%` : ""}</option>
         ))}
       </select>
       <div className="stop-sweep__level">
@@ -146,7 +149,8 @@ function PlanRow({ row, disabled, onTick, onTier }) {
             `${level.distance_pct.toFixed(2)}% under ${price(coin.price)}`, `${cash(level.risk_usd)} at risk`,
             coin.protects_pct < 99.5 && `covers ${coin.protects_pct}% of your ${symbol}, the rest is in other Coinbase orders`,
           ].filter(Boolean).join(" · ")}</p>
-          {level.too_close ? <p data-tone="caution">This close to the price it could sell right away. Tick it only if you want that, or pick a wider tier.</p> : null}
+          {level.too_close ? <p data-tone="caution">This close to the price it could sell right away. Tick it only if you want that, or pick a wider tier.</p>
+            : near ? <p data-tone="caution">As close as Very aggressive on this coin, so an ordinary dip could hit it.{roomier ? " Conservative gives it more room." : ""}</p> : null}
         </> : <p>No {tierLabel(tier)} stop fits under this price. Pick another tier.</p>}
       </div>
     </li>
@@ -194,7 +198,7 @@ function Plan({ view, coins, rows, tier, onTier, onOwnTier, onTicks }) {
     <LastRun run={last} />
     <section className="stop-sweep__tier" aria-label="How close to the price">
       <Picker label="Stop tier" options={TIER_OPTIONS} value={tier} disabled={busy} onChange={onTier} />
-      <p className="order-preview__message">{info.note} About {info.hit} of these stops got hit within 8 hours in past prices. Your pick is remembered.</p>
+      <p className="order-preview__message">{info.note} In past prices, about {info.hit} of these stops were hit within 8 hours. Your pick is remembered.</p>
     </section>
     {rows.length ? (
       <section aria-label="Stops to set">
