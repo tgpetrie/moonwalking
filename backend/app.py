@@ -18567,20 +18567,19 @@ def _stop_sweep_levels(coins):
     }
 
 
-stop_sweep.configure(levels=_stop_sweep_levels)
-
-
 def _hourly_candles(symbol, pages=1):
     """A coin's latest hourly candles, newest first, or None. Its USD pair, or the
     USDC one for a coin that has no other."""
     for quote in ("USD", "USDC"):
-        _levels_fetch_pace()
+        for _ in range(pages):  # one request each
+            _levels_fetch_pace()
         candles = _fetch_coinbase_candle_history(f"{symbol}-{quote}", 3600, pages)
         if candles:
             return candles
     return None
 
 
+stop_sweep.configure(levels=_stop_sweep_levels, candles=_hourly_candles)
 moving_stops.configure(candles=_hourly_candles)
 
 

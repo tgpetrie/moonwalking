@@ -6,9 +6,13 @@ test_stop_moves.py.
 """
 
 from decimal import Decimal
+from pathlib import Path
+import random
+import sys
 import threading
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import requests
 
@@ -230,6 +234,39 @@ def test_very_wide_and_very_close_stops_follow_too(tape, stop, limit, close, mov
     assert tape.on().status_code == 200
     tape.close(close)
     assert tape.rests_at == moved
+
+
+@pytest.mark.parametrize("stop, limit", [("90000", "89640"), ("97000", "96610")])
+def test_the_study_replays_the_rule_that_ships(tape, monkeypatch, stop, limit):
+    """docs/PORTFOLIO_MODE.md quotes scripts/calibration/moving_tiers.py."""
+    scripts = Path(__file__).resolve().parents[2] / "scripts" / "calibration"
+    monkeypatch.setattr(sys, "path", [str(scripts), *sys.path])
+    from moving_tiers import follow
+
+    start = 100_000.0  # high enough that Coinbase's price steps decide nothing
+    tape.price(start)
+    shown(tape.venue.order("stop-1")).update(stop_price=stop, limit_price=limit)
+    assert tape.on().status_code == 200
+    rng, price, closes, opens, stops = random.Random(1), start, [], [start], []
+    while len(closes) < 40:
+        stops.append(float(tape.rests_at))
+        close, back = price * (1 + rng.gauss(0.005, 0.015)), 0
+        if len(closes) % 7 == 6:  # a jump that is gone before the server looks
+            close, back = price * 1.05, 0.04
+        close, price = round(close, 2), round(close * (1 - back), 2)
+        if min(close, price) <= stops[-1] * 1.01:
+            close = price = round(stops[-1] * 1.02, 2)
+        tape.close(close, then=price)
+        closes.append(close)
+        opens.append(price)
+    path, moves = follow(
+        np.array([start]),
+        np.array([closes]),
+        np.array([opens[:-1]]),
+        np.array([float(stop)]),
+    )
+    assert moves[0] == tape.one["moves"] >= 5
+    assert path[0] == pytest.approx(stops, rel=1e-6)
 
 
 # --- candles ----------------------------------------------------------------

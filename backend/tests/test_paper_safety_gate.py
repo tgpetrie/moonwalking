@@ -277,11 +277,14 @@ SENDERS = {"send", "CoinbaseOrderClient", "_order_client", "_raise_stop"}
 
 
 def test_a_stop_only_moves_from_the_thread_and_only_once_it_was_switched_on():
+    study = "scripts/calibration/moving_tiers.py"  # replays the rule on old prices
     assert _mentions("moving_stops") == {
         "backend/app.py",
         "backend/coinbase_orders.py",
         "backend/stop_sweep.py",
+        study,
     }
+    assert _used_from(_parse(REPO / study), "moving_stops") == {"MOVE_SHARE"}
     app = _parse(REPO / "backend" / "app.py")
     assert _used_from(app, "moving_stops") == {
         "moving_bp",

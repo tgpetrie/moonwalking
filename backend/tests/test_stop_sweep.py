@@ -14,12 +14,14 @@ import coinbase_orders as orders
 import holdings_brief
 import moving_stops
 import portfolio_mode
+import stop_history
 import stop_sweep
 
 from .test_coinbase_orders import OWNER, Coinbase, Response, open_desk, refused
 from .test_coinbase_orders_adversarial import resting
 
 PLAN = "/api/portfolio/stops/plan"
+HISTORY = "/api/portfolio/stops/history"
 START = "/api/portfolio/stops/start"
 STATUS = "/api/portfolio/stops/status"
 HALT = "/api/portfolio/stops/halt"
@@ -341,7 +343,14 @@ def test_an_unsafe_key_gets_no_plan(desk, monkeypatch, permissions, flag):
 
 
 @pytest.mark.parametrize(
-    "method, path", [("post", PLAN), ("post", START), ("get", STATUS), ("post", HALT)]
+    "method, path",
+    [
+        ("post", PLAN),
+        ("post", HISTORY),
+        ("post", START),
+        ("get", STATUS),
+        ("post", HALT),
+    ],
 )
 def test_strangers_get_nothing(desk, monkeypatch, method, path):
     ask = getattr(desk.http, method)
@@ -356,7 +365,7 @@ def test_strangers_get_nothing(desk, monkeypatch, method, path):
     assert desk.gets == [] and desk.posts == []
 
 
-@pytest.mark.parametrize("path", [PLAN, START, HALT])
+@pytest.mark.parametrize("path", [PLAN, START, HALT, HISTORY])
 def test_a_plain_form_post_is_refused(desk, path):
     refused(desk.http.post(path, data={"plan_id": "x"}), 400, "invalid_request")
     assert desk.gets == []
@@ -524,6 +533,57 @@ def test_each_coin_can_have_its_own_tier(desk):
         ("SOL-USD", "2", "99", "98.6"),
     ]
     assert [c["tier"] for c in run["coins"]] == ["conservative", "very_aggressive"]
+
+
+@pytest.fixture
+def past(desk, monkeypatch):
+    """Coinbase's hourly candles: one dip of 5%, a month long."""
+    hour = int(time.time() // 3600)
+    rows = [[(hour - n) * 3600, 100, 100, 100, 100, 1] for n in range(601)]
+    rows[300][1] = 95
+    asked = []
+
+    def candles(symbol, pages):
+        asked.append(symbol)
+        return {"NEW": rows[:20], "GONE": None}.get(symbol, rows)
+
+    monkeypatch.setattr(stop_history, "_KEPT", {})
+    monkeypatch.setattr(stop_sweep, "_candles", candles)
+    return asked
+
+
+def test_past_prices_come_a_few_coins_at_a_time(desk, past):
+    answer = desk.http.post(HISTORY, json={"symbols": ["QNT", "NEW", "GONE"]})
+    assert answer.status_code == 200
+    assert answer.headers["Cache-Control"] == "private, no-store"
+    found = answer.get_json()
+    assert (found["window_hours"], found["rebound_hours"]) == (8, 24)
+    qnt = found["coins"]["QNT"]
+    assert (qnt["available"], qnt["days"], qnt["step_pct"]) == (True, 25, 0.25)
+    assert qnt["hit_pct"] == [1.4] * 20 and len(qnt["chart"]["close"]) == 168
+    assert found["coins"]["NEW"]["reason"] == "Too new for a price history."
+    assert found["coins"]["GONE"]["available"] is False
+    # It needs no account data, so it asks Coinbase for none.
+    assert desk.gets == [] and past == ["QNT", "NEW", "GONE"]
+
+
+@pytest.mark.parametrize(
+    "symbols",
+    [
+        None,
+        [],
+        "QNT",
+        ["qnt"],
+        ["QNT-USD"],
+        ["../accounts"],
+        [7],
+        [None],
+        list("ABCDEFG"),
+    ],
+)
+def test_past_prices_refuse_anything_but_a_few_coins(desk, past, symbols):
+    refused(desk.http.post(HISTORY, json={"symbols": symbols}), 400, "invalid_request")
+    assert past == []
 
 
 def test_a_stop_between_two_tiers_is_placed_as_shown(desk):

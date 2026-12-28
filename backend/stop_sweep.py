@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from decimal import Decimal
 import logging
+import re
 import secrets
 import threading
 import time
@@ -32,10 +33,11 @@ try:
     import holding_defense
     import moving_stops
     import portfolio_mode as portfolio
+    import stop_history
     from holdings_brief import STABLECOINS
 except ImportError:  # package-style imports used by pytest from the repo root
     from backend import coinbase_orders as orders
-    from backend import holding_defense, moving_stops
+    from backend import holding_defense, moving_stops, stop_history
     from backend import portfolio_mode as portfolio
     from backend.holdings_brief import STABLECOINS
 
@@ -58,6 +60,8 @@ MAX_STRIKES = 3
 STRIKES = frozenset(
     {"coinbase_unavailable", "coinbase_rejected", orders.UNKNOWN_OUTCOME}
 )
+# Past prices take the server a moment per coin, so the page asks in turns.
+HISTORY_COINS = 6
 
 
 # --- hooks the app provides -------------------------------------------------
@@ -67,10 +71,14 @@ STRIKES = frozenset(
 
 _levels: Callable[[list[dict[str, Any]]], dict[str, Any]] | None = None
 
+# And a coin's hourly candles: (symbol, pages of 300) -> rows, or None.
 
-def configure(*, levels) -> None:
-    global _levels
-    _levels = levels
+_candles: Callable[[str, int], list | None] | None = None
+
+
+def configure(*, levels, candles) -> None:
+    global _levels, _candles
+    _levels, _candles = levels, candles
 
 
 # --- the plan ---------------------------------------------------------------
@@ -342,6 +350,29 @@ def _make_plan(user: dict[str, Any]) -> tuple[dict[str, Any], int]:
         "can_move": moving_stops.enabled(),
         "fee_rate": _fee_rate(client),
         "levels_stale": bool(levels.get("stale")),
+        "coins": coins,
+    }, 200
+
+
+def _histories(data: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """What each coin's past prices say about a stop at each distance."""
+    symbols = data.get("symbols")
+    if (
+        not isinstance(symbols, list)
+        or not 1 <= len(symbols) <= HISTORY_COINS
+        or not all(
+            isinstance(name, str) and re.fullmatch(r"[A-Z0-9]{1,20}", name)
+            for name in symbols
+        )
+    ):
+        raise orders.OrderError(
+            "invalid_request", f"Ask for 1 to {HISTORY_COINS} coins.", 400
+        )
+    coins = {symbol: stop_history.of(symbol, _candles) for symbol in symbols}
+    return {
+        "status": "ok",
+        "window_hours": stop_history.WINDOW_H,
+        "rebound_hours": stop_history.REBOUND_H,
         "coins": coins,
     }, 200
 
@@ -628,6 +659,11 @@ def _halt(user: dict[str, Any]) -> tuple[dict[str, Any], int]:
 @stops_bp.route("/api/portfolio/stops/plan", methods=["POST"])
 def plan_stops():
     return orders.for_owner(lambda user, _data: _make_plan(user))
+
+
+@stops_bp.route("/api/portfolio/stops/history", methods=["POST"])
+def stop_histories():
+    return orders.for_owner(lambda _user, data: _histories(data))
 
 
 @stops_bp.route("/api/portfolio/stops/start", methods=["POST"])
