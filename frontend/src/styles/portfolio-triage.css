@@ -1,18 +1,19 @@
-/* Portfolio Triage: one compact row per holding, hottest first. Rows lay out by
-   the width of the list itself, so the focus drawer narrows them correctly. */
+/* The holdings list: one row per coin, most urgent first. Rows lay out by the
+   width of the list itself, so the focus drawer narrows them correctly.
+   A price is mint, a result is amber or violet, and rose is kept for what
+   needs a decision. Nothing else in a row has a color. */
 .triage {
   container-type: inline-size; min-width: 0; overflow: hidden;
   border: 1px solid var(--mw-line); border-radius: var(--r-3); background: var(--glass);
-  --triage-cols: 36px minmax(126px, 1fr) minmax(92px, .75fr) minmax(0, 3.4fr) minmax(110px, 1.2fr) 44px;
+  --triage-cols: 36px minmax(108px, 1.1fr) minmax(108px, .9fr) minmax(88px, .9fr) minmax(92px, .9fr) minmax(124px, 1.1fr) minmax(160px, 1.8fr) minmax(110px, 1.2fr) 44px;
 }
 .triage [data-tone="hot"] { --tone: var(--danger); }
 .triage [data-tone="warm"] { --tone: var(--caution); }
-.triage [data-tone="armed"] { --tone: var(--status-ok); }
-.triage [data-tone="cool"] { --tone: var(--status-ok); }
+.triage :is([data-tone="armed"], [data-tone="cool"]) { --tone: var(--status-ok); }
 .triage :is([data-tone="neutral"], [data-tone="muted"]) { --tone: var(--white-35); }
 
 /* Filters */
-.triage-pills { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; border-bottom: 1px solid var(--mw-line); }
+.triage-pills { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 12px 0; }
 .desk .triage-pill {
   display: grid; gap: 2px; min-width: 0; padding: 7px 12px; text-align: left; font: inherit; font-size: 12px; font-weight: 700;
   color: var(--mw-text); background: transparent; border: 1px solid var(--mw-line); border-left: 3px solid var(--tone, var(--mw-line)); border-radius: var(--r-2);
@@ -20,9 +21,20 @@
 .triage-pill small { color: var(--mw-muted); font-size: 11px; font-weight: 500; overflow-wrap: anywhere; }
 .triage-pill:hover { background: var(--wash); }
 .desk .triage-pill[aria-pressed="true"] { background: var(--wash); border-color: var(--tone, var(--mw-signal)); }
-.triage-sort { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--mw-muted); font-size: 12px; }
+.triage-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px;
+  padding: 8px 12px; border-bottom: 1px solid var(--mw-line); color: var(--mw-muted); font-size: 12px;
+}
+.triage-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; font-size: 11px; }
+.triage-key li { display: flex; align-items: center; gap: 6px; }
+.triage-key li::before { content: ""; width: 8px; height: 8px; border-radius: var(--r-1); background: var(--color); }
+.triage-key [data-color="price"] { --color: var(--price-current); }
+.triage-key [data-color="positive"] { --color: var(--signal-positive); }
+.triage-key [data-color="negative"] { --color: var(--signal-negative); }
+.triage-key [data-color="danger"] { --color: var(--danger); }
+.triage-sort { display: flex; align-items: center; gap: 8px; }
 .triage-sort select {
-  min-height: 36px; padding: 0 8px; font: inherit; font-weight: 700; color: var(--mw-text);
+  min-height: 32px; padding: 0 8px; font: inherit; font-weight: 700; color: var(--mw-text);
   background: var(--surface-void); border: 1px solid var(--mw-line); border-radius: var(--r-2);
 }
 .triage :is(button, input, select, a):focus-visible { outline: 2px solid var(--mw-signal); outline-offset: 2px; }
@@ -39,35 +51,49 @@
 .triage-pick label { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; cursor: pointer; }
 .triage-pick label span { display: none; }
 .triage-pick input { width: 15px; height: 15px; margin: 0; cursor: pointer; }
-.triage-row { min-height: 52px; padding-block: 5px; border-left: 3px solid var(--tone); border-bottom: 1px solid var(--mw-line); cursor: pointer; font-size: 13px; }
-.triage-row[data-tone="hot"] { background: color-mix(in srgb, var(--tone) 6%, transparent); }
+
+/* The edge says how the coin is doing: amber is a gain, violet a loss. */
+.triage :is(.triage-row, .triage-details) { border-left: 3px solid var(--edge, var(--white-35)); }
+.triage .is-positive { --edge: var(--signal-positive); }
+.triage .is-negative { --edge: var(--signal-negative); }
+.triage-row { min-height: 54px; padding-block: 6px; border-bottom: 1px solid var(--mw-line); cursor: pointer; font-size: 14px; font-variant-numeric: tabular-nums; }
 .triage-row:is(:hover, [aria-current="true"], [data-checked="true"]) { background: var(--wash); }
 .triage-row[aria-current="true"] { box-shadow: inset 0 0 0 1px var(--mw-signal); }
 .triage-row small { display: block; margin-top: 2px; color: var(--mw-muted); font-size: 11px; font-weight: 500; line-height: 1.3; }
-.triage-row small .desk-stale-levels { color: var(--mw-signal); }
-.triage-order { display: block; overflow-wrap: anywhere; }
-.triage-asset > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.triage-asset > div > div { min-width: 0; font-weight: 700; }
+.triage-asset > div { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 700; }
+.triage .triage-asset { padding-right: 0; }
 .triage .desk-coin { width: 26px; height: 26px; }
-.triage-value { font-variant-numeric: tabular-nums; }
-.triage-transition {
-  display: inline-block; margin-top: 3px; padding: 1px 6px; border-radius: var(--r-2);
-  background: var(--wash); color: var(--mw-muted); font-size: 11px; font-variant-numeric: tabular-nums;
+
+/* Numbers line up on the right, under their headings. */
+.triage :is(.triage-price, .triage-value, .triage-pnl, .triage-stop), .triage thead th:is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(6)) { text-align: right; }
+.triage .triage-do, .triage thead th:nth-child(7) { padding-left: 22px; }
+.triage-row :is(.triage-price, .triage-value, .triage-stop) { white-space: nowrap; }
+.triage .triage-price { color: var(--price-current); font-size: 15px; font-weight: 700; }
+.triage .triage-price[data-old] { color: var(--mw-muted); font-weight: 500; }
+.triage .triage-pnl { color: var(--edge, var(--mw-muted)); font-weight: 700; }
+.triage-pnl small { color: inherit; }
+/* A stop that rests on Coinbase reads as a fact, one that is only suggested stays quiet. */
+.triage-stop[data-stop="set"] small { color: var(--status-ok); }
+.triage-stop:is([data-stop="part"], [data-stop="reached"]) small { color: var(--danger); }
+.triage-stop:is([data-stop="suggested"], [data-stop="none"]) { color: var(--mw-muted); }
+
+/* One thing to do per coin */
+.triage-do > small { margin-top: 4px; }
+.triage-do > small:first-child { margin-top: 0; }
+.triage-do .desk-stale-levels { color: var(--caution); }
+.desk .triage-order-button {
+  min-height: 32px; padding: 5px 12px; border: 1px solid var(--tone); border-radius: var(--r-2); background: transparent;
+  color: var(--tone); font: inherit; font-size: 12px; font-weight: 700; white-space: nowrap;
 }
-.triage-read > div { line-height: 1.35; }
+.desk .triage-order-button:hover { background: var(--tone); color: var(--surface-void); }
+.triage-order-button + .triage-posture { margin-left: 8px; }
 .triage-posture {
-  display: inline-block; margin-right: 4px; padding: 1px 7px; border: 1px solid var(--tone); border-radius: 999px;
-  color: var(--tone); font-size: 11px; font-weight: 800; line-height: 1.45; white-space: nowrap;
+  display: inline-block; padding: 1px 8px; border: 1px solid var(--tone); border-radius: 999px;
+  color: var(--tone); font-size: 11px; font-weight: 700; line-height: 1.5; white-space: nowrap;
 }
-.triage :is([data-tone="neutral"], [data-tone="muted"]) .triage-posture { color: var(--mw-muted); }
-.triage-row:is([data-tone="muted"], [data-calm]) .triage-brief { color: var(--mw-muted); }
-.triage-guard {
-  display: inline-block; margin-right: 4px; padding: 1px 6px; border: 1px solid currentColor; border-radius: var(--r-2);
-  color: var(--tone); font-size: 11px; font-weight: 800; line-height: 1.45; white-space: nowrap;
-}
-/* The order button sits beside the text, so an ordinary row keeps its height. */
-.triage .triage-read:has(> .triage-preview) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; justify-items: start; }
-.triage-read > .triage-preview { grid-area: 1 / 2 / span 4; min-height: 32px; white-space: nowrap; }
+.triage-posture:is([data-tone="neutral"], [data-tone="muted"]) { color: var(--mw-muted); }
+.triage-transition { display: block; margin-top: 4px; }
+.desk .triage-transition { font-size: 11px; }
 
 /* Stop, support, price and trim on one line */
 .triage-track { position: relative; display: block; height: 16px; }
@@ -78,7 +104,7 @@
 .triage-track .is-support { height: 6px; min-width: 3px; transform: translateY(-50%); background: var(--white-35); }
 .triage-track .is-stop { background: var(--danger); }
 .triage-track .is-trim { background: var(--caution); }
-.triage-track .is-price { width: 9px; height: 9px; border-radius: 50%; background: var(--mw-text); box-shadow: 0 0 0 2px var(--surface-void); }
+.triage-track .is-price { width: 9px; height: 9px; border-radius: 50%; background: var(--price-current); box-shadow: 0 0 0 2px var(--surface-void); }
 
 .triage .triage-more { padding: 0; }
 .desk .triage-chevron { display: grid; place-items: center; width: 44px; height: 42px; padding: 0; border: 0; background: none; color: var(--mw-muted); }
@@ -86,29 +112,46 @@
 .triage-chevron[aria-expanded="true"] svg { transform: rotate(180deg); }
 
 /* Details */
-.triage .triage-details:not([hidden]) { display: block; border-left: 3px solid var(--tone); border-bottom: 1px solid var(--mw-line); background: var(--glass); }
+.triage .triage-details:not([hidden]) { display: block; border-bottom: 1px solid var(--mw-line); background: var(--glass); }
 .triage-details > td { display: block; padding: 12px 12px 14px 44px; font-size: 13px; }
+.triage-details .triage-range { display: none; margin-bottom: 12px; }
+.triage-read { margin: 0 0 12px; line-height: 1.45; }
 .triage-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 10px 16px; margin: 0; }
 .triage-stats > div { min-width: 0; }
 .triage-stats dt { color: var(--mw-muted); font-size: 11px; }
 .triage-stats dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
-.triage-details .is-positive { color: var(--signal-positive); }
-.triage-details .is-negative { color: var(--signal-negative); }
+.triage-stats :is(.is-positive, .is-negative) { color: var(--edge); }
+.triage-order { display: block; overflow-wrap: anywhere; }
 .triage-note { margin: 12px 0; color: var(--mw-muted); font-size: 12px; }
 .triage > :is(footer, .triage-empty) { margin: 0; padding: 11px 16px; color: var(--mw-muted); font-size: 13px; }
 .triage > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .triage > footer > .desk-focus { min-height: 32px; padding-inline: 10px; }
 
-/* Narrow list: brief and range move under the coin and its value. */
-@container (max-width: 760px) {
-  .triage tr.triage-row { grid-template-columns: 36px minmax(0, 1fr) auto 44px; row-gap: 6px; padding-block: 8px; }
-  .triage-pick { grid-area: 1 / 1; }
-  .triage-asset { grid-area: 1 / 2; }
-  .triage .triage-value { grid-area: 1 / 3; text-align: right; }
-  .triage-more { grid-area: 1 / 4; }
-  .triage .triage-read { grid-area: 2 / 2 / auto / -1; }
-  .triage-read > .triage-preview, .triage > footer > .desk-focus { min-height: 40px; padding-inline: 12px; }
-  .triage .triage-range { grid-area: 3 / 2 / auto / -1; padding-right: 16px; }
+/* No room for the range line: it moves into the details. */
+@container (max-width: 1040px) {
+  .triage tr:not([hidden]) {
+    grid-template-columns: 36px minmax(106px, 1.1fr) minmax(104px, .9fr) minmax(82px, .9fr) minmax(86px, .9fr) minmax(122px, 1.1fr) minmax(136px, 1.5fr) 44px;
+  }
+  .triage :is(.triage-row .triage-range, thead th:nth-child(8)) { display: none; }
+  .triage-details .triage-range { display: block; }
+}
+/* Narrow list: what you hold on the left, what it is worth on the right, then the stop. */
+@container (max-width: 718px) {
+  .triage tr.triage-row {
+    grid-template: "pick coin value more" auto "pick price pnl more" auto ". stop do do" auto / 36px minmax(0, max-content) minmax(0, 1fr) 44px;
+    row-gap: 2px; padding-block: 10px;
+  }
+  .triage-pick { grid-area: pick; }
+  .triage-asset { grid-area: coin; }
+  .triage .triage-price { grid-area: price; padding-left: 42px; text-align: left; }
+  .triage .triage-value { grid-area: value; font-size: 15px; }
+  .triage .triage-pnl { grid-area: pnl; }
+  .triage-pnl small { display: inline; margin-left: 6px; }
+  .triage .triage-stop { grid-area: stop; margin-top: 8px; text-align: left; }
+  .triage-stop::before { content: "Stop "; color: var(--mw-muted); font-size: 12px; }
+  .triage .triage-do { grid-area: do; margin-top: 8px; padding: 0 12px 0 8px; text-align: right; }
+  .triage-more { grid-area: more; }
+  .desk .triage-order-button, .triage > footer > .desk-focus { min-height: 40px; padding-inline: 14px; }
   .triage thead th:not(.triage-pick) {
     position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
@@ -117,16 +160,20 @@
   .triage-pick label span { display: inline; font-size: 12px; }
   .triage-details > td { padding-left: 12px; }
 }
-@container (max-width: 560px) {
-  .triage .triage-read:has(> .triage-preview) { grid-template-columns: minmax(0, 1fr); }
-  .triage-read > .triage-preview { grid-area: auto; margin-top: 6px; }
-}
 @container (max-width: 420px) {
   .triage-pills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .triage-sort { grid-column: 1 / -1; justify-content: space-between; margin: 0; }
+  .triage-sort { flex: 1 1 100%; justify-content: space-between; }
+  .triage-sort select { min-height: 40px; }
   .desk .triage-pill { padding: 6px 8px; }
-  .triage tr.triage-row { grid-template-columns: 36px minmax(0, 1fr) auto 36px; }
-  .triage :is(.triage-asset, .triage-value) { padding-inline: 4px 0; }
-  .triage-asset > div { gap: 6px; }
+  .triage tr.triage-row { grid-template-columns: 32px minmax(0, max-content) minmax(0, 1fr) 36px; }
+  .triage :is(.triage-asset, .triage-stop) { padding-inline: 4px 0; }
+  .triage .triage-price { padding-inline: 38px 0; }
+  .triage :is(.triage-value, .triage-pnl) { padding-inline: 0 4px; }
   .desk .triage-chevron { width: 36px; }
+}
+@container (max-width: 300px) {
+  .triage tr.triage-row { grid-template: "pick coin value more" auto "pick price pnl more" auto ". stop stop ." auto ". do do ." auto / 32px minmax(0, max-content) minmax(0, 1fr) 36px; }
+  .triage .triage-do { margin-top: 4px; padding-left: 4px; text-align: left; }
+  .triage .triage-price { padding-left: 4px; }
+  .triage-pnl small { display: block; margin-left: 0; }
 }

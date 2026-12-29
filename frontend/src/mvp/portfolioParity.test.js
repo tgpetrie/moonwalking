@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyAlerts } from "./alertStatus.js";
+import { alertTone, classifyAlerts } from "./alertStatus.js";
 import { positionWithPlan, riskLevelsForPosition } from "./positionLevels.js";
 import { portfolioTotals, revalue } from "./portfolioTotals.js";
 import { postureFacts } from "./postureResolver.js";
@@ -67,6 +67,16 @@ describe("alert status", () => {
     // An offline page still holds the last LIVE reading; that proves nothing.
     expect(status({ kind: "pair_halted" }, feed("LIVE", { price_feed_stale: true }))).toBe("live");
     expect(status({ kind: "pair_halted", ts: now - 90000 }, feed("PAIR_HALTED"))).toBe("expired");
+  });
+
+  it("points every kind of alert up, down or neither, and halted apart", () => {
+    const tones = Object.groupBy(["stop_hit", "near_stop", "support_broken", "sharp_drop", "trim_hit", "near_trim", "support_held", "sharp_rise",
+      "market_mover", "pair_halted", "volume_spike", "something_new"], (kind) => alertTone({ kind }));
+    expect(tones).toEqual({
+      down: ["stop_hit", "near_stop", "support_broken", "sharp_drop"],
+      up: ["trim_hit", "near_trim", "support_held", "sharp_rise", "market_mover"],
+      danger: ["pair_halted"], flat: ["volume_spike", "something_new"],
+    });
   });
 
   it("counts one alert per coin and kind, newest first", () => {

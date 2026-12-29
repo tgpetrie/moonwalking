@@ -105,3 +105,9 @@
 .desk .mw-holding-card__metrics > div { min-width: 0; overflow-wrap: anywhere; }
 .desk .mw-needs-you__item .mw-agents-chip, .desk .desk-repeat { border-radius: 999px; padding: 6px 10px; }
 .desk .desk-title .mw-eyebrow { color: var(--mw-muted); }
+
+/* Portfolio: the answer is the headline, the page's name only labels it. */
+.mw-portfolio-mode .desk-title h1 { margin: 0; color: var(--mw-muted); font-size: 13px; font-weight: 700; }
+.desk .desk-worth { margin: 4px 0 8px; color: var(--mw-text); font-size: clamp(22px, 2.1vw, 32px); font-weight: 650; line-height: 1.2; text-wrap: balance; }
+.desk-worth strong { white-space: nowrap; }
+.desk-worth small { font-size: .62em; font-weight: 650; }

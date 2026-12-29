@@ -245,7 +245,7 @@ function positionPosture(holding, facts, { shown }, { market = null } = {}) {
         : stop === null ? "Price is pressing the stop level. Check your stop order."
           : `Only ${gapPct(price, stop)} above the stop level. Check your stop order.`);
     return result("SET_STOP", "hot", "Set stop", brief, small ? SORT.SET_STOP_SMALL : SORT.SET_STOP, {
-      tripwire, dollarAtRisk: toStop,
+      tripwire, dollarAtRisk: toStop, broke: !breached && state === "BROKE_SUPPORT",
     });
   }
 
@@ -284,7 +284,7 @@ function positionPosture(holding, facts, { shown }, { market = null } = {}) {
   if (stop === null) return hold("No stop level yet, so downside is not checked.");
   if (nearTop) return hold("Close to the trim level. No trigger yet.");
   if (state === "TESTING_SUPPORT") return hold("Just above support. No trigger yet.");
-  return hold("Between levels.");
+  return { ...hold("Between levels."), calm: true };
 }
 
 /** Header numbers: how many real positions have a full Coinbase stop, and the drop to every stop. */
@@ -305,13 +305,16 @@ export function stopRollup(holdings) {
 }
 
 export const SORTS = {
-  urgency: "Urgency", value: "Value", closest: "Closest to Stop (%)", risk: "$ at Risk",
+  urgency: "Urgency", value: "Value", gain: "Biggest gain", loss: "Biggest loss", closest: "Closest to Stop (%)", risk: "$ at Risk",
 };
 
 /** `rows` arrive in urgency order, which also breaks ties. Unmeasured rows go last. */
 export function sortRows(rows, by) {
+  const profit = ({ holding }) => num(holding.unrealized_pnl_usd);
   const measure = {
     value: ({ holding }) => num(holding.market_value_usd),
+    gain: profit,
+    loss: (row) => (profit(row) === null ? null : -profit(row)),
     risk: ({ read }) => read.coverage?.riskUsd ?? null,
     closest: ({ read }) => (read.coverage?.distancePct == null ? null : -read.coverage.distancePct),
   }[by];

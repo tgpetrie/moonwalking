@@ -67,7 +67,7 @@ const placed = (coins) => ({
 const requests = (path) => fetch.mock.calls.filter(([url]) => String(url).startsWith(path));
 const orders = () => requests(PREVIEW).map(([, init]) => JSON.parse(init.body));
 const openPage = () => render(<CoinDetailProvider><PortfolioModePage owner="alpha" /></CoinDetailProvider>);
-const rowButton = (name) => screen.findByRole("button", { name: `Preview on Coinbase: ${name}` });
+const rowButton = (name) => screen.findByRole("button", { name });
 const orderScreen = (symbol) => screen.findByRole("dialog", { name: `Sell ${symbol} on Coinbase` });
 const previewReady = () => screen.findByText(/^Preview expires in/);
 const line = (name, region = "Order details") => within(screen.getByRole("region", { name: region })).getByText(name, { selector: "dt" }).nextElementSibling;
@@ -113,17 +113,19 @@ afterEach(() => {
 
 describe("Preview on Coinbase", () => {
   it.each([
-    ["PRESS", "Set stop", press(), { intent: "protect", base_size: "10", stop_price: "90", limit_price: "89.64" }],
-    ["BARE", "No CB stop", bare(), { intent: "protect", base_size: "10", stop_price: "90", limit_price: "89.64" }],
+    ["PRESS", "Set stop", "Set stop", press(), { intent: "protect", base_size: "10", stop_price: "90", limit_price: "89.64" }],
+    ["BARE", "Set stop", "No CB stop", bare(), { intent: "protect", base_size: "10", stop_price: "90", limit_price: "89.64" }],
     // Six of ten already rest under a stop, so only the other four can be sold.
-    ["HALF", "Partial stop (60%)", row("HALF", 108, resting(6)), { intent: "protect", base_size: "4", stop_price: "90", limit_price: "89.64" }],
-    ["FADE", "Trim", row("FADE", 119, { risk_levels: { ...levels, momentum_1h_pct: -1 }, proximity_state: "NEAR_TRIM" }), { intent: "trim", base_size: "2.5", limit_price: "120" }],
+    ["HALF", "Cover the rest", "Partial stop (60%)", row("HALF", 108, resting(6)), { intent: "protect", base_size: "4", stop_price: "90", limit_price: "89.64" }],
+    ["FADE", "Take profit", "Trim", row("FADE", 119, { risk_levels: { ...levels, momentum_1h_pct: -1 }, proximity_state: "NEAR_TRIM" }), { intent: "trim", base_size: "2.5", limit_price: "120" }],
     // Past its target, a sale at the target would fill at once.
-    ["TOP", "Trim", row("TOP", 121), { intent: "trim", base_size: "2.5", limit_price: "121.13" }],
-  ])("opens %s's %s order, from its row and from its playbook", async (symbol, label, holding, order) => {
+    ["TOP", "Take profit", "Trim", row("TOP", 121), { intent: "trim", base_size: "2.5", limit_price: "121.13" }],
+    // At the target but under what it cost: a sale, not a profit.
+    ["UNDER", "Trim", "Trim", row("UNDER", 121, { unrealized_pnl_usd: -50 }), { intent: "trim", base_size: "2.5", limit_price: "121.13" }],
+  ])("opens %s's %s order, from its row and from its playbook", async (symbol, text, label, holding, order) => {
     holdings = [holding];
     openPage();
-    const button = await rowButton(`${symbol}, ${label}`);
+    const button = await rowButton(`${text}: ${symbol}`);
     button.focus();
     fireEvent.click(button);
     const modal = await orderScreen(symbol);
@@ -147,9 +149,9 @@ describe("Preview on Coinbase", () => {
       row("STALE", null, { market_value_usd: null }), row("USDT", 1, { risk_levels: { stop: 0.99, trim: 1.01 } }),
     ];
     openPage();
-    await rowButton("BARE, No CB stop");
+    await rowButton("Set stop: BARE");
     for (const { symbol } of holdings) expect(screen.getByLabelText(`Select ${symbol}`)).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /^Preview on Coinbase/ })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^(Set stop|Cover the rest|Take profit|Trim): / })).toHaveLength(1);
     fireEvent.click(screen.getByLabelText("Select ARMED").closest("tr"));
     const playbook = await screen.findByRole("region", { name: "ARMED position playbook" });
     expect(within(playbook).queryByRole("button", { name: "Preview on Coinbase" })).toBeNull();
@@ -170,7 +172,7 @@ describe("Preview on Coinbase", () => {
 
   it("uses the page's newest levels on Refresh Preview, and never before", async () => {
     openPage();
-    fireEvent.click(await rowButton("PRESS, Set stop"));
+    fireEvent.click(await rowButton("Set stop: PRESS"));
     await previewReady();
     holdings = [row("PRESS", 93, { risk_levels: { ...levels, stop: 92 } })];
     click("Refresh Coinbase");
@@ -203,7 +205,7 @@ describe("Preview on Coinbase", () => {
     permissions = { ...permissions, can_trade: false };
     onPreview = () => json(403, { status: "rejected", code: "live_orders_disabled", error: "Live orders are turned off on this server." });
     openPage();
-    fireEvent.click(await rowButton("PRESS, Set stop"));
+    fireEvent.click(await rowButton("Set stop: PRESS"));
     expect(await screen.findByText(/^Real orders are off/)).toBeInTheDocument();
     expect(line("Sell")).toHaveTextContent("10 PRESS");
     expect(line("Stop")).toHaveTextContent("$90.00");
@@ -230,7 +232,7 @@ describe("Preview on Coinbase", () => {
     holdings = [row("NEWCOIN", 108, { risk_levels: {} })];
     plan = { available: true, product_id: "NEWCOIN-USD", current_price: 108, stop: { trigger_price: 99 }, profit: { first_trim_price: 150 } };
     openPage();
-    fireEvent.click(await rowButton("NEWCOIN, No CB stop"));
+    fireEvent.click(await rowButton("Set stop: NEWCOIN"));
     expect(await screen.findByText(/No stop level yet/, { selector: ".order-preview__message" })).toBeInTheDocument();
     expect(orders()).toEqual([]);
     click("Close order preview");
@@ -296,13 +298,13 @@ describe("Set stops", () => {
     await listed();
     click("Very aggressive");
     click("Close");
-    fireEvent.click(await rowButton("PRESS, Set stop"));
+    fireEvent.click(await rowButton("Set stop: PRESS"));
     await previewReady();
     expect(screen.getByRole("button", { name: "Very aggressive" })).toHaveAttribute("aria-pressed", "true");
     click("Normal");
     await waitFor(() => expect(orders()).toHaveLength(2));
     click("Close order preview");
-    fireEvent.click(await rowButton("PRESS, Set stop"));
+    fireEvent.click(await rowButton("Set stop: PRESS"));
     await waitFor(() => expect(orders()).toHaveLength(3));
     expect(screen.getByRole("button", { name: "Very aggressive" })).toHaveAttribute("aria-pressed", "true");
   });

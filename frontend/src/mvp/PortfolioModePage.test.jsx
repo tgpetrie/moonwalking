@@ -724,7 +724,7 @@ it("keeps every column header and the select-all control in the accessibility tr
   render(<PortfolioModePage owner="alpha" />);
   const table = await screen.findByRole("table", { name: "Holdings by urgency" });
   const headers = within(table).getAllByRole("columnheader").map(th => th.textContent);
-  expect(headers).toEqual(expect.arrayContaining(["Asset", "Value", "Posture", "Stop → Support → Price → Trim", "Details"]));
+  expect(headers.slice(1)).toEqual(["Coin", "Price", "Value", "Profit / loss", "Stop", "Do this", "Stop → Support → Price → Trim", "Details"]);
   expect(within(table).getByRole("checkbox", { name: "Select visible holdings" })).toBeEnabled();
   expect(within(table).getByRole("rowheader", { name: /ZEC/ })).toBeInTheDocument();
 });
@@ -795,8 +795,10 @@ it("adds the header up from the same live prices as the rows, with cash and gaps
   });
   render(<PortfolioModePage owner="alpha" />);
   const title = () => document.querySelector(".desk-title");
-  await waitFor(() => expect(title()).toHaveTextContent("$2,600.40 total"));
-  expect(title()).toHaveTextContent("Coins $2,100.40 + Cash $500.00");
+  await waitFor(() => expect(title()).toHaveTextContent("$2,600.40 total = coins $2,100.40 + cash $500.00"));
+  // Two ZEC for $900 are worth $1,100. What the QNT cost is not known, and the page says so.
+  expect(title()).toHaveTextContent("Your coins are worth $2,100, up $200 (22.22%)");
+  expect(title()).toHaveTextContent("profit leaves out 1 coin with no known cost");
   expect(title()).toHaveTextContent("includes $1,000.00 in 1 coin at an older price");
   expect(title()).toHaveTextContent("1 unpriced coin not counted");
   const dollars = (node) => Number(node.textContent.match(/\$([\d,.]+)/)[1].replaceAll(",", ""));
@@ -805,8 +807,15 @@ it("adds the header up from the same live prices as the rows, with cash and gaps
   // $100 profit in the snapshot, plus $50 on each of two coins since.
   expect(screen.getByText("Known unrealized P&L").closest("article")).toHaveTextContent("$200.00");
   const row = screen.getByLabelText("Select ZEC").closest("tr");
-  expect(row).toHaveTextContent("$1,100.00");
-  expect(row).toHaveTextContent("42.30%");
+  expect(row).toHaveTextContent("$550.00$1,100.00+$200.00+22.22%");
+  // Its last price, marked as an older one, and no profit made up for it.
+  const old = screen.getByLabelText("Select QNT").closest("tr");
+  expect(old).toHaveTextContent("$100.00$1,000.00—");
+  expect(old.querySelector(".triage-price")).toHaveAttribute("data-old");
+  expect(row.querySelector(".triage-price")).not.toHaveAttribute("data-old");
+  fireEvent.click(screen.getByRole("button", { name: "ZEC details" }));
+  expect(screen.getByText("Share of portfolio").nextSibling).toHaveTextContent("42.30%");
+  expect(screen.getByText("You paid").nextSibling).toHaveTextContent("$450.00 each on average · $900.00 in all");
 });
 
 it("keeps prices and stop distances live between balance syncs, with dust that has no market set apart", async () => {
@@ -854,12 +863,13 @@ it("headlines only alerts that are still true of a held position", async () => {
   const { unmount } = render(<PortfolioModePage owner="alpha" />);
   const strip = () => document.querySelector(".desk-log > summary");
   await waitFor(() => expect(strip()).toHaveTextContent("Live alerts · 0None active for your holdings · 1 earlier in History"));
-  expect(screen.getByRole("button", { name: /^Trim Zone/ })).toHaveTextContent("Trim Zone 0");
+  expect(screen.queryByRole("button", { name: /^Trim Zone/ })).toBeNull();
   expect(screen.getByText(/Price has moved on · 2 h ago/)).toBeInTheDocument();
   unmount();
   fetchHoldingsBrief.mockResolvedValue(brief(0.23));
   render(<PortfolioModePage owner="alpha" />);
-  await waitFor(() => expect(strip()).toHaveTextContent("Live alerts · 1ALEO reached its first trim · 2 h ago"));
+  await waitFor(() => expect(strip()).toHaveTextContent("Live alerts · 1▲ALEO reached its first trim · 2 h ago"));
+  expect(strip().querySelector("[data-tone]")).toHaveAttribute("data-tone", "up");
   expect(screen.getByRole("button", { name: /^Trim Zone/ })).toHaveTextContent("Trim Zone 1");
 });
 
@@ -1008,13 +1018,55 @@ describe("Portfolio triage", () => {
     ]);
     expect(document.querySelector(".desk-title")).toHaveTextContent("Stops armed: 1/2 held · Est. risk to stops: ~$440 · 1 over $250 without a stop");
     const bare = screen.getByLabelText("Select BARE").closest("tr");
-    expect(bare).toHaveTextContent("No CB stop");
-    expect(bare).not.toHaveTextContent("Nothing to do");
+    expect(bare).toHaveTextContent("$90.0016.7% under · not setSet stop");
+    expect(screen.getByLabelText("Select FULL").closest("tr")).toHaveTextContent("$100.007.4% under · setStop armed");
     const sort = screen.getByRole("combobox", { name: "Sort by" });
     fireEvent.change(sort, { target: { value: "closest" } });
     expect(symbols()).toEqual(["FULL", "BARE", "USDT"]);
     fireEvent.change(sort, { target: { value: "risk" } });
     expect(symbols()).toEqual(["BARE", "FULL", "USDT"]);
+  });
+
+  it("colors a coin by its own result, and leaves one with no known cost alone", async () => {
+    await show([
+      holding("GAIN", 108, 1080, { unrealized_pnl_usd: 280 }),
+      holding("LOSS", 108, 1080, { unrealized_pnl_usd: -120, unrealized_pnl_pct: -10 }),
+      holding("BLIND", 108, 1080, { unrealized_pnl_usd: null, cost_basis: { status: "unavailable" } }),
+    ]);
+    const row = (symbol) => screen.getByLabelText(`Select ${symbol}`).closest("tr");
+    expect(row("GAIN")).toHaveClass("is-positive");
+    expect(row("LOSS")).toHaveClass("is-negative");
+    expect(row("LOSS")).toHaveTextContent("-$120.00-10.00%");
+    expect(row("BLIND")).toHaveClass("is-neutral");
+    expect(within(row("BLIND")).getByTitle("What this coin cost is not known")).toHaveTextContent("—");
+    const sort = screen.getByRole("combobox", { name: "Sort by" });
+    fireEvent.change(sort, { target: { value: "gain" } });
+    expect(symbols()).toEqual(["GAIN", "LOSS", "BLIND"]);
+    fireEvent.change(sort, { target: { value: "loss" } });
+    expect(symbols()).toEqual(["LOSS", "GAIN", "BLIND"]);
+    expect(within(screen.getByRole("list", { name: "What the colors mean" })).getAllByRole("listitem").map((item) => item.textContent))
+      .toEqual(["Price now", "Up, gain", "Down, loss", "Needs you"]);
+  });
+
+  it.each([
+    ["a loss", { unrealized_pnl_usd: -240 }, "Your coins are worth $960, down $240 (20.00%)", "is-negative"],
+    ["no change", { unrealized_pnl_usd: 0 }, "Your coins are worth $960, just what they cost", "is-neutral"],
+    ["cents", { market_value_usd: 9.6, quantity: 0.1, unrealized_pnl_usd: 0.6 }, "Your coins are worth $9.60, up $0.60 (6.67%)", "is-positive"],
+    ["no known cost", { unrealized_pnl_usd: null }, "Your coins are worth $960", null],
+    ["no price", { price_usd: null, market_value_usd: null, unrealized_pnl_usd: null }, "Your coins have no price right now.", null],
+  ])("says first what the coins are worth and what that means: %s", async (_name, overrides, sentence, tone) => {
+    await show([holding("DIP", 96, 960, overrides)]);
+    const worth = document.querySelector(".desk-worth");
+    expect(worth.textContent).toBe(sentence);
+    expect(worth.querySelector("strong")?.className ?? null).toBe(tone);
+  });
+
+  it("puts a held coin that asks for a stop under Protect, not under Hold", async () => {
+    await show([holding("BARE", 108, 2160, { orders_known: true, open_orders: [] }), holding("CALM", 108, 200)]);
+    const pills = () => screen.getAllByRole("button", { name: /^(All|Protect|Hold)/ }).map((pill) => pill.querySelector("span").textContent);
+    expect(pills()).toEqual(["All 2", "Protect / Set Stop 1", "Hold 1"]);
+    fireEvent.click(screen.getByRole("button", { name: /^Protect/ }));
+    expect(symbols()).toEqual(["BARE"]);
   });
 
   it("does not suggest accumulating while BTC is falling", async () => {
