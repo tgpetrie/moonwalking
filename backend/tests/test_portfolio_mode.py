@@ -409,3 +409,115 @@ def test_open_orders_are_filtered_at_coinbase_with_a_short_timeout():
     assert path == "/api/v3/brokerage/orders/historical/batch"
     assert params["order_status"] == ["OPEN"]
     assert timeout == portfolio_module.OPEN_ORDERS_TIMEOUT_S
+
+
+# --- what a coin cost -------------------------------------------------------
+
+
+class CostClient(FakeCoinbaseClient):
+    """Two BTC at $150. ``answers`` are its average costs, one per load."""
+
+    def __init__(self, *answers, permissions=None):
+        super().__init__(permissions=permissions)
+        self.answers, self.asked, self.fills_read = list(answers), [], 0
+
+    def average_costs(self, portfolio_id):
+        self.asked.append(portfolio_id)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def list_fills(self):
+        self.fills_read += 1
+        return super().list_fills()
+
+
+def _down():
+    return portfolio_module.CoinbaseRequestError("down")
+
+
+def test_profit_is_measured_from_coinbases_own_average_cost():
+    client = CostClient({"btc-account": Decimal("120")})
+    snapshot, btc = _btc(client)
+    assert btc["cost_basis"] == {
+        "status": "complete",
+        "average_price": 120.0,
+        "known_quantity": 2.0,
+        "unknown_quantity": 0.0,
+        "known_cost_usd": 240.0,
+        "source": "coinbase_average_cost",
+    }
+    assert (btc["unrealized_pnl_usd"], btc["unrealized_pnl_pct"]) == (60.0, 25.0)
+    assert snapshot["summary"]["known_unrealized_pnl_usd"] == 60.0
+    assert snapshot["summary"]["cost_basis_coverage_pct"] == 100.0
+    assert snapshot["data_quality"]["cost_basis_rule"] == "coinbase_average_cost"
+    # Every coin has its cost, so the trades are not read at all.
+    assert (client.asked, client.fills_read) == (["portfolio-1"], 0)
+    assert snapshot["data_quality"]["fills_complete"] is None
+
+
+def test_a_coin_without_an_average_is_worked_out_from_its_trades():
+    client = CostClient({"another-account": Decimal("5")})
+    _, btc = _btc(client)
+    assert btc["cost_basis"]["source"] == "coinbase_advanced_trade_fills"
+    assert (btc["unrealized_pnl_usd"], client.fills_read) == (98.0, 1)
+
+
+def test_the_average_costs_outlast_a_failed_read():
+    known = {"btc-account": Decimal("120")}
+    service = PortfolioService(CostClient(_down(), known, _down(), {}))
+    seen = [
+        service.snapshot(force=True)["summary"]["known_unrealized_pnl_usd"]
+        for _ in range(4)
+    ]
+    # Never read yet: from the trades. After that the profit does not jump.
+    assert seen == [98.0, 60.0, 60.0, 60.0]
+
+
+def test_an_account_without_a_portfolio_id_uses_its_trades():
+    permissions = {"can_view": True, "can_trade": False, "can_transfer": False}
+    client = CostClient(permissions=permissions)
+    _, btc = _btc(client)
+    assert (btc["unrealized_pnl_usd"], client.asked) == (98.0, [])
+
+
+def test_average_costs_are_read_per_account_and_only_when_they_say_something():
+    def row(account, value, currency="USD"):
+        average = {"value": value, "currency": currency}
+        return {"asset": "ETH", "account_uuid": account, "average_entry_price": average}
+
+    calls = []
+
+    class Recording(portfolio_module.CoinbaseAdvancedTradeClient):
+        payload = {
+            "breakdown": {
+                "spot_positions": [
+                    row("wallet", "2000.5"),
+                    row("staked", "1500"),  # same coin, bought at another price
+                    row("free", "0"),
+                    row("euro", "10", "EUR"),
+                    row("", "10"),
+                    {"account_uuid": "bare"},
+                    None,
+                ]
+            }
+        }
+
+        def get(self, path, *, params=None, timeout=None):
+            calls.append((path, timeout))
+            return self.payload
+
+    client = Recording("k", "s")
+    assert client.average_costs("p-1") == {
+        "wallet": Decimal("2000.5"),
+        "staked": Decimal("1500"),
+    }
+    assert calls == [
+        (
+            "/api/v3/brokerage/portfolios/p-1",
+            portfolio_module.AVERAGE_COSTS_TIMEOUT_S,
+        )
+    ]
+    for client.payload in ({}, {"breakdown": None}, {"breakdown": {}}):
+        assert client.average_costs("p-1") == {}

@@ -35,6 +35,7 @@ OPEN_ORDER_STATUSES = {"PENDING", "OPEN", "QUEUED", "CANCEL_QUEUED", "EDIT_QUEUE
 USD_EQUIVALENTS = {"USD", "USDC"}
 # Open orders only decorate holdings, so a slow answer is dropped early.
 OPEN_ORDERS_TIMEOUT_S = 5.0
+AVERAGE_COSTS_TIMEOUT_S = 5.0
 # Coins locked beyond what the visible sell orders explain (share of holding).
 UNEXPLAINED_HOLD_TOLERANCE = Decimal("0.01")
 
@@ -313,6 +314,29 @@ class CoinbaseAdvancedTradeClient:
         rate = _float(tier.get("taker_fee_rate") if isinstance(tier, dict) else None)
         return rate if rate is not None and 0 <= rate < 0.1 else None
 
+    def average_costs(self, portfolio_id: str) -> dict[str, Decimal]:
+        """What one of each coin cost on average, by account id.
+
+        Coinbase's own figure, the one its app shows. It covers coins that came
+        in without a trade, and trades older than any page of fills.
+        """
+        payload = self.get(
+            f"/api/v3/brokerage/portfolios/{portfolio_id}",
+            timeout=AVERAGE_COSTS_TIMEOUT_S,
+        )
+        breakdown = payload.get("breakdown")
+        rows = breakdown.get("spot_positions") if isinstance(breakdown, dict) else None
+        costs: dict[str, Decimal] = {}
+        for row in rows if isinstance(rows, list) else []:
+            average = row.get("average_entry_price") if isinstance(row, dict) else None
+            if not isinstance(average, dict) or average.get("currency") != "USD":
+                continue
+            price = _decimal(average.get("value"))
+            # Zero is "not known" as often as it is "free", so it says nothing.
+            if price > 0 and row.get("account_uuid"):
+                costs[str(row["account_uuid"])] = price
+        return costs
+
     def list_accounts(self, *, require_complete: bool = False) -> PageResult:
         return self._pages(
             "/api/v3/brokerage/accounts",
@@ -464,6 +488,18 @@ def reconstruct_cost_basis(
     }
 
 
+def coinbase_cost_basis(average: Decimal, quantity: Decimal) -> dict[str, Any]:
+    """The cost of ``quantity`` coins at the average Coinbase itself shows."""
+    return {
+        "status": "complete",
+        "average_price": _float(average),
+        "known_quantity": _float(quantity),
+        "unknown_quantity": 0.0,
+        "known_cost_usd": _float(average * quantity),
+        "source": "coinbase_average_cost",
+    }
+
+
 def apply_manual_cost_basis(
     snapshot: dict[str, Any],
     manual_map: dict[str, dict[str, Any]] | None,
@@ -477,7 +513,7 @@ def apply_manual_cost_basis(
       status becomes ``blended``.
     - ``unavailable`` (no USD fills) → the manual average defines the whole
       position, status becomes ``manual``.
-    - ``complete`` is left untouched; verified fills always win over an estimate.
+    - ``complete`` is left untouched; Coinbase's figure always wins over an estimate.
 
     Mutates and returns the snapshot (summary aggregates are recomputed so the
     P&L and coverage headline stay consistent). Pure otherwise — no I/O.
@@ -759,6 +795,7 @@ class PortfolioService:
         self._cache: dict[str, Any] | None = None
         self._cache_time = 0.0
         self._fee_rate: float | None = None
+        self._average_costs: dict[str, Decimal] = {}
         # Bumped by invalidate(): a load that began earlier must not be cached.
         self._generation = 0
         # _lock guards only the cache and is never held across network calls,
@@ -936,10 +973,24 @@ class PortfolioService:
             )
         return permissions
 
+    def _read_average_costs(self, portfolio_id: str | None) -> dict[str, Decimal]:
+        """Coinbase's average costs, or the last known ones while it does not
+        answer. An average changes only with a purchase, and working it out in
+        another way meanwhile would show another profit."""
+        read = getattr(self.client, "average_costs", None)
+        if callable(read) and portfolio_id:
+            try:
+                self._average_costs = read(portfolio_id) or self._average_costs
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Coinbase average costs unavailable (%s)", type(exc).__name__
+                )
+        return self._average_costs
+
     def _load(self) -> dict[str, Any]:
         permissions = self.checked_permissions(self.client)
         accounts_page = self.client.list_accounts()
-        fills_page = self.client.list_fills()
+        average_costs = self._read_average_costs(permissions["portfolio_id"])
         try:
             orders_page = self.client.list_open_orders()
         except Exception as exc:
@@ -964,6 +1015,14 @@ class PortfolioService:
             if quantity <= 0:
                 continue
             account_rows.append((account, quantity, available, held))
+
+        # Thousands of trades, only read for a coin Coinbase has no average for.
+        needs_fills = any(
+            str(account.get("currency") or "").upper() not in USD_EQUIVALENTS
+            and account.get("uuid") not in average_costs
+            for account, *_ in account_rows
+        )
+        fills_page = self.client.list_fills() if needs_fills else PageResult([])
 
         prices: dict[str, tuple[Decimal, str | None, dict[str, Any]]] = {}
         listed: dict[str, dict[str, Any]] | None = None
@@ -1021,6 +1080,10 @@ class PortfolioService:
                     "history_complete": fills_page.complete,
                     "source": "cash_balance",
                 }
+            elif account.get("uuid") in average_costs:
+                cost_basis = coinbase_cost_basis(
+                    average_costs[account["uuid"]], quantity
+                )
             else:
                 cost_basis = reconstruct_cost_basis(
                     currency,
@@ -1139,9 +1202,13 @@ class PortfolioService:
             "open_orders": open_orders[:100],
             "data_quality": {
                 "accounts_complete": accounts_page.complete,
-                "fills_complete": fills_page.complete,
+                "fills_complete": fills_page.complete if needs_fills else None,
                 "orders_complete": orders_page.complete,
-                "cost_basis_rule": "advanced_trade_fills_only",
+                "cost_basis_rule": (
+                    "coinbase_average_cost"
+                    if average_costs
+                    else "advanced_trade_fills_only"
+                ),
             },
         }
 
