@@ -91,6 +91,24 @@ describe("a coin opened away from the Portfolio page", () => {
     expect(screen.getByText("old price")).toBeTruthy();
   });
 
+  it("does not call the balance price live for long when the levels never load", async () => {
+    vi.useFakeTimers();
+    fetchPortfolio.mockResolvedValue({ holdings: [holding] });
+    fetchHoldingsBrief.mockRejectedValue(new Error("403"));
+    render(
+      <CoinDetailProvider owner="owner@example.test" renderDrawer={({ position }) => (
+        <p>{position?.price_feed_stale ? "old price" : position ? "live price" : "no holding"}</p>
+      )}>
+        <Opener />
+      </CoinDetailProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open SOL" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("live price")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(72_000));
+    expect(screen.getByText("old price")).toBeTruthy();
+  });
+
   it("builds the same row the page builds", () => {
     expect(heldPosition(holding, { brief, portfolio: {} })).toMatchObject({
       price_usd: 108, market_value_usd: 1080, price_feed_stale: false,
