@@ -1,5 +1,16 @@
 # Moonwalking / BHABIT Handoff
 
+## Portfolio screen — WIP 2026-12-29, not deployed (10 lines; delete this section before merging)
+- Branch `claude/portfolio-screen`, cut from main `175b4786`. Changed: `backend/portfolio_mode.py`, `backend/stop_sweep.py`, `frontend/src/mvp/`, `frontend/src/styles/`.
+- Done: profit and loss from Coinbase's own average cost, in the site's colors; `Set stops` has a `Confirm` per coin and `Confirm all`.
+- Done: no tick boxes on Portfolio or in `Set stops`; Watchlist boxes show only after `Copy coins to another list`; `docs/PORTFOLIO_MODE.md` updated.
+- Tested: the changed pages' tests and 122 `test_stop_sweep.py` tests passed, but before the last edits to `StopPlan.jsx` and the CSS files.
+- Next 1, run everything: `npx vitest run` and `npx vite build` in `frontend` (check `var(--mw-pick,)` survives), `pytest` in `backend`, `scripts/validate_ui_rules.sh`.
+- Next 2, look at: Watchlist list with notes at 390px, compact view at 1400px, and the "Stops you already have on Coinbase" list (`RestingStops.jsx`).
+- Next 3, tidy: the "selected rows" comment in `frontend/src/mvp/portfolioRisk.js` (about line 119).
+- Next 4, only on the owner's word: PR, both checks green, merge, deploy to the Mac with real orders left on.
+- Backend tests can fail at random until #115 (`claude/steady-backend-tests`) is merged.
+
 ## News, macro and buzz Telegram alerts — 2026-12-20
 
 `claude/project-thread-gdti4k` adds `backend/news_watch.py`: Fed press feed,
