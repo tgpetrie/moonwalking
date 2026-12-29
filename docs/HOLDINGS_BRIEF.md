@@ -148,7 +148,7 @@ these:
 | --- | --- |
 | Deeper | Price is another 2.5% or one hourly ATR below the last alert's price, whichever is less. Marked "worse than the last alert", and the next one is measured from there. One price step alone never counts unless it is worth 2.5% |
 | Recovered | Price got back to 1.5% above the stop, then breached again |
-| Quiet time over | 45 minutes after the last alert (`MW_WATCH_STOP_COOLDOWN_SECONDS`, 30 to 60 minutes), if the coin breaches again or a breach muted as chop is still on |
+| Fresh crossing | A new crossing after 45 minutes (`MW_WATCH_STOP_COOLDOWN_SECONDS`, 30 to 60 minutes). A muted crossing is never sent later on a timer |
 
 A coin that only sits below its stop gets no reminders. An alert that did not
 reach you starts no quiet time. The record is saved (`holding_breach_state`
