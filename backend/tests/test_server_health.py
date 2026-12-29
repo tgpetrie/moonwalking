@@ -214,7 +214,7 @@ def test_it_runs_on_its_own_without_the_holdings_alerts(monkeypatch, switch, sta
     assert names == ["mw-disk-watch"] * started
 
 
-def test_starting_the_server_starts_it(monkeypatch):
+def test_starting_the_server_starts_it(monkeypatch, real_startup):
     calls = []
     for name in [n for n in vars(backend_app) if n.startswith("_maybe_start_")]:
         monkeypatch.setattr(backend_app, name, lambda name=name: calls.append(name))
@@ -223,5 +223,5 @@ def test_starting_the_server_starts_it(monkeypatch):
         backend_app, "_MW_BG_THREAD", SimpleNamespace(is_alive=lambda: True)
     )
     monkeypatch.delenv("FLASK_DEBUG", raising=False)
-    backend_app._mw_ensure_background_started()
+    real_startup()
     assert "_maybe_start_disk_watch" in calls
