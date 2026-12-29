@@ -80,7 +80,8 @@
   /* The numbers get a line of their own, under the coin and its buttons. */
   .stop-sweep__name { display: none; }
   .stop-sweep .stop-sweep__list > li:not([data-status]) { grid-template: "coin side" "facts facts" "own own" "notes notes" / minmax(0, 1fr) auto; }
-  .stop-sweep .stop-sweep__names { grid-template: "facts" / minmax(0, 1fr); }
+  /* Named twice so that the stops already resting get the full width too. */
+  .stop-sweep .stop-sweep__names, .stop-sweep .stop-sweep__names[data-resting] { grid-template: "facts" / minmax(0, 1fr); }
   .stop-sweep__coin { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); }
   .stop-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr); gap: 0 var(--space-2); }
   .stop-sweep__list :is(.stop-columns, .stop-sweep__problem) { padding-top: 6px; }
