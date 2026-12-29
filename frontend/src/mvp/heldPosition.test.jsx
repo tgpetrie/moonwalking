@@ -91,10 +91,13 @@ describe("a coin opened away from the Portfolio page", () => {
     expect(screen.getByText("old price")).toBeTruthy();
   });
 
-  it("does not call the balance price live for long when the levels never load", async () => {
+  it.each([
+    ["the levels never load", () => fetchHoldingsBrief.mockRejectedValue(new Error("403"))],
+    ["the levels do not cover the coin yet", () => fetchHoldingsBrief.mockResolvedValue({ snapshot: { entries: [] } })],
+  ])("does not call the balance price live for long when %s", async (_, levels) => {
     vi.useFakeTimers();
     fetchPortfolio.mockResolvedValue({ holdings: [holding] });
-    fetchHoldingsBrief.mockRejectedValue(new Error("403"));
+    levels();
     render(
       <CoinDetailProvider owner="owner@example.test" renderDrawer={({ position }) => (
         <p>{position?.price_feed_stale ? "old price" : position ? "live price" : "no holding"}</p>

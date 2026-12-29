@@ -88,8 +88,9 @@ export function useHeldPosition(symbol, owner) {
         if (![401, 403].includes(balances.reason?.status)) timer = setTimeout(read, BRIEF_REFRESH_MS);
         return;
       }
-      // With no levels to price it, the balances' own price is only good for that same minute.
-      const old = !brief && Date.now() - balancesAt > BRIEF_OFFLINE_AFTER_MS;
+      // A coin the levels do not cover yet is priced from the balances, good for that same minute.
+      const quoted = brief?.snapshot?.entries?.some((entry) => String(entry.symbol || "").toUpperCase() === symbol);
+      const old = !quoted && Date.now() - balancesAt > BRIEF_OFFLINE_AFTER_MS;
       const position = positionOf(symbol, owner, old ? { ...portfolio, status: "stale" } : portfolio, brief);
       setFound({ symbol, owner, position });
       if (position) timer = setTimeout(read, BRIEF_REFRESH_MS);
