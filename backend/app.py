@@ -5143,6 +5143,66 @@ def _fetch_coinbase_candles(product_id, granularity=60, count=70):
         return None
 
 
+# The Advanced Trade market candle endpoint uses named granularities and a
+# different response shape from the legacy Exchange candles helper above. Keep
+# this small proxy public and read-only so the frontend never needs Coinbase
+# credentials or a cross-origin request.
+_MARKET_CANDLE_GRANULARITIES = {
+    "15m": ("FIFTEEN_MINUTE", 900),
+    "1h": ("ONE_HOUR", 3600),
+    "4h": ("FOUR_HOUR", 14400),
+    "1d": ("ONE_DAY", 86400),
+}
+
+
+@app.route("/api/market/candles/<product_id>")
+def get_market_candles(product_id):
+    product = str(product_id or "").strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{1,15}-USD", product):
+        return jsonify({"error": "A valid USD product is required"}), 400
+
+    requested = str(request.args.get("timeframe") or "1h").strip().lower()
+    granularity, seconds = _MARKET_CANDLE_GRANULARITIES.get(
+        requested, _MARKET_CANDLE_GRANULARITIES["1h"]
+    )
+    try:
+        limit = max(24, min(int(request.args.get("limit", 180)), 350))
+    except (TypeError, ValueError):
+        limit = 180
+
+    url = (
+        "https://api.coinbase.com/api/v3/brokerage/market/products/"
+        f"{product}/candles"
+    )
+    end = int(time.time())
+    try:
+        response = _coinbase_http().get(
+            url,
+            params={
+                "granularity": granularity,
+                "start": str(end - seconds * limit),
+                "end": str(end),
+            },
+            timeout=5,
+        )
+        if not response.ok:
+            return jsonify({"error": "Coinbase candles unavailable"}), response.status_code
+        payload = response.json()
+    except Exception:
+        logging.warning("[MarketCandles] Coinbase request failed for %s", product, exc_info=True)
+        return jsonify({"error": "Coinbase candles unavailable"}), 503
+
+    candles = payload.get("candles") if isinstance(payload, dict) else payload
+    if not isinstance(candles, list):
+        candles = []
+    return jsonify({
+        "product_id": product,
+        "timeframe": requested if requested in _MARKET_CANDLE_GRANULARITIES else "1h",
+        "granularity_seconds": seconds,
+        "candles": candles,
+    })
+
+
 _BACKFILL_1H_LOCK = threading.Lock()
 _BACKFILL_1H_STARTED = False
 
