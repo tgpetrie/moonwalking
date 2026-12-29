@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ALERT_STATUS, classifyAlerts } from "./alertStatus.js";
 import { fetchHoldingsBrief, PortfolioApiError, sendHoldingsBriefTest } from "./portfolioApi.js";
+import { BRIEF_OFFLINE_AFTER_MS, BRIEF_REFRESH_MS } from "./heldPosition.js";
 import { stopForRow } from "./stopGuard.js";
 import { coinbaseBookUrl } from "../utils/coinbaseUrl.js";
 import "./HoldingsBriefPanel.css";
 
-const REFRESH_MS = 8 * 1000;
-const OFFLINE_AFTER_MS = 60 * 1000;
 const HISTORY_ROWS = 30;
 
 const TEST_RESULT = {
@@ -149,14 +148,14 @@ export default function HoldingsBriefPanel({ onBrief, controls, holdings, onOpen
       }
       // A failed refresh must not wipe levels already loaded. One missed poll
       // changes nothing; after a minute its prices can no longer be called live.
-      if (Date.now() - lastLoaded.current > OFFLINE_AFTER_MS) onBrief?.((last) => last && { ...last, offline: true });
+      if (Date.now() - lastLoaded.current > BRIEF_OFFLINE_AFTER_MS) onBrief?.((last) => last && { ...last, offline: true });
       setError(err?.message || "The holdings brief is unavailable.");
     }
   }, [onBrief]);
 
   useEffect(() => {
     load();
-    const timer = setInterval(load, REFRESH_MS);
+    const timer = setInterval(load, BRIEF_REFRESH_MS);
     return () => clearInterval(timer);
   }, [load]);
 

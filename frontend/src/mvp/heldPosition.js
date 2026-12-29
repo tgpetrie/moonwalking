@@ -5,6 +5,12 @@ import { fetchHoldingsBrief, fetchPortfolio } from "./portfolioApi.js";
 import { consistentProximityState } from "./portfolioRisk.js";
 import { portfolioTotals, revalue, withAllocation } from "./portfolioTotals.js";
 
+// How often the Portfolio page reads its levels, how long without one before the
+// price counts as old, and how often it reads balances again.
+export const BRIEF_REFRESH_MS = 8 * 1000;
+export const BRIEF_OFFLINE_AFTER_MS = 60 * 1000;
+const BALANCE_REREAD_MS = 10 * 60 * 1000;
+
 function finiteOrNull(value) {
   if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
@@ -44,29 +50,50 @@ export function heldPosition(holding, { brief, market, plan, portfolio }) {
   return merged;
 }
 
-/** The signed-in owner's holding of `symbol`, or null. Anyone else gets null. */
+function positionOf(symbol, owner, portfolio, brief) {
+  const holdings = Array.isArray(portfolio?.holdings) ? portfolio.holdings : [];
+  const cash = holdings.filter((holding) => holding.is_cash);
+  const priced = holdings.filter((holding) => !holding.is_cash)
+    .map((holding) => heldPosition(holding, { brief, portfolio }));
+  const totals = portfolioTotals(priced, cash, portfolio?.summary);
+  const match = withAllocation(priced, totals.total)
+    .find((holding) => String(holding.symbol || "").toUpperCase() === symbol);
+  return match ? { ...match, owner, portfolio_total_usd: totals.known ? totals.total : null, cash_usd: totals.cash } : null;
+}
+
+/**
+ * The signed-in owner's holding of `symbol`, or null. Anyone else gets null.
+ * Read again while the sheet is open, on the Portfolio page's own timing, so a
+ * stop on screen is never judged against an old price.
+ */
 export function useHeldPosition(symbol, owner) {
   const [found, setFound] = useState(null);
   useEffect(() => {
     if (!symbol || !owner) return undefined;
     let current = true;
-    Promise.all([fetchPortfolio(), fetchHoldingsBrief().catch(() => null)])
-      .then(([portfolio, brief]) => {
-        const holdings = Array.isArray(portfolio?.holdings) ? portfolio.holdings : [];
-        const cash = holdings.filter((holding) => holding.is_cash);
-        const priced = holdings.filter((holding) => !holding.is_cash)
-          .map((holding) => heldPosition(holding, { brief, portfolio }));
-        const totals = portfolioTotals(priced, cash, portfolio?.summary);
-        const match = withAllocation(priced, totals.total)
-          .find((holding) => String(holding.symbol || "").toUpperCase() === symbol);
-        if (current) {
-          setFound({ symbol, owner, position: match && {
-            ...match, owner, portfolio_total_usd: totals.known ? totals.total : null, cash_usd: totals.cash,
-          } });
-        }
-      })
-      .catch(() => {});
-    return () => { current = false; };
+    let timer;
+    let portfolio = null;
+    let brief = null;
+    let balancesAt = 0;
+    let levelsAt = 0;
+    const read = async () => {
+      const due = !portfolio || Date.now() - balancesAt >= BALANCE_REREAD_MS;
+      const [balances, levels] = await Promise.allSettled([due ? fetchPortfolio() : portfolio, fetchHoldingsBrief()]);
+      if (!current) return;
+      if (due && balances.status === "fulfilled") { portfolio = balances.value; balancesAt = Date.now(); }
+      if (levels.status === "fulfilled") { brief = levels.value; levelsAt = Date.now(); }
+      else if (brief && Date.now() - levelsAt > BRIEF_OFFLINE_AFTER_MS) brief = { ...brief, offline: true };
+      if (!portfolio) {
+        // Signed out or not their account: stop asking. Anything else: try again.
+        if (![401, 403].includes(balances.reason?.status)) timer = setTimeout(read, BRIEF_REFRESH_MS);
+        return;
+      }
+      const position = positionOf(symbol, owner, portfolio, brief);
+      setFound({ symbol, owner, position });
+      if (position) timer = setTimeout(read, BRIEF_REFRESH_MS);
+    };
+    read();
+    return () => { current = false; clearTimeout(timer); };
   }, [symbol, owner]);
-  return found && found.symbol === symbol && found.owner === owner ? found.position ?? null : null;
+  return found && found.symbol === symbol && found.owner === owner ? found.position : null;
 }

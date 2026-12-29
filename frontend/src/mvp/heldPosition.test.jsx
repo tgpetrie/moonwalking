@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoinDetailProvider, useOpenCoin } from "./CoinDetail.jsx";
 import { heldPosition } from "./heldPosition.js";
@@ -24,7 +24,7 @@ const show = (owner) => render(
   </CoinDetailProvider>,
 );
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
 
 describe("a coin opened away from the Portfolio page", () => {
   it("shows the Portfolio page's levels and live price for a held coin", async () => {
@@ -49,6 +49,46 @@ describe("a coin opened away from the Portfolio page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open SOL" }));
     await waitFor(() => expect(fetchPortfolio).toHaveBeenCalled());
     expect(screen.getByText("no holding")).toBeTruthy();
+  });
+
+  it("stays current while the sheet is open, and stops when it closes", async () => {
+    vi.useFakeTimers();
+    fetchPortfolio.mockResolvedValue({ holdings: [holding] });
+    fetchHoldingsBrief.mockResolvedValue(brief);
+    const view = show("owner@example.test");
+    const wait = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+    fireEvent.click(screen.getByRole("button", { name: "Open SOL" }));
+    await wait(0);
+    expect(screen.getByText("stop 92 at 108")).toBeTruthy();
+
+    fetchHoldingsBrief.mockResolvedValue({ snapshot: { entries: [{ ...entry, price: 91 }] } });
+    await wait(8_000);
+    expect(screen.getByText("stop 92 at 91")).toBeTruthy();
+    expect(fetchPortfolio).toHaveBeenCalledTimes(1);
+
+    view.unmount();
+    const reads = fetchHoldingsBrief.mock.calls.length;
+    await wait(60_000);
+    expect(fetchHoldingsBrief).toHaveBeenCalledTimes(reads);
+  });
+
+  it("stops treating the price as live when the levels cannot be read for a minute", async () => {
+    vi.useFakeTimers();
+    fetchPortfolio.mockResolvedValue({ holdings: [holding] });
+    fetchHoldingsBrief.mockResolvedValue(brief);
+    render(
+      <CoinDetailProvider owner="owner@example.test" renderDrawer={({ position }) => (
+        <p>{position?.price_feed_stale ? "old price" : position ? "live price" : "no holding"}</p>
+      )}>
+        <Opener />
+      </CoinDetailProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open SOL" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("live price")).toBeTruthy();
+    fetchHoldingsBrief.mockRejectedValue(new Error("offline"));
+    await act(() => vi.advanceTimersByTimeAsync(72_000));
+    expect(screen.getByText("old price")).toBeTruthy();
   });
 
   it("builds the same row the page builds", () => {
