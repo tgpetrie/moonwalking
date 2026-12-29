@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app as backend_app
 import portfolio_mode
 import watchlist
-from portfolio_risk import build_risk_board, normalize_holdings
+from portfolio_risk import apply_held_stops, build_risk_board, normalize_holdings
 
 LEVELS = {
     "support": 95,
@@ -233,3 +233,126 @@ def test_empty_guest_watchlist_is_an_explicit_empty_board(api):
     assert payload["rows"] == []
     assert payload["source"] == "watchlist"
     assert payload["summary"]["capital_to_stop_usd"] is None
+
+
+def _held_payload(price=100, qty=3, plan_stop=97, quoted=1_000):
+    return {
+        "source": "portfolio",
+        "quote_as_of": quoted,
+        "rows": [
+            {
+                "symbol": "AMP",
+                "quantity": qty,
+                "price_usd": price,
+                "price_as_of": quoted,
+                "plan": {
+                    "available": True,
+                    "stop": {"trigger_price": plan_stop, "limit_price": plan_stop - 1},
+                },
+            }
+        ],
+        "summary": {"capital_to_stop_usd": None},
+    }
+
+
+# A published stop the price has since fallen through.
+PASSED = {
+    "available": True,
+    "stop_trigger": 110,
+    "atr_48h": 2.0,
+    "hourly_atr": 1.0,
+    "price_increment": "0.01",
+}
+
+
+def _held(payload, entries, open_orders=None):
+    return apply_held_stops(
+        payload,
+        entries,
+        total_usd=None,
+        open_orders=open_orders or {},
+        now=1_001,
+    )
+
+
+def test_a_passed_stop_is_replaced_under_the_price_and_counted_to_there():
+    payload = _held(_held_payload(), {"AMP": PASSED})
+    row = payload["rows"][0]
+    assert row["stop_source"] == "holding" and row["stop_passed"] is True
+    assert row["stop_price"] == pytest.approx(95)  # 2.5x the 48h ATR under 100
+    assert row["capital_to_stop_usd"] == pytest.approx(15)
+    assert row["trigger_breached"] is False
+    assert payload["summary"]["capital_to_stop_usd"] == pytest.approx(15)
+    assert payload["summary"]["breached_symbols"] == ["AMP"]
+    # The candle plan feeds the holdings brief, so it is not rewritten.
+    assert row["plan"]["stop"]["trigger_price"] == 97
+
+
+def test_coinbase_stops_count_for_the_share_they_cover():
+    order = {
+        "protects_downside": True,
+        "stop_price": 98,
+        "covered_pct_of_holding": 50,
+    }
+    row = _held(_held_payload(), {"AMP": PASSED}, {"AMP": [order]})["rows"][0]
+    assert row["coinbase_covered_pct"] == 50
+    assert row["capital_to_stop_usd"] == pytest.approx(3 + 7.5)
+
+
+def test_a_fully_covered_coin_shows_the_stop_that_is_on_coinbase():
+    order = {
+        "protects_downside": True,
+        "stop_price": 98,
+        "limit_price": 97,
+        "covered_pct_of_holding": 100,
+    }
+    row = _held(_held_payload(), {"AMP": PASSED}, {"AMP": [order]})["rows"][0]
+    assert (row["stop_source"], row["stop_price"]) == ("coinbase", 98)
+    assert row["stop_passed"] is False
+    assert row["capital_to_stop_usd"] == pytest.approx(6)
+
+
+def test_a_coin_without_a_published_level_keeps_the_plan_stop():
+    row = _held(_held_payload(), {})["rows"][0]
+    assert (row["stop_source"], row["stop_price"]) == ("plan", 97)
+    assert row["capital_to_stop_usd"] == pytest.approx(9)
+
+
+@pytest.mark.parametrize(
+    "payload", [_held_payload(plan_stop=100), _held_payload(quoted=10)]
+)
+def test_no_stop_is_shown_at_the_price_or_off_a_stale_quote(payload):
+    row = _held(payload, {})["rows"][0]
+    assert row["stop_price"] is None and row["distance_to_stop_pct"] is None
+    assert row["capital_to_stop_usd"] is None
+
+
+@pytest.mark.parametrize("owner", [True, False])
+def test_only_the_owners_board_takes_the_published_stops(api, monkeypatch, owner):
+    monkeypatch.setattr(watchlist, "get_authenticated_user", lambda: {"id": 7})
+    monkeypatch.setattr(
+        portfolio_mode,
+        "portfolio_snapshot",
+        lambda: backend_app.jsonify(
+            {
+                "status": "live",
+                "updated_at": time.time(),
+                "holdings": [{"symbol": "AMP", "quantity": 3, "price_usd": 100}],
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        backend_app, "_gather_levels_for_symbols", lambda *a, **kw: {"AMP": LEVELS}
+    )
+    monkeypatch.setattr(
+        backend_app,
+        "_holdings_brief_owner_or_error",
+        lambda: ({"id": 7}, None) if owner else (None, ("no", 403)),
+    )
+    published = Mock(return_value=({"AMP": PASSED}, {"meta": {}}))
+    monkeypatch.setattr(backend_app, "_published_stop_levels", published)
+    row = api.get("/api/risk-levels/portfolio").get_json()["rows"][0]
+    assert published.called is owner
+    assert row.get("stop_source") == ("holding" if owner else None)
+    if owner:
+        assert row["stop_price"] == pytest.approx(95)

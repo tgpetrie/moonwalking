@@ -19,14 +19,15 @@ import {
   describeEvidenceTier,
   indexLiveRankings,
 } from "./portfolioSignals.js";
-import { consistentProximityState, portfolioRiskSummary } from "./portfolioRisk.js";
+import { portfolioRiskSummary } from "./portfolioRisk.js";
 import { dateTime, money, percent, signClass, unitPrice } from "./portfolioFormat.js";
 import { MATERIAL_USD, knownCosts, marketTrend, stopRollup } from "./postureResolver.js";
 import OrderPreviewModal from "./OrderPreviewModal.jsx";
 import PortfolioTriage from "./PortfolioTriage.jsx";
 import StopSweepModal from "./StopSweepModal.jsx";
 import { positionWithPlan } from "./positionLevels.js";
-import { portfolioTotals, revalue, withAllocation } from "./portfolioTotals.js";
+import { portfolioTotals, withAllocation } from "./portfolioTotals.js";
+import { heldPosition } from "./heldPosition.js";
 import { savedPlace } from "./stopTiers.js";
 import { CleanZoneRadar } from "./PortfolioCockpitExtensions.jsx";
 
@@ -675,38 +676,9 @@ export default function PortfolioModePage({ owner }) {
   const intelSummary = portfolio?.intel_summary || null;
   const intelAvailable = Boolean(portfolio?.intel_available);
   const market = marketContext?.data ?? marketContext;
-  const pricedHoldings = cryptoHoldings.map((holding) => {
-    const plan = armedPlans[String(holding.symbol || "").toUpperCase()];
-    const row = brief?.snapshot?.entries?.find(entry => entry.symbol === holding.symbol);
-    const quote = market?.quotes?.[holding.symbol] ?? market?.latest_by_symbol?.[holding.symbol];
-    const levels = holding.risk_levels ?? holding.levels ?? {};
-    // The brief carries the live feed price its status was judged against;
-    // show that one so the price and the status always agree.
-    const feedState = brief?.offline && row?.feed_state ? "OFFLINE" : row?.feed_state;
-    const livePrice = feedState === "LIVE" ? finiteOrNull(row.price) : null;
-    // A coin with its own live price is fresh whatever the overall feed says.
-    const priceStale = feedState ? feedState !== "LIVE"
-      : Boolean(brief?.freshness?.price_feed_stale) || portfolio?.status === "stale";
-    const merged = {
-      ...revalue(holding, livePrice),
-      volume_24h_usd: holding.volume_24h_usd ?? quote?.volume_24h_usd,
-      volume_24h: holding.volume_24h ?? quote?.volume_24h,
-      briefEntry: row, tier: row?.tier ?? holding.tier,
-      ...(plan && { armed_plan: plan }),
-      levels_stale_as_of: row?.available && row?.stale ? row.as_of ?? null : undefined,
-      risk_levels: row?.available ? {
-        ...levels,
-        stop: row.active_stop ?? row.stop_trigger ?? levels.stop, trim: row.first_trim ?? levels.trim,
-        support_low: row.support_low ?? levels.support_low, support_high: row.support_high ?? levels.support_high,
-        hourly_atr: row.atr ?? levels.hourly_atr, support_touches: row.support_touches ?? levels.support_touches,
-      } : levels,
-    };
-    merged.price_feed_stale = priceStale;
-    merged.fee_rate = portfolio?.fee_rate ?? null;
-    merged.reported_proximity_state = row?.proximity_state ?? holding.proximity_state;
-    merged.proximity_state = consistentProximityState(merged.reported_proximity_state, merged);
-    return merged;
-  });
+  const pricedHoldings = cryptoHoldings.map((holding) => heldPosition(holding, {
+    brief, market, portfolio, plan: armedPlans[String(holding.symbol || "").toUpperCase()],
+  }));
   const totals = portfolioTotals(pricedHoldings, cashHoldings, summary);
   const portfolioTotal = totals.known ? totals.total : null;
   const displayedHoldings = withAllocation(pricedHoldings, totals.total);

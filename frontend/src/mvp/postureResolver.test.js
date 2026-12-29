@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { knownCosts, levelPrice, marketTrend, orderAction, postureFacts, resolvePosture, sortByPosture } from "./postureResolver.js";
+import { knownCosts, levelPrice, marketTrend, orderAction, postureFacts, resolvePosture, sortByPosture, stopRollup } from "./postureResolver.js";
+import { stopFor } from "./stopGuard.js";
 
 // Stop 90, support 95-98, trim 120. Mid-range at 108.
 const coin = (overrides = {}) => ({
@@ -37,9 +38,30 @@ describe("resolvePosture precedence", () => {
     expect(result.brief).not.toMatch(/stop hit/i);
   });
 
-  it("puts the whole position at risk once the stop is breached", () => {
-    expect(read({ price_usd: 89, market_value_usd: 890 })).toMatchObject({ posture: "SET_STOP", tempTone: "hot", dollarAtRisk: 890 });
-    expect(read({ price_usd: 90, market_value_usd: 900 }).dollarAtRisk).toBe(900);
+  it("measures a passed stop to a new one under the price, never the whole position", () => {
+    // 3x the hourly ATR of 1 under the live price: 86 from 89, 87 from 90.
+    expect(read({ price_usd: 89, market_value_usd: 890 })).toMatchObject({ posture: "SET_STOP", tempTone: "hot", dollarAtRisk: 30 });
+    expect(read({ price_usd: 90, market_value_usd: 900 }).dollarAtRisk).toBe(30);
+  });
+
+  it("counts nothing for a passed stop with nothing to work a new one out from", () => {
+    const bare = { price_usd: 89, market_value_usd: 890, risk_levels: { stop: 90, trim: 120 } };
+    expect(read(bare)).toMatchObject({ posture: "SET_STOP", dollarAtRisk: null });
+  });
+
+  it("totals a passed stop as the drop to the new one", () => {
+    const passed = coin({ price_usd: 89, market_value_usd: 890, orders_known: true, open_orders: [] });
+    expect(stopRollup([passed])).toMatchObject({ held: 1, riskUsd: 30, unmeasured: 0 });
+  });
+
+  it("never offers or measures a stop at or above the price", () => {
+    for (const price of [60, 75, 86, 89, 90, 90.2, 94, 108]) {
+      const holding = coin({ price_usd: price, market_value_usd: price * 10, orders_known: true, open_orders: [] });
+      expect(stopFor(holding).shown).toBeLessThan(price);
+      const { dollarAtRisk, coverage } = resolvePosture(holding, ok);
+      expect(dollarAtRisk).toBeLessThan(price * 10);
+      expect(coverage.distancePct).toBeGreaterThan(0);
+    }
   });
 
   it("counts only the distance to the stop while price is above it", () => {

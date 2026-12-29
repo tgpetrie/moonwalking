@@ -158,7 +158,9 @@ function holdingRule(holding, step) {
     floor: entry.deep_structure_floor, slowAtr: entry.atr_48h,
     fastAtr: positive(entry.hourly_atr) ?? positive(facts.hourlyAtr) ?? positive(entry.atr) ?? positive(facts.atr),
     units: facts.units, tier: holding?.tier ?? entry.tier,
-    volumeUsd: holding?.volume_24h_usd, step: step ?? holding?.price_increment,
+    // The brief knows each coin's price step; without it the page and Set stops round differently.
+    volumeUsd: holding?.volume_24h_usd ?? entry.volume_24h_usd,
+    step: step ?? holding?.price_increment ?? entry.price_increment,
     estimated: facts.stop === null && facts.derivedStop !== null,
   };
 }

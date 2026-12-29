@@ -1,6 +1,7 @@
 import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { DataProvider } from "../context/DataContext.jsx";
 import { WatchlistProvider } from "../context/WatchlistContext.jsx";
+import { useHeldPosition } from "./heldPosition.js";
 
 // The live board's coin drawer (chart read, alerts, positioning, paper
 // reaction). Loaded on first open so member pages do not pay for it upfront.
@@ -41,7 +42,7 @@ export function useCoinPositions(positions, onChange) {
  * One coin sheet for every member page, the same one the live board opens.
  * Its data and watchlist providers mount only while it is open.
  */
-export function CoinDetailProvider({ children, renderDrawer }) {
+export function CoinDetailProvider({ children, renderDrawer, owner = null }) {
   const [open, setOpen] = useState(null);
   const [positions, setPositions] = useState(null);
   const listener = useRef(null);
@@ -57,7 +58,9 @@ export function CoinDetailProvider({ children, renderDrawer }) {
   }, [show]);
   const close = useCallback(() => { show(null); listener.current?.(null); }, [show]);
   const host = useMemo(() => ({ publish: setPositions, show, listen: (next) => { listener.current = next; } }), [show]);
-  const position = open ? positions?.get(open.symbol) ?? null : null;
+  // Away from the Portfolio page, look the holding up so the levels match it.
+  const held = useHeldPosition(open && !positions ? open.symbol : null, owner);
+  const position = open ? positions?.get(open.symbol) ?? held : null;
   return (
     <CoinHostContext.Provider value={host}>
     <CoinDetailContext.Provider value={openCoin}>
