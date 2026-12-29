@@ -6,6 +6,10 @@ exactly the numbers of a plan the owner has just looked at, one coin after the
 other, each through ``coinbase_orders.preview`` and ``submit`` with all their
 checks.
 
+The owner confirms all coins of a plan at once or one by one. Either way they
+join the plan's one run, and a coin is tried once: another tap on it does
+nothing, and trying it again takes a new plan with new prices.
+
 A run is a thread of this server, so a locked phone does not end it. Plans and
 runs live in memory. After a restart the next plan starts from the stops that
 really rest on Coinbase, so no coin gets a second one.
@@ -17,6 +21,7 @@ takes over a stop once it is placed, and moves it up as its coin rises.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
 import logging
@@ -414,17 +419,27 @@ class Item:
 
 @dataclass
 class Run:
+    """What was confirmed of one plan so far. It grows with every coin added."""
+
     user: dict[str, Any]
     plan_id: str
-    items: list[Item]
+    items: list[Item] = field(default_factory=list)
     run_id: str = field(default_factory=lambda: secrets.token_urlsafe(12))
     # running -> checking (looking up lost answers) -> done
     state: str = "running"
     halted: bool = False
     reason: dict[str, str] | None = None
+    # Coins in a row that Coinbase did not answer properly.
+    strikes: int = 0
     began: float = field(default_factory=time.monotonic)
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
+
+    def next_up(self) -> Item | None:
+        """The next coin to place. None once the run was stopped, by whatever."""
+        if self.halted or self.reason is not None:
+            return None
+        return next((item for item in self.items if item.status == "waiting"), None)
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -441,6 +456,8 @@ class Run:
 
 # Guards both names and every change to a run, so a status is never half-written.
 _LOCK = threading.Lock()
+# Wakes a run that waits for a lost answer: a coin was added.
+_ADDED = threading.Condition(_LOCK)
 _PLAN: Plan | None = None
 _RUN: Run | None = None
 
@@ -499,11 +516,11 @@ def _place(user: dict[str, Any], item: Item) -> None:
     _update(item, "failed", answer)
 
 
-def _ends(run: Run, item: Item, strikes: int) -> dict[str, str] | None:
+def _ends(run: Run, item: Item) -> dict[str, str] | None:
     """Why the run should not go on after this coin."""
     if item.code in orders.FATAL:  # the next coins would fail in the same way
         return _skip(item.code, item.error)
-    if strikes >= MAX_STRIKES:
+    if run.strikes >= MAX_STRIKES:
         return _skip("coinbase_unavailable", "Coinbase is not answering properly.")
     if time.monotonic() - run.began > RUN_LIMIT_SECONDS:
         return _skip("too_slow", "This took too long, so prices may have moved.")
@@ -511,27 +528,28 @@ def _ends(run: Run, item: Item, strikes: int) -> dict[str, str] | None:
 
 
 def _place_all(run: Run) -> None:
-    strikes = 0
-    for item in run.items:
-        if run.halted:
-            return
-        _update(item, "placing")
+    while True:
+        with _LOCK:
+            item = run.next_up()
+            if item is None:
+                return
+            run.state, item.status = "running", "placing"
         _place(run.user, item)
-        strikes = strikes + 1 if item.code in STRIKES else 0
-        reason = _ends(run, item, strikes)
-        if reason is not None:
-            run.reason = reason
-            return
+        run.strikes = run.strikes + 1 if item.code in STRIKES else 0
+        run.reason = _ends(run, item)
 
 
 def _look_up_lost(run: Run) -> None:
-    """Settle orders whose answer was lost, once Coinbase has to know them."""
-    for item in run.items:
-        if item.status != "unknown":
-            continue
-        run.state = "checking"
+    """Settle orders whose answer was lost, once Coinbase has to know them.
+
+    A coin the owner adds in the meantime does not wait for that.
+    """
+    for item in [i for i in run.items if i.status == "unknown"]:
         due = item.sent_at + orders.RECONCILE_GRACE_SECONDS + 1
-        time.sleep(max(0.0, due - time.monotonic()))
+        with _ADDED:
+            run.state = "checking"
+            if _ADDED.wait_for(run.next_up, max(0.0, due - time.monotonic())):
+                return
         answer, status = orders.look_up(run.user, *item.sent)
         if status == 200:
             _placed(run.user, item, answer)
@@ -539,27 +557,34 @@ def _look_up_lost(run: Run) -> None:
             _update(item, "failed", answer)
 
 
-def _work(run: Run) -> None:
-    try:
-        _place_all(run)
-        _look_up_lost(run)
-    except Exception:
-        log.exception("[Sweep] failed")
-        run.reason = _skip("sweep_failed", "Something went wrong on the server.")
-    finally:
-        with _LOCK:
-            for item in run.items:
-                if item.status == "waiting":
-                    item.status = "not_sent"
-                elif item.status == "placing":
-                    # Only a crash leaves one here, and it may have been sent.
-                    item.status, item.code = "unknown", orders.UNKNOWN_OUTCOME
-                    item.error = "Check your open orders on Coinbase."
-            run.state, run.finished_at = "done", time.time()
-        counts = {i.status: 0 for i in run.items}
+def _finish(run: Run) -> bool:
+    """End the run, unless a coin was added while it was finishing."""
+    with _LOCK:
+        if run.next_up() is not None:
+            return False
         for item in run.items:
-            counts[item.status] += 1
-        log.info("[Sweep] done %s reason=%s", counts, run.reason)
+            if item.status == "waiting":
+                item.status = "not_sent"
+            elif item.status == "placing":
+                # Only a crash leaves one here, and it may have been sent.
+                item.status, item.code = "unknown", orders.UNKNOWN_OUTCOME
+                item.error = "Check your open orders on Coinbase."
+        run.state, run.finished_at = "done", time.time()
+        counts = Counter(item.status for item in run.items)
+    log.info("[Sweep] done %s reason=%s", dict(counts), run.reason)
+    return True
+
+
+def _work(run: Run) -> None:
+    done = False
+    while not done:
+        try:
+            _place_all(run)
+            _look_up_lost(run)
+        except Exception:
+            log.exception("[Sweep] failed")
+            run.reason = _skip("sweep_failed", "Something went wrong on the server.")
+        done = _finish(run)
 
 
 def _choose(offers: dict[str, Offer], pick: Any) -> Item | None:
@@ -594,20 +619,34 @@ def _chosen(plan: Plan, picks: Any) -> list[Item]:
     return [by_symbol[symbol] for symbol in plan.offers if symbol in by_symbol]
 
 
+def _names(picks: Any) -> set[str]:
+    picks = picks if isinstance(picks, list) else []
+    names = (pick.get("symbol") for pick in picks if isinstance(pick, dict))
+    return {name for name in names if isinstance(name, str)}
+
+
 def _start(user: dict[str, Any], data: dict[str, Any]) -> tuple[dict[str, Any], int]:
     global _RUN
     orders.require_order_access(user)
-    plan_id = str(data.get("plan_id") or "")
+    plan_id, picks = str(data.get("plan_id") or ""), data.get("coins")
     with _LOCK:
         run, plan = _RUN, _PLAN
-        if run is not None and run.plan_id == plan_id and run.user["id"] == user["id"]:
-            # A second tap. One plan is placed once.
+        if run and (run.plan_id != plan_id or run.user["id"] != user["id"]):
+            if run.state != "done":
+                raise orders.OrderError(
+                    "sweep_running", "Stops are already being placed.", 409
+                )
+            run = None
+        tried = {item.symbol for item in run.items} if run else set()
+        if run and _names(picks) <= tried:
+            # A second tap. A coin of a plan is tried once.
             return {"status": "started", "run": run.as_json()}, 200
-        if run is not None and run.state != "done":
-            raise orders.OrderError(
-                "sweep_running", "Stops are already being placed.", 409
-            )
-        if plan is None or plan.plan_id != plan_id or plan.user_id != user["id"]:
+        if (
+            plan is None
+            or (plan.plan_id, plan.user_id) != (plan_id, user["id"])
+            # Stopped by the owner, or by a problem that needs a fresh look.
+            or (run and (run.halted or run.reason))
+        ):
             raise orders.OrderError(
                 "plan_not_found", "Check the prices again, then place the stops.", 404
             )
@@ -615,14 +654,18 @@ def _start(user: dict[str, Any], data: dict[str, Any]) -> tuple[dict[str, Any], 
             raise orders.OrderError(
                 "plan_expired", "These prices are too old. Check them again.", 410
             )
-        items = _chosen(plan, data.get("coins"))
-        run = Run(user=dict(user), plan_id=plan_id, items=items)
-        # Started first: a server that cannot is then not left with a stuck run.
-        threading.Thread(
-            target=_work, args=(run,), name="stop-sweep", daemon=True
-        ).start()
+        added = [item for item in _chosen(plan, picks) if item.symbol not in tried]
+        run = run or Run(user=dict(user), plan_id=plan_id)
+        if not run.items or run.state == "done":
+            # Started first: a server that cannot is then not left with a stuck run.
+            threading.Thread(
+                target=_work, args=(run,), name="stop-sweep", daemon=True
+            ).start()
+            run.state, run.finished_at = "running", None
+        run.items += added
+        _ADDED.notify_all()
         _RUN = run
-        log.info("[Sweep] started coins=%d", len(run.items))
+        log.info("[Sweep] started coins=%d of %d", len(added), len(run.items))
         return {"status": "started", "run": run.as_json()}, 202
 
 
@@ -640,7 +683,7 @@ def _halt(user: dict[str, Any]) -> tuple[dict[str, Any], int]:
     """Send nothing more. The order going out now still finishes."""
     with _LOCK:
         run = _current(user)
-        if run is not None and run.state == "running":
+        if run is not None and (run.state == "running" or run.next_up()):
             run.halted = True
         return {"status": "ok", "run": run and run.as_json()}, 200
 

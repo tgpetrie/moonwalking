@@ -763,6 +763,232 @@ def test_a_second_tap_never_places_a_plan_twice(desk):
     assert len(desk.submits) == 3
 
 
+# --- one coin at a time -----------------------------------------------------
+
+
+@pytest.fixture
+def slow(desk):
+    """The first order takes until ``release`` is set."""
+    desk.sending, desk.release = threading.Event(), threading.Event()
+
+    def answer(body):
+        desk.sending.set()
+        assert desk.release.wait(5)
+        return desk.place(body)
+
+    desk.submit_answers = [answer]
+    yield desk
+    desk.release.set()
+
+
+def books(desk):
+    return [book for book, *_ in desk.sold()]
+
+
+def test_coins_can_be_confirmed_one_by_one(desk):
+    ready = plan(desk)
+    assert start(desk, ready, SOL="normal").status_code == 202
+    first = finished(desk)
+    assert results(first) == {"SOL": ("placed", None)}
+
+    answer = start(desk, ready, QNT="conservative")
+    assert answer.status_code == 202
+    # The first coin and its result stay in view.
+    assert [c["symbol"] for c in answer.get_json()["run"]["coins"]] == ["SOL", "QNT"]
+    both = finished(desk)
+    assert both["run_id"] == first["run_id"]
+    assert both["started_at"] == first["started_at"]
+    assert results(both) == dict.fromkeys(("SOL", "QNT"), ("placed", None))
+    assert desk.sold() == [
+        ("SOL-USD", "2", "92", "91.63"),
+        ("QNT-USD", "10", "113.07", "112.61"),
+    ]
+
+
+def test_a_coin_confirmed_while_another_is_on_its_way_comes_after_it(slow):
+    ready = plan(slow)
+    start(slow, ready, SOL="normal")
+    assert slow.sending.wait(5)
+    answer = start(slow, ready, QNT="normal")
+    assert answer.status_code == 202
+    run = answer.get_json()["run"]
+    assert [(c["symbol"], c["status"]) for c in run["coins"]] == [
+        ("SOL", "placing"),
+        ("QNT", "waiting"),
+    ]
+    assert books(slow) == ["SOL-USD"]
+    slow.release.set()
+    assert results(finished(slow)) == dict.fromkeys(("SOL", "QNT"), ("placed", None))
+    assert books(slow) == ["SOL-USD", "QNT-USD"]
+
+
+@pytest.mark.parametrize("still_going", [True, False])
+def test_placing_the_rest_leaves_the_coin_before_it_alone(slow, still_going):
+    ready = plan(slow)
+    start(slow, ready, SOL="normal")
+    assert slow.sending.wait(5)
+    if not still_going:
+        slow.release.set()
+        finished(slow)
+    # Even with another stop: what was confirmed for this coin stays.
+    answer = start(slow, ready, SOL="aggressive", AURORA="normal", QNT="normal")
+    assert answer.status_code == 202
+    slow.release.set()
+    run = finished(slow)
+    assert [c["symbol"] for c in run["coins"]] == ["SOL", "QNT", "AURORA"]
+    assert run["by"]["SOL"]["stop_price"] == "92"
+    assert books(slow) == ["SOL-USD", "QNT-USD", "AURORA-USD"]
+
+
+@pytest.mark.parametrize("still_going", [True, False])
+def test_a_coin_of_a_plan_is_tried_once(slow, still_going):
+    slow.submit_answers.append(Response({}, status=400))
+    ready = plan(slow)
+    start(slow, ready, SOL="normal", QNT="normal")
+    assert slow.sending.wait(5)
+    if not still_going:
+        slow.release.set()
+        assert finished(slow)["by"]["SOL"]["status"] == "failed"
+    for tiers in ({"SOL": "normal"}, {"QNT": "aggressive"}, {"QNT": "normal"}):
+        assert start(slow, ready, **tiers).status_code == 200
+    slow.release.set()
+    assert results(finished(slow)) == {
+        "QNT": ("placed", None),
+        "SOL": ("failed", "coinbase_rejected"),
+    }
+    assert books(slow) == ["QNT-USD", "SOL-USD"]
+
+
+def test_coins_confirmed_at_the_same_moment_are_each_placed_once(desk):
+    ready = plan(desk)
+    taps = [symbol for symbol in ("QNT", "SOL", "AURORA") for _ in range(4)]
+    together, answers = threading.Barrier(len(taps)), []
+
+    def tap(symbol):
+        body = {"plan_id": ready["plan_id"], "coins": picks(**{symbol: "normal"})}
+        phone = backend_app.app.test_client()
+        together.wait(5)
+        answers.append(phone.post(START, json=body))
+
+    threads = [threading.Thread(target=tap, args=(symbol,)) for symbol in taps]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert sorted(a.status_code for a in answers) == [200] * 9 + [202] * 3
+    assert len({a.get_json()["run"]["run_id"] for a in answers}) == 1
+    assert results(finished(desk)) == dict.fromkeys(
+        ("QNT", "SOL", "AURORA"), ("placed", None)
+    )
+    assert sorted(books(desk)) == ["AURORA-USD", "QNT-USD", "SOL-USD"]
+
+
+def test_a_coin_can_only_join_while_its_prices_are_fresh(desk):
+    ready = plan(desk)
+    start(desk, ready, SOL="normal")
+    finished(desk)
+    stop_sweep._PLAN.expires_at = time.monotonic() - 1
+    refused(start(desk, ready, QNT="normal"), 410, "plan_expired")
+    newer = plan(desk)
+    refused(start(desk, ready, QNT="normal"), 404, "plan_not_found")
+    assert books(desk) == ["SOL-USD"]
+    # The new prices start a run of their own.
+    assert start(desk, newer, QNT="normal").status_code == 202
+    assert results(finished(desk)) == {"QNT": ("placed", None)}
+
+
+def test_only_a_coin_of_the_plan_can_join(desk):
+    ready = plan(desk)
+    start(desk, ready, SOL="normal")
+    finished(desk)
+    refused(start(desk, ready, USDC="normal"), 400, "invalid_request")
+    refused(start(desk, ready, QNT="closest"), 400, "invalid_request")
+    refused(start(desk, ready, SOL="normal", BTC="normal"), 400, "invalid_request")
+    assert [c["symbol"] for c in finished(desk)["coins"]] == ["SOL"]
+
+
+def test_nothing_joins_a_run_the_owner_stopped(slow):
+    ready = plan(slow)
+    start(slow, ready, SOL="normal")
+    assert slow.sending.wait(5)
+    start(slow, ready, QNT="normal")
+    slow.http.post(HALT, json={})
+    refused(start(slow, ready, AURORA="normal"), 404, "plan_not_found")
+    slow.release.set()
+    run = finished(slow)
+    assert results(run) == {"SOL": ("placed", None), "QNT": ("not_sent", None)}
+    refused(start(slow, ready, AURORA="normal"), 404, "plan_not_found")
+    assert books(slow) == ["SOL-USD"]
+
+
+def test_a_problem_that_ends_the_run_needs_new_prices(desk, monkeypatch):
+    ready = plan(desk)
+    desk.permissions["can_trade"] = False
+    start(desk, ready, SOL="normal")
+    assert finished(desk)["reason"]["code"] == "trade_permission_missing"
+    desk.permissions["can_trade"] = True
+    refused(start(desk, ready, QNT="normal"), 404, "plan_not_found")
+    assert desk.submits == []
+
+
+def test_refusals_count_across_coins_confirmed_one_by_one(desk):
+    desk.hold("BTC", "0.001", "9000", {**SOL, "symbol": "BTC", "stop_trigger": 8000})
+    desk.submit_answers = [Response({}, status=429) for _ in range(4)]
+    ready = plan(desk)
+    for symbol in ("QNT", "SOL", "AURORA"):
+        assert start(desk, ready, **{symbol: "normal"}).status_code == 202
+        run = finished(desk)
+    assert run["reason"]["code"] == "coinbase_unavailable"
+    refused(start(desk, ready, BTC="normal"), 404, "plan_not_found")
+    assert len(desk.submits) == 3
+
+
+def test_a_coin_does_not_wait_for_the_lost_order_before_it(desk, monkeypatch):
+    # Coinbase never got the first order, which takes a minute to be sure of.
+    monkeypatch.setattr(orders, "RECONCILE_WAITS", ())
+    desk.submit_answers = [requests.Timeout("slow")]
+    ready = plan(desk)
+    start(desk, ready, QNT="normal")
+    until = time.monotonic() + 5
+    while stop_sweep._RUN.state != "checking" and time.monotonic() < until:
+        time.sleep(0.01)
+    start(desk, ready, SOL="normal")
+    while len(desk.submits) < 2 and time.monotonic() < until:
+        time.sleep(0.01)
+    assert books(desk) == ["QNT-USD", "SOL-USD"]
+    # A minute later. The next coin wakes the run, which then settles the lost one.
+    monkeypatch.setattr(orders, "RECONCILE_GRACE_SECONDS", -1)
+    start(desk, ready, AURORA="normal")
+    assert results(finished(desk)) == {
+        "QNT": ("failed", "order_not_placed"),
+        "SOL": ("placed", None),
+        "AURORA": ("placed", None),
+    }
+    assert books(desk) == ["QNT-USD", "SOL-USD", "AURORA-USD"]
+
+
+def test_a_server_that_cannot_start_a_run_is_not_left_with_one(desk, monkeypatch):
+    ready = plan(desk)
+
+    def full(self):
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", full)
+        assert start(desk, ready, SOL="normal").status_code == 500
+    assert desk.http.get(STATUS).get_json()["run"] is None
+    start(desk, ready, SOL="normal")
+    before = finished(desk)
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", full)
+        assert start(desk, ready, QNT="normal").status_code == 500
+    after = finished(desk)
+    assert (after["state"], after["coins"]) == ("done", before["coins"])
+
+
+# --- when it cannot go as planned -------------------------------------------
+
+
 @pytest.mark.parametrize(
     "coins",
     [
