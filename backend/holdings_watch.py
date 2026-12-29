@@ -333,10 +333,6 @@ def evaluate(
                         lines=lines,
                         tier=tier,
                         base=base,
-                        # The v2 breach follow-up asks to message like any breach.
-                        followup=entry.get("active_mode") == "v2"
-                        and not entry.get("deep_structure_floor")
-                        and entry.get("episode_signal") == "continuation",
                     )
                 )
         elif stop and price <= stop:
