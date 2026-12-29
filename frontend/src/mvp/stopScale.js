@@ -20,13 +20,13 @@ function along(points, x) {
   return y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
 }
 
+const toStep = (coin, stop, limit) => ({ stop, limit, under: (1 - Number(stop) / Number(coin.price)) * 100 });
+/** The stop a coin of a run was sent with, wherever the slider is by now. */
+export const sentStep = (coin, { stop_price: stop, limit_price: limit }) => toStep(coin, stop, limit);
+
 /** A coin of the plan with its stops as numbers, the furthest first. */
 export function withSteps(coin) {
-  const price = Number(coin.price);
-  const steps = coin.rungs.map((rung) => {
-    const [stop, limit] = rung.split(" ");
-    return { stop, limit, under: (1 - Number(stop) / price) * 100 };
-  });
+  const steps = coin.rungs.map((rung) => toStep(coin, ...rung.split(" ")));
   const named = TIERS.filter(({ key }) => coin.tiers[key]).map(({ key, place }) => [place, steps[coin.tiers[key].rung].under]);
   // Coinbase can refuse the far end of a small holding. A tier there gets the furthest stop it takes.
   const refused = TIERS.filter(({ place }) => place < (named[0]?.[0] ?? CLOSEST)).map(({ place }) => [place, steps[0].under]);

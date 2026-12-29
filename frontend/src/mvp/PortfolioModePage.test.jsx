@@ -530,7 +530,7 @@ describe("PortfolioModePage owner table against the holdings brief", () => {
     });
   });
 
-  const solRow = async () => (await screen.findByRole("checkbox", { name: "Select SOL" })).closest("tr");
+  const solRow = async () => (await screen.findByRole("button", { name: "SOL details" })).closest("tr");
 
   it("marks carried-over levels with when they were last calculated", async () => {
     fetchHoldingsBrief.mockResolvedValue(briefWith({
@@ -683,7 +683,7 @@ it("opens a linked coin that is not held once the portfolio is known", async () 
   }
 });
 
-it("shows cached age, folds only priced dust and keeps selection separate from focus", async () => {
+it("shows cached age, and folds only priced dust", async () => {
   fetchPortfolioIntel.mockResolvedValue({
     status: "live", cache: "background", age_seconds: 120,
     holdings: [
@@ -694,29 +694,15 @@ it("shows cached age, folds only priced dust and keeps selection separate from f
   });
   render(<PortfolioModePage owner="alpha" />);
   expect(await screen.findByText("CACHED 2m")).toBeInTheDocument();
-  expect(screen.queryByLabelText("Select AMP")).toBeNull();
-  fireEvent.click(screen.getByLabelText("Select visible holdings"));
-  expect(screen.getByLabelText("Select ETH")).toBeChecked();
+  expect(screen.queryByLabelText("AMP details")).toBeNull();
   // ETH has no market price: it is left out of the total, not added as $0.
-  expect(screen.getByText(/2 selected · \$100\.00 · 1 unpriced excluded/)).toBeInTheDocument();
-  expect(screen.queryByRole("complementary")).toBeNull();
+  expect(screen.getByRole("button", { name: /^All 2/ })).toHaveTextContent("$100.00 · 1 unpriced excluded");
+  expect(screen.getByLabelText("ETH details")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Show dust (1)"));
-  expect(screen.getByLabelText("Select AMP")).not.toBeChecked();
+  expect(screen.getByLabelText("AMP details")).toBeInTheDocument();
 });
 
-it("gives a selection of unpriced holdings no total instead of $0.00", async () => {
-  fetchPortfolioIntel.mockResolvedValue({
-    status: "live", cache: "fresh", age_seconds: 0,
-    holdings: [{ symbol: "ETH", market_value_usd: null }, { symbol: "ZEC", market_value_usd: 100 }],
-  });
-  render(<PortfolioModePage owner="alpha" />);
-  fireEvent.click(await screen.findByLabelText("Select ETH"));
-  const footer = screen.getByText(/^1 selected/);
-  expect(footer).toHaveTextContent("1 selected · Total unavailable (1 unpriced)");
-  expect(footer).not.toHaveTextContent("$0.00");
-});
-
-it("keeps every column header and the select-all control in the accessibility tree", async () => {
+it("keeps every column header in the accessibility tree, and has nothing to tick", async () => {
   fetchPortfolioIntel.mockResolvedValue({
     status: "live", cache: "fresh", age_seconds: 0,
     holdings: [{ symbol: "ZEC", market_value_usd: 100 }],
@@ -724,9 +710,9 @@ it("keeps every column header and the select-all control in the accessibility tr
   render(<PortfolioModePage owner="alpha" />);
   const table = await screen.findByRole("table", { name: "Holdings by urgency" });
   const headers = within(table).getAllByRole("columnheader").map(th => th.textContent);
-  expect(headers.slice(1)).toEqual(["Coin", "Price", "Value", "Profit / loss", "Stop", "Do this", "Stop → Support → Price → Trim", "Details"]);
-  expect(within(table).getByRole("checkbox", { name: "Select visible holdings" })).toBeEnabled();
+  expect(headers).toEqual(["Coin", "Price", "Value", "Profit / loss", "Stop", "Do this", "Stop → Support → Price → Trim", "Details"]);
   expect(within(table).getByRole("rowheader", { name: /ZEC/ })).toBeInTheDocument();
+  expect(within(table).queryByRole("checkbox")).toBeNull();
 });
 
 it("marks the strip degraded, not live, when a refresh fails over a loaded portfolio", async () => {
@@ -747,7 +733,7 @@ it("opens one sheet, with the same live position, from the symbol, the mark, the
   fetchPortfolioIntel.mockResolvedValue({ status: "live", summary: { cash_value_usd: 40 }, holdings: [{ symbol: "ZEC", quantity: 1, market_value_usd: 600, price_usd: 600, risk_levels }] });
   try {
     renderWithSheet({ owner: "alpha" });
-    const row = (await screen.findByRole("checkbox", { name: "Select ZEC" })).closest("tr");
+    const row = (await screen.findByRole("button", { name: "ZEC details" })).closest("tr");
     fireEvent.click(screen.getByRole("button", { name: "ZEC details" }));
     const openers = {
       coin: [within(row).getByRole("button", { name: "ZEC" }), row.querySelector(".cp-coin-open--mark")],
@@ -806,10 +792,10 @@ it("adds the header up from the same live prices as the rows, with cash and gaps
   expect(dollars(pill(/^All /)) + dollars(pill(/dust/)) + 500).toBeCloseTo(2600.4, 2);
   // $100 profit in the snapshot, plus $50 on each of two coins since.
   expect(screen.getByText("Known unrealized P&L").closest("article")).toHaveTextContent("$200.00");
-  const row = screen.getByLabelText("Select ZEC").closest("tr");
+  const row = screen.getByLabelText("ZEC details").closest("tr");
   expect(row).toHaveTextContent("$550.00$1,100.00+$200.00+22.22%");
   // Its last price, marked as an older one, and no profit made up for it.
-  const old = screen.getByLabelText("Select QNT").closest("tr");
+  const old = screen.getByLabelText("QNT details").closest("tr");
   expect(old).toHaveTextContent("$100.00$1,000.00—");
   expect(old.querySelector(".triage-price")).toHaveAttribute("data-old");
   expect(row.querySelector(".triage-price")).not.toHaveAttribute("data-old");
@@ -841,7 +827,7 @@ it("keeps prices and stop distances live between balance syncs, with dust that h
   const strip = () => document.querySelector(".desk-strip");
   await waitFor(() => expect(strip()).toHaveTextContent("Prices LIVE 3sBalances CACHED 11m"));
   expect(screen.queryByText(/Price feed is stale/)).not.toBeInTheDocument();
-  const row = (symbol) => screen.getByLabelText(`Select ${symbol}`).closest("tr");
+  const row = (symbol) => screen.getByLabelText(`${symbol} details`).closest("tr");
   for (const [symbol] of liquid) expect(row(symbol)).not.toHaveTextContent("Check data");
   expect(row("QNT")).toHaveTextContent("$1,178.70");
   // Only the coin nobody can trade is at an older price, and it says why.
@@ -903,7 +889,7 @@ describe("Portfolio triage", () => {
     account_id: `${symbol}-id`, symbol, price_usd, market_value_usd, quantity: price_usd ? market_value_usd / price_usd : 5,
     allocation_pct: 10, risk_levels: levels, cost_basis: { status: "complete", average_price: 80 }, unrealized_pnl_usd: 50, ...extra,
   });
-  const symbols = () => [...document.querySelectorAll(".triage-row")].map((row) => row.querySelector("input").getAttribute("aria-label").slice(7));
+  const symbols = () => [...document.querySelectorAll(".triage-row")].map((row) => row.querySelector(".triage-chevron").getAttribute("aria-label").replace(" details", ""));
   const show = async (holdings, market = { latest_by_symbol: { BTC: { pct_1h: 0.1 } } }) => {
     fetchPortfolioIntel.mockResolvedValue({ status: "live", cache: "fresh", age_seconds: 0, holdings });
     fetchPortfolioMarketContext.mockResolvedValue(market);
@@ -935,7 +921,7 @@ describe("Portfolio triage", () => {
     fetchPortfolioIntel.mockResolvedValue(snapshot(price, value));
     fireEvent.click(screen.getByRole("button", { name: "Refresh Coinbase" }));
     if (posture === "DUST") fireEvent.click(await screen.findByRole("button", { name: /Show dust/ }));
-    await waitFor(() => expect(screen.getByLabelText("Select SOL").closest("tr")).toHaveAttribute("data-posture", posture));
+    await waitFor(() => expect(screen.getByLabelText("SOL details").closest("tr")).toHaveAttribute("data-posture", posture));
   };
 
   it("preserves a held coin's transition time through data drops, dust and a page reload", async () => {
@@ -947,13 +933,13 @@ describe("Portfolio triage", () => {
       fetchPortfolioMarketContext.mockResolvedValue({});
       fetchPortfolioIntel.mockResolvedValue(snapshot(108, 400));
       const page = render(<PortfolioModePage owner={transitionOwner} />);
-      await screen.findByLabelText("Select SOL");
+      await screen.findByLabelText("SOL details");
       expect(document.querySelector(".triage-transition")).toBeNull();
       await refreshPosture(121, 400, "TRIM");
       const badge = await screen.findByText("Entered Trim Zone just now");
-      expect(badge.closest("tr")).toBe(screen.getByLabelText("Select SOL").closest("tr"));
+      expect(badge.closest("tr")).toBe(screen.getByLabelText("SOL details").closest("tr"));
       expect(badge).toHaveAttribute("datetime", new Date(start).toISOString());
-      expect(screen.getByLabelText("Select ETH").closest("tr").querySelector("time")).toBeNull();
+      expect(screen.getByLabelText("ETH details").closest("tr").querySelector("time")).toBeNull();
 
       clock.mockReturnValue(start + 14 * 60000);
       await refreshPosture(null, null, "CHECK_DATA");
@@ -968,7 +954,7 @@ describe("Portfolio triage", () => {
       expect(await screen.findByText("Entered Trim Zone 14m ago")).toBeInTheDocument();
       reloaded.unmount();
       render(<PortfolioModePage owner="different-owner" />);
-      await screen.findByLabelText("Select SOL");
+      await screen.findByLabelText("SOL details");
       expect(document.querySelector(".triage-transition")).toBeNull();
     } finally {
       clock.mockRestore();
@@ -984,7 +970,7 @@ describe("Portfolio triage", () => {
       fetchPortfolioMarketContext.mockResolvedValue({});
       fetchPortfolioIntel.mockResolvedValue(snapshot(108, 400));
       render(<PortfolioModePage owner={transitionOwner} />);
-      await screen.findByLabelText("Select SOL");
+      await screen.findByLabelText("SOL details");
       await refreshPosture(89, 400, "SET_STOP");
       expect(await screen.findByText("Entered Set Stop just now")).toBeInTheDocument();
     } finally {
@@ -1017,9 +1003,9 @@ describe("Portfolio triage", () => {
       holding("USDT", 1, 900, { orders_known: true, open_orders: [] }),
     ]);
     expect(document.querySelector(".desk-title")).toHaveTextContent("Stops armed: 1/2 held · Est. risk to stops: ~$440 · 1 over $250 without a stop");
-    const bare = screen.getByLabelText("Select BARE").closest("tr");
+    const bare = screen.getByLabelText("BARE details").closest("tr");
     expect(bare).toHaveTextContent("$90.0016.7% under · not setSet stop");
-    expect(screen.getByLabelText("Select FULL").closest("tr")).toHaveTextContent("$100.007.4% under · setStop armed");
+    expect(screen.getByLabelText("FULL details").closest("tr")).toHaveTextContent("$100.007.4% under · setStop armed");
     const sort = screen.getByRole("combobox", { name: "Sort by" });
     fireEvent.change(sort, { target: { value: "closest" } });
     expect(symbols()).toEqual(["FULL", "BARE", "USDT"]);
@@ -1033,7 +1019,7 @@ describe("Portfolio triage", () => {
       holding("LOSS", 108, 1080, { unrealized_pnl_usd: -120, unrealized_pnl_pct: -10 }),
       holding("BLIND", 108, 1080, { unrealized_pnl_usd: null, cost_basis: { status: "unavailable" } }),
     ]);
-    const row = (symbol) => screen.getByLabelText(`Select ${symbol}`).closest("tr");
+    const row = (symbol) => screen.getByLabelText(`${symbol} details`).closest("tr");
     expect(row("GAIN")).toHaveClass("is-positive");
     expect(row("LOSS")).toHaveClass("is-negative");
     expect(row("LOSS")).toHaveTextContent("-$120.00-10.00%");

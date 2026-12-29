@@ -52,14 +52,49 @@ test("performance sorting keeps missing data last for both directions", async ()
   expect(order()).toEqual(["ETH", "BTC", "MISSING"]);
 });
 
-test("view settings remain specific to each list and selected coins can form a new list", async () => {
+test("a coin has a box only while coins are being copied to another list", async () => {
+  const handlers = props();
+  const page = render(<WatchlistsPage {...handlers} />);
+  const boxes = () => screen.queryAllByRole("checkbox", { name: /^Select / });
+  const copy = () => screen.getByRole("button", { name: "Copy coins to another list" });
+  const create = () => screen.getByRole("button", { name: "Create list from selection" });
+  expect(boxes()).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: "Create list from selection" })).toBeNull();
+
+  fireEvent.click(copy());
+  expect(boxes()).toHaveLength(3);
+  expect(screen.getByRole("status")).toHaveTextContent("Tick the coins to copy");
+  expect(create()).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select BTC" }));
+  expect(screen.getByRole("status")).toHaveTextContent("1 selected");
+  fireEvent.click(create());
+  await waitFor(() => expect(handlers.onCreateWatchlist).toHaveBeenCalledWith(["BTC"]));
+  await waitFor(() => expect(boxes()).toHaveLength(0));
+
+  fireEvent.click(copy());
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select ETH" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select BTC" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Copy selected assets to watchlist" }), { target: { value: "two" } });
+  await waitFor(() => expect(handlers.onAddItem.mock.calls).toEqual([["two", "ETH"], ["two", "BTC"]]));
+  await waitFor(() => expect(boxes()).toHaveLength(0));
+
+  // Cancelled, or left behind with the list it was for, nothing stays ticked.
+  fireEvent.click(copy());
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select BTC" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel copying" }));
+  fireEvent.click(copy());
+  expect(screen.getByRole("status")).toHaveTextContent("Tick the coins to copy");
+  page.rerender(<WatchlistsPage {...handlers} selectedWatchlistId="two" />);
+  expect(screen.queryByRole("button", { name: /copying|Copy coins/ })).toBeNull(); // nothing in it to copy
+  page.rerender(<WatchlistsPage {...handlers} />);
+  expect(boxes()).toHaveLength(0);
+});
+
+test("view settings remain specific to each list", () => {
   const handlers = props();
   const page = render(<WatchlistsPage {...handlers} />);
   fireEvent.click(screen.getByRole("button", { name: "List", exact: true }));
   expect(document.querySelector(".mw-watchlist-grid--list")).not.toBeNull();
-  fireEvent.click(screen.getByRole("checkbox", { name: "Select BTC" }));
-  fireEvent.click(screen.getByRole("button", { name: "Create list from selection" }));
-  await waitFor(() => expect(handlers.onCreateWatchlist).toHaveBeenCalledWith(["BTC"]));
   page.rerender(<WatchlistsPage {...handlers} selectedWatchlistId="two" />);
   expect(screen.getByRole("button", { name: "Cards", exact: true }).getAttribute("aria-pressed")).toBe("true");
   page.rerender(<WatchlistsPage {...handlers} />);
@@ -109,6 +144,7 @@ test.each(["cards", "compact", "list"])("in %s view a coin's name and logo open 
 test("selecting or removing a coin never opens its drawer", () => {
   const handlers = props();
   withDrawer(<WatchlistsPage {...handlers} />);
+  fireEvent.click(screen.getByRole("button", { name: "Copy coins to another list" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Select BTC" }));
   expect(screen.getByRole("checkbox", { name: "Select BTC" })).toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Remove BTC" }));

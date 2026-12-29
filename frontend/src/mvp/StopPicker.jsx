@@ -12,15 +12,15 @@ import { tierNear } from "./stopTiers.js";
 export const feeText = (fee) => `${Number((fee.rate * 100).toFixed(3))}%`;
 const signed = (value) => `${value < 0 ? "-" : "+"}${cash(Math.abs(value))}`;
 
-/** The slider under its name of the moment. `children` go in between: what that means in numbers. */
-export function StopPicker({ place, children, ...slider }) {
+/** The slider under its name of the moment. `children` go in between: what that means in numbers. `slim` puts both on one line, over a list. */
+export function StopPicker({ place, slim = false, children, ...slider }) {
   const { label, note } = tierNear(place);
   return (
-    <div className="stop-picker">
+    <div className="stop-picker" data-slim={slim || undefined}>
       <p className="stop-picker__name">{label}</p>
       {children}
       <StopSlider place={place} {...slider} />
-      <p className="stop-picker__note">{note}</p>
+      {slim ? null : <p className="stop-picker__note">{note}</p>}
     </div>
   );
 }
@@ -41,16 +41,18 @@ export const Fact = ({ name, value, children }) => <div><dt>{name}</dt><dd><b>{v
 /** Two numbers next to each other. `big` is for the ones that matter most. */
 export const Facts = ({ big = false, children }) => <dl className="stop-facts" data-big={big || undefined}>{children}</dl>;
 /** One stop of many, in columns: where it is, what its sale leaves, and what the same coins may cost after that. */
-export const StopColumns = ({ stop, under, keeps, now, again }) => (
+export const StopColumns = ({ stop, under, keeps, now, again, moves = false }) => (
   <dl className="stop-columns">
-    <Fact name="Stop at" value={price(stop)}>{under > 0 ? `${under.toFixed(2)}% under` : ""}</Fact>
+    <Fact name="Stop at" value={price(stop)}>{moves ? "moves up with the price" : under > 0 ? `${under.toFixed(2)}% under` : ""}</Fact>
     <Fact name="You keep at least" value={keeps === null ? "Unknown" : cash(keeps)}>{now === null ? "" : `of ${cash(now)}`}</Fact>
     <Fact name="Buy back at" value={again ? price(again) : "Unknown"}>{again ? "or lower" : ""}</Fact>
   </dl>
 );
-/** Those names once, over the whole list, where the screen is wide enough for columns. */
-export const ColumnNames = (props) => (
-  <p className="stop-sweep__names" aria-hidden="true" {...props}><span>Coin</span><span className="stop-columns"><span>Stop at</span><span>You keep at least</span><span>Buy back at</span></span></p>
+/** Those names once, over the whole list. Read aloud, each number has its own. */
+export const ColumnNames = ({ coin = "Coin", ...props }) => (
+  <p className="stop-sweep__names" aria-hidden="true" {...props}>
+    <span className="stop-sweep__name">{coin}</span><span className="stop-columns"><span>Stop at</span><span>You keep at least</span><span>Buy back at</span></span>
+  </p>
 );
 /** What only some want to see. */
 export const More = ({ name, children }) => <details className="order-more"><summary>{name}</summary><div>{children}</div></details>;
@@ -62,17 +64,12 @@ export const Outcome = ({ symbol, keeps, now, again, fee = null, feeKnown = true
       <Fact name="You keep at least" value={cash(keeps)}>after the {feeKnown ? "" : "estimated "}fee.{now === null ? "" : ` Worth ${cash(now)} now.`}</Fact>
       <Fact name="Buy the same back at" value={again ? price(again) : "Unknown"}>{again ? `or lower for one ${symbol}, both fees counted.` : ""}</Fact>
     </Facts>
-    {fee === null ? null : <FeeLine fee={fee} />}
+    {fee === null ? null : <p className="order-outcome__fee">Coinbase fee if it sells: <b>about {cash(fee)}</b>, already taken off what you keep.</p>}
     <p>{what}</p>
     {odds ? <p>{odds}</p> : null}
     {warnings.filter(Boolean).map((text) => <p key={text} data-tone="caution">{text}</p>)}
     {children}
   </section>
-);
-
-/** What Coinbase charges for the sale, in dollars, where it can be seen without opening anything. */
-export const FeeLine = ({ fee, many = false }) => (
-  <p className="order-outcome__fee">Coinbase {many ? "fees if they sell" : "fee if it sells"}: <b>about {cash(fee)}</b>, already taken off what you keep.</p>
 );
 
 /** What a stop-limit does, in plain words. */

@@ -28,7 +28,7 @@ const COLORS = [["price", "Price now"], ["positive", "Up, gain"], ["negative", "
 
 const rowKey = (holding) => holding.account_id || holding.symbol;
 
-/** Bucket or selection total. Unpriced coins are counted, never added as $0. */
+/** What a group comes to. Unpriced coins are counted, never added as $0. */
 function totalText({ count, total, unpriced }) {
   if (!count) return money(0);
   if (total === null) return `Total unavailable (${unpriced} unpriced)`;
@@ -164,7 +164,7 @@ function transitionAge(changedAt, now) {
   return `${Math.floor(minutes / 1440)}d ago`;
 }
 
-function TriageRow({ holding, read, transition, now, icon, checked, onSelect, open, onToggle, onOpen, onPreviewOrder, focused }) {
+function TriageRow({ holding, read, transition, now, icon, open, onToggle, onOpen, onPreviewOrder, focused }) {
   const detailsId = useId();
   const { price } = normalizeRiskLevels(holding);
   const profit = holding.unrealized_pnl_usd;
@@ -173,12 +173,8 @@ function TriageRow({ holding, read, transition, now, icon, checked, onSelect, op
   const { order, status, why } = rowAction(holding, read);
   return (
     <Fragment>
-      <tr role="row" className={`triage-row ${move}`} data-posture={read.posture} data-checked={checked}
+      <tr role="row" className={`triage-row ${move}`} data-posture={read.posture}
         aria-current={focused || undefined} onClick={() => onOpen(holding.symbol)}>
-        <td role="cell" className="triage-pick" onClick={(event) => event.stopPropagation()}>
-          <label><input type="checkbox" aria-label={`Select ${holding.symbol}`} checked={checked}
-            onChange={(event) => onSelect(event.target.checked)} /></label>
-        </td>
         <th role="rowheader" scope="row" className="triage-asset">
           <div>
             <CoinOpen symbol={holding.symbol} source="portfolio" mark><CoinMark symbol={holding.symbol} src={icon} /></CoinOpen>
@@ -218,24 +214,23 @@ function TriageRow({ holding, read, transition, now, icon, checked, onSelect, op
         </td>
       </tr>
       <tr role="row" id={detailsId} className={`triage-details ${move}`} hidden={!open}>
-        {open && <td role="cell" colSpan={COLUMNS.length + 1}><RowDetails holding={holding} read={read} onOpen={onOpen} /></td>}
+        {open && <td role="cell" colSpan={COLUMNS.length}><RowDetails holding={holding} read={read} onOpen={onOpen} /></td>}
       </tr>
     </Fragment>
   );
 }
 
-const withKey = (keys, key, on) => {
+const toggled = (keys, key) => {
   const next = new Set(keys);
-  if (on) next.add(key); else next.delete(key);
+  if (!next.delete(key)) next.add(key);
   return next;
 };
 
 /** Every holding on one page: what it is worth, what it made or lost, its stop, and what to do. */
-export default function PortfolioTriage({ owner, observationsReady, holdings, market, onOpen, onPreviewOrder, onSetStops, focusedSymbol }) {
+export default function PortfolioTriage({ owner, observationsReady, holdings, market, onOpen, onPreviewOrder, focusedSymbol }) {
   const [bucket, setBucket] = useState("all");
   const [showDust, setShowDust] = useState(false);
   const [sort, setSort] = useState("urgency");
-  const [selected, setSelected] = useState(() => new Set());
   const [expanded, setExpanded] = useState(() => new Set());
 
   const sorted = useMemo(() => sortByPosture(holdings.map((holding) => ({
@@ -277,10 +272,6 @@ export default function PortfolioTriage({ owner, observationsReady, holdings, ma
   const rows = [...sortRows(material.filter((row) => active.has(row.read)), sort), ...(showDust ? sortRows(dust, sort) : [])];
   const icons = useCoinIconMap(rows.map((row) => row.holding.symbol));
 
-  const selection = selectionTotal(rows.map((row) => row.holding), (holding) => selected.has(rowKey(holding)));
-  const { count } = selection;
-  const selectVisible = (on) => setSelected((previous) => rows.reduce((keys, row) => withKey(keys, rowKey(row.holding), on), previous));
-
   return (
     <section className="triage" aria-label="Portfolio triage">
       <div className="triage-pills" role="group" aria-label="Filter holdings by posture">
@@ -310,31 +301,17 @@ export default function PortfolioTriage({ owner, observationsReady, holdings, ma
       </div>
       <table role="table" aria-label="Holdings by urgency">
         <thead role="rowgroup"><tr role="row">
-          <th role="columnheader" className="triage-pick">
-            <label><input type="checkbox" aria-label="Select visible holdings" disabled={!rows.length}
-              ref={(node) => { if (node) node.indeterminate = count > 0 && count < rows.length; }}
-              checked={count > 0 && count === rows.length} onChange={(event) => selectVisible(event.target.checked)} />
-              <span aria-hidden="true">Select all</span></label>
-          </th>
           {COLUMNS.map((label) => <th role="columnheader" key={label}>{label}</th>)}
         </tr></thead>
         <tbody role="rowgroup">{rows.map(({ holding, read }) => {
           const key = rowKey(holding);
           return <TriageRow key={key} holding={holding} read={read} icon={icons.get(holding.symbol)}
             transition={transitions[holding.symbol?.trim().toUpperCase()]} now={now}
-            checked={selected.has(key)} onSelect={(on) => setSelected((keys) => withKey(keys, key, on))}
-            open={expanded.has(key)} onToggle={() => setExpanded((keys) => withKey(keys, key, !keys.has(key)))}
+            open={expanded.has(key)} onToggle={() => setExpanded((keys) => toggled(keys, key))}
             onOpen={onOpen} onPreviewOrder={onPreviewOrder} focused={focusedSymbol === String(holding.symbol || "").toUpperCase()} />;
         })}</tbody>
       </table>
       {!rows.length && <p className="triage-empty">{material.length ? "No holdings in this group right now." : "No material holdings"}</p>}
-      {count > 0 && <footer>
-        <span>{count} selected · {totalText(selection)}</span>
-        {onSetStops && <button type="button" className="desk-focus" aria-haspopup="dialog"
-          onClick={() => onSetStops(new Set(rows.filter((row) => selected.has(rowKey(row.holding))).map((row) => row.holding.symbol)))}>
-          Set stops on {count === 1 ? "this coin" : `these ${count}`}
-        </button>}
-      </footer>}
     </section>
   );
 }

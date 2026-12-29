@@ -17,7 +17,6 @@
   --cp-accent-line: color-mix(in srgb, var(--mw-signal) 45%, transparent);
   --cp-rail-w: 56px;
   --cp-rail-open: 228px;
-  --cp-gutter: 36px;
 }
 
 /* ---- Shell: canvas, accent, numerals ---- */
@@ -121,12 +120,6 @@
 .mw-app .desk-coin:has(img) { background: transparent !important; border-radius: 0; }
 .mw-app .desk-coin { background: transparent; border-radius: 0; }
 .mw-app .prb-card__icon { border-radius: 0; }
-
-/* ---- Selection gutters: 36px for every row checkbox ---- */
-.mw-member-shell .mw-watchlist-grid--list {
-  --mw-list-cols: var(--cp-gutter) 26px minmax(90px, 1.1fr) minmax(96px, 1fr) repeat(4, minmax(62px, .6fr)) minmax(0, 1.3fr) 20px;
-}
-.mw-member-shell .mw-watchlist-grid--list input.mw-watchlist-select { justify-self: center; }
 
 /* ---- Honest status labels ---- */
 .cp-status {

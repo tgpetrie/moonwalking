@@ -74,7 +74,7 @@ const line = (name, region = "Order details") => within(screen.getByRole("region
 const click = (name) => fireEvent.click(screen.getByRole("button", { name }));
 /** Opens the coin sheet from the row, then its order button. */
 async function openFromPlaybook(symbol) {
-  fireEvent.click((await screen.findByLabelText(`Select ${symbol}`)).closest("tr"));
+  fireEvent.click((await screen.findByLabelText(`${symbol} details`)).closest("tr"));
   const playbook = await screen.findByRole("region", { name: `${symbol} position playbook` });
   const button = within(playbook).getByRole("button", { name: "Preview on Coinbase" });
   button.focus();
@@ -150,9 +150,9 @@ describe("Preview on Coinbase", () => {
     ];
     openPage();
     await rowButton("Set stop: BARE");
-    for (const { symbol } of holdings) expect(screen.getByLabelText(`Select ${symbol}`)).toBeInTheDocument();
+    for (const { symbol } of holdings) expect(screen.getByLabelText(`${symbol} details`)).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /^(Set stop|Cover the rest|Take profit|Trim): / })).toHaveLength(1);
-    fireEvent.click(screen.getByLabelText("Select ARMED").closest("tr"));
+    fireEvent.click(screen.getByLabelText("ARMED details").closest("tr"));
     const playbook = await screen.findByRole("region", { name: "ARMED position playbook" });
     expect(within(playbook).queryByRole("button", { name: "Preview on Coinbase" })).toBeNull();
   });
@@ -176,7 +176,7 @@ describe("Preview on Coinbase", () => {
     await previewReady();
     holdings = [row("PRESS", 93, { risk_levels: { ...levels, stop: 92 } })];
     click("Refresh Coinbase");
-    await waitFor(() => expect(screen.getByLabelText("Select PRESS").closest("tr")).toHaveTextContent("$930.00"));
+    await waitFor(() => expect(screen.getByLabelText("PRESS details").closest("tr")).toHaveTextContent("$930.00"));
     expect(line("Stop")).toHaveTextContent("$90.00");
     expect(orders()).toHaveLength(1);
     click("Refresh Preview");
@@ -192,7 +192,7 @@ describe("Preview on Coinbase", () => {
     holdings = [bare()];
     click("Confirm & Place on Coinbase");
     expect(await screen.findByText("Order placed on Coinbase")).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByLabelText("Select PRESS")).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText("PRESS details")).toBeNull());
     expect(requests("/api/portfolio/intel?refresh=1")).toHaveLength(1);
     expect(requests(SUBMIT).map(([, init]) => JSON.parse(init.body))).toEqual([{ preview_id: "preview-1", client_order_id: "client-1" }]);
     expect(screen.getByText("venue-order-9")).toBeInTheDocument();
@@ -237,7 +237,7 @@ describe("Preview on Coinbase", () => {
     expect(orders()).toEqual([]);
     click("Close order preview");
 
-    fireEvent.click(screen.getByLabelText("Select NEWCOIN").closest("tr"));
+    fireEvent.click(screen.getByLabelText("NEWCOIN details").closest("tr"));
     const playbook = await screen.findByRole("region", { name: "NEWCOIN position playbook" });
     await waitFor(() => expect(playbook).toHaveTextContent("These come from its own recent candles."));
     fireEvent.click(within(playbook).getByRole("button", { name: "Preview on Coinbase" }));
@@ -248,7 +248,7 @@ describe("Preview on Coinbase", () => {
 
 describe("Set stops", () => {
   const listed = () => screen.findByRole("list", { name: "Stops to set" });
-  const coins = () => screen.getAllByRole("checkbox", { name: /^Set a stop on/ }).map((box) => box.getAttribute("aria-label").split(" ").at(-1));
+  const coins = () => screen.getAllByRole("button", { name: /, stop at \$/ }).map((button) => button.getAttribute("aria-label").match(/^Confirm (\w+),/)[1]);
   const starts = () => requests(`${STOPS}start`).map(([, init]) => JSON.parse(init.body));
 
   it("covers every coin from the top of the page, then rereads the portfolio once", async () => {
@@ -260,7 +260,7 @@ describe("Set stops", () => {
     expect(coins()).toEqual(["PRESS", "BARE"]);
     expect(starts()).toEqual([]);
     expect(requests("/api/portfolio/intel?refresh=1")).toHaveLength(0);
-    click("Place 2 stops on Coinbase");
+    click("Confirm all 2");
     expect(await screen.findByText("2 of 2 stops placed")).toBeInTheDocument();
     expect(starts()).toEqual([{ plan_id: "plan-1", coins: [{ symbol: "PRESS", rung: 1, tier: "normal" }, { symbol: "BARE", rung: 1, tier: "normal" }] }]);
     await waitFor(() => expect(requests("/api/portfolio/intel?refresh=1")).toHaveLength(1));
@@ -268,19 +268,6 @@ describe("Set stops", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(button).toHaveFocus();
     expect(requests("/api/portfolio/intel?refresh=1")).toHaveLength(1);
-  });
-
-  it("covers only the ticked coins from the list", async () => {
-    openPage();
-    fireEvent.click(await screen.findByLabelText("Select BARE"));
-    click("Set stops on this coin");
-    await listed();
-    expect(coins()).toEqual(["BARE"]);
-    click("Close");
-    fireEvent.click(screen.getByLabelText("Select PRESS"));
-    click("Set stops on these 2");
-    await listed();
-    expect(coins()).toEqual(["PRESS", "BARE"]);
   });
 
   it("says which of the stops sell above what the coin cost", async () => {

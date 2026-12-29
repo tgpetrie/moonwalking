@@ -578,7 +578,7 @@ export default function PortfolioModePage({ owner }) {
   const [focusedSymbol, setFocusedSymbol] = useState(() => new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
   const [controls, setControls] = useDeskControls();
   const [order, setOrder] = useState(null); // { holding, intent, plan, place } behind the open order preview
-  const [sweep, setSweep] = useState(null); // { symbols } behind the open stop sweep, null symbols for every coin
+  const [settingStops, setSettingStops] = useState(false);
   const previewOrder = (holding, intent, plan) => setOrder({ holding, intent, plan, place: savedPlace(owner) });
   const [brief, setBrief] = useState();
   // Undefined means the initial request is pending. Null means use portfolio levels.
@@ -781,7 +781,7 @@ export default function PortfolioModePage({ owner }) {
             {servedFromBackground ? " · refreshing in the background" : ""}
           </span>
           {cryptoHoldings.length ? (
-            <button type="button" className="mw-button mw-button--primary" aria-haspopup="dialog" onClick={() => setSweep({ symbols: null })}>
+            <button type="button" className="mw-button mw-button--primary" aria-haspopup="dialog" onClick={() => setSettingStops(true)}>
               Set stops
             </button>
           ) : null}
@@ -802,10 +802,10 @@ export default function PortfolioModePage({ owner }) {
       <PortfolioTriage key={owner} owner={owner} observationsReady={brief !== undefined && marketContext !== undefined}
         holdings={displayedHoldings} market={marketTrend(marketContext, cryptoHoldings)}
         onOpen={openHolding} onPreviewOrder={(holding, intent) => previewOrder(holding, intent)}
-        onSetStops={(symbols) => setSweep({ symbols })} focusedSymbol={focusedSymbol} />
+        focusedSymbol={focusedSymbol} />
       {order && <OrderPreviewModal holding={positionWithPlan(orderRow, order.plan)} initialIntent={order.intent} initialPlace={order.place}
         onClose={() => setOrder(null)} onPlaced={() => load({ force: true })} />}
-      {sweep && <StopSweepModal owner={owner} symbols={sweep.symbols} costs={knownCosts(displayedHoldings)} onClose={() => setSweep(null)} onPlaced={() => load({ force: true })} />}
+      {settingStops && <StopSweepModal owner={owner} costs={knownCosts(displayedHoldings)} onClose={() => setSettingStops(false)} onPlaced={() => load({ force: true })} />}
       <CleanZoneRadar />
       <details className="desk-more"><summary>Portfolio metrics, cost basis &amp; open orders</summary>
       <PortfolioPulseBar holdings={displayedHoldings} summary={summary} total={portfolioTotal} marketContext={marketContext} />

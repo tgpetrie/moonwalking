@@ -147,10 +147,11 @@ in the sweep says so.
 ### Stops on many coins at once
 
 `Set stops` on the Portfolio page lists every held coin with the stop it would
-get, what that leaves and the price to buy back at, or why it gets none. One
-button places the ticked ones
-(`frontend/src/mvp/StopSweepModal.jsx`, `backend/stop_sweep.py`). Ticking rows on
-the page first limits it to those coins.
+get, what that leaves and the price to buy back at, or why it gets none. Each
+coin has a `Confirm` button, and `Confirm all` places the rest in one go
+(`frontend/src/mvp/StopSweepModal.jsx`, `backend/stop_sweep.py`). `Adjust` gives a
+coin a stop of its own, or leaves it out of `Confirm all`. A stop so close that it
+could sell right away is left out as well, and can still be confirmed on its own.
 
 1. `POST /api/portfolio/stops/plan` reads the account and works out every stop
    each coin can get, from Conservative to as close as a stop may start
@@ -159,7 +160,8 @@ the page first limits it to those coins.
 2. `POST /api/portfolio/stops/start` with `plan_id` and
    `coins: [{symbol, rung}]` places exactly the prices and sizes of that plan,
    the biggest coin first. `moving: true` lets a stop follow the price up once
-   it is placed. Starting the same plan again returns the same run.
+   it is placed. More coins of the same plan join its run, also after that has
+   finished. Each coin of a plan is tried once, so asking twice places one order.
 3. `GET /api/portfolio/stops/status` follows the run.
    `POST /api/portfolio/stops/halt` stops it after the order on its way.
 
