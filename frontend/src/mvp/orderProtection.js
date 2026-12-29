@@ -52,7 +52,7 @@ export function stopCoverage(holding, { price, units, stop }) {
   const kind = passed.length ? "passed" : full ? "full" : coveredPct > 0 ? "partial" : known === true ? "none" : "unknown";
   const prices = stops.map((order) => order.stop_price).sort((a, b) => b - a);
   const openPct = full ? 0 : 100 - coveredPct;
-  const drop = (level) => (price > level ? price - level : price);
+  const drop = (level) => Math.max(0, price - level);
   const measured = units !== null && price > 0 && (openPct === 0 || stop !== null);
   const riskUsd = !measured ? null
     : stops.reduce((total, order) => total + (drop(order.stop_price) * units * (Number(order.covered_pct_of_holding) || 0)) / 100, 0)

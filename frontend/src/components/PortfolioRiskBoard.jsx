@@ -118,6 +118,8 @@ export function cardVerdict(row) {
   const entry = row.entry || {};
   const signal = entry.entry_signal || {};
   const rr = entry.target_reference?.reward_risk_ratio;
+  // A held coin's stop does not wait for its chart history to load.
+  if (row.stop_passed) return { tone: "negative", word: "Check now", reason: "Needs a new stop" };
   if (!plan.available) return { tone: "muted", word: "No read", reason: row.price_usd == null ? "No price" : "Not enough history" };
   if (row.trigger_breached) return { tone: "negative", word: "Check now", reason: "Below the stop line" };
   if (row.status === "high") return { tone: "negative", word: "Check now", reason: (plan.market_structure?.range_position_pct ?? 1) <= 0 ? "Below support" : "Warning signs" };
@@ -146,7 +148,8 @@ function rewardWords(signal, target) {
 function stopWords(row) {
   if (row.trigger_breached) return "Below the stop line";
   if (row.distance_to_stop_pct == null) return "Stop unavailable";
-  return `Stop ${Math.abs(row.distance_to_stop_pct).toFixed(1)}% down`;
+  const name = row.stop_source === "coinbase" ? "Coinbase stop" : row.stop_passed ? "New stop" : "Stop";
+  return `${name} ${Math.abs(row.distance_to_stop_pct).toFixed(1)}% down`;
 }
 
 export function RiskLevelCard({ row, source, iconUrl }) {
@@ -172,10 +175,19 @@ export function RiskLevelCard({ row, source, iconUrl }) {
   const hasZone = zone.low != null && zone.high != null;
   const support = plan.market_structure?.support;
   const resistance = plan.market_structure?.resistance;
-  const stopPrice = plan.stop?.trigger_price;
-  const stopLabel = plan.stop?.trigger_source === "volatility_reference"
+  // A coin you hold carries the stop your Portfolio page shows; others use the plan's.
+  const held = row.stop_source === "holding" || row.stop_source === "coinbase";
+  const stopPrice = row.stop_price !== undefined ? row.stop_price : plan.stop?.trigger_price;
+  const stopLabel = held ? "Drop to your stop" : plan.stop?.trigger_source === "volatility_reference"
     ? "Drop to the stop line (set from volatility)"
     : "Drop to the stop line";
+  const chartPlan = held && plan.stop ? {
+    ...plan,
+    stop: {
+      ...plan.stop, trigger_price: row.stop_price, limit_price: row.stop_limit_price, trigger_source: "holding",
+      why: [plan.stop.why?.[0], "This is the same stop your Portfolio page and Set stops show."].filter(Boolean),
+    },
+  } : plan;
   const riskWords = RISK_WORDS[plan.available ? row.status : "unavailable"] || RISK_WORDS.unavailable;
   const verdict = cardVerdict(row);
   const detailsId = `risk-details-${row.product_id || row.symbol}`;
@@ -202,7 +214,7 @@ export function RiskLevelCard({ row, source, iconUrl }) {
         <span className={`prb-verdict prb-verdict--${verdict.tone}`} aria-label={`Verdict: ${verdict.word}, ${verdict.reason}`}><b>{verdict.word}</b> · {verdict.reason}</span>
       </div>
       <div className="prb-card__line">
-        <span>{plan.available ? stopWords(row) : (plan.reason || "Not enough history yet.")}</span>
+        <span>{plan.available || (held && row.stop_price != null) ? stopWords(row) : (plan.reason || "Not enough history yet.")}</span>
         {source === "portfolio" && row.market_value_usd != null && <span>{money(row.market_value_usd)} held</span>}
         <button type="button" className="prb-more" aria-expanded={open} aria-controls={detailsId} onClick={() => { setOpen(!open); if (open) setExpanded(false); }}>
           {open ? "Less" : "Details"}
@@ -229,8 +241,9 @@ export function RiskLevelCard({ row, source, iconUrl }) {
             <div><dt>{stopLabel}</dt><dd>{stopDistance == null ? "Unavailable" : row.trigger_breached ? "Already below it" : `${Math.abs(stopDistance).toFixed(1)}% lower${stopPrice != null ? ` · ${price(stopPrice)}` : ""}`}</dd></div>
             <div><dt>Room up to the ceiling</dt><dd>{resistanceDistance == null ? "Unavailable" : resistanceDistance >= 0 ? `${resistanceDistance.toFixed(1)}% higher` : `Already ${Math.abs(resistanceDistance).toFixed(1)}% above it`}</dd></div>
             {source === "portfolio" && <div><dt>You&apos;d lose if it drops there</dt><dd>{money(row.capital_to_stop_usd)}</dd></div>}
+            {row.coinbase_covered_pct > 0 && <div><dt>Covered by your Coinbase stops</dt><dd>{Math.round(row.coinbase_covered_pct)}% of it</dd></div>}
           </dl>
-          {plan.stop?.structural_actionable === false && <p className="prb-unavailable">The stop line is far away: more than 6% below the price. <span className="prb-muted">6% is this board&apos;s rule of thumb, not a sizing recommendation.</span></p>}
+          {!held && plan.stop?.structural_actionable === false && <p className="prb-unavailable">The stop line is far away: more than 6% below the price. <span className="prb-muted">6% is this board&apos;s rule of thumb, not a sizing recommendation.</span></p>}
         </section>
         <section className="prb-read prb-read--entry" aria-label={`${row.symbol} entry read`}>
           <h4 className="prb-read__title">Entry</h4>
@@ -251,7 +264,7 @@ export function RiskLevelCard({ row, source, iconUrl }) {
       </> : <p className="prb-unavailable">{plan.reason || "Not enough history yet."}</p>}
       </div>}
       </div>
-      {plan.available && open && expanded && <div id={`risk-chart-${row.product_id}`} className="prb-expanded"><RiskLevelsChart plan={plan} entry={entry} /></div>}
+      {plan.available && open && expanded && <div id={`risk-chart-${row.product_id}`} className="prb-expanded"><RiskLevelsChart plan={chartPlan} entry={entry} /></div>}
     </article>
   );
 }
@@ -337,7 +350,7 @@ export default function PortfolioRiskBoard({ owner = "guest" }) {
             </dl>
           </details>
           {data.summary.excluded_symbols?.length > 0 && <p>Excluded from the dollar total: {data.summary.excluded_symbols.join(", ")}.</p>}
-          {data.summary.breached_symbols?.length > 0 && <p>Triggers already reached: {data.summary.breached_symbols.join(", ")}.</p>}
+          {data.summary.breached_symbols?.length > 0 && <p>{data.source === "portfolio" ? "Price passed the old stop on these, so they show a new one: " : "Triggers already reached: "}{data.summary.breached_symbols.join(", ")}.</p>}
         </section>
         {entryTotal > 0 && <section className="mw-panel prb-summary prb-summary--entry" aria-label="Entry summary">
           <div className="prb-counts">

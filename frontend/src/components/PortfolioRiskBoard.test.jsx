@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import PortfolioRiskBoard from "./PortfolioRiskBoard.jsx";
+import PortfolioRiskBoard, { cardVerdict } from "./PortfolioRiskBoard.jsx";
 import { CoinDetailProvider } from "../mvp/CoinDetail.jsx";
 
 vi.mock("../config/api.js", () => ({ getBackendBase: () => "" }));
@@ -190,5 +190,12 @@ describe("Portfolio Risk Board", () => {
     fireEvent.click(screen.getByRole("button", { name: "Explore levels" }));
     expect(screen.getByRole("button", { name: "Hide chart" })).toHaveAttribute("aria-expanded", "true");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("a stop the price has passed", () => {
+  it("asks for a new one", () => {
+    expect(cardVerdict({ plan: { available: true }, stop_passed: true, status: "clear" }))
+      .toEqual({ tone: "negative", word: "Check now", reason: "Needs a new stop" });
   });
 });

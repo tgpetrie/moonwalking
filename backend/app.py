@@ -14025,7 +14025,7 @@ def get_portfolio_risk_levels():
     fallback_reason = (
         "Showing your watchlist. Connect a portfolio to include position sizes."
     )
-    holdings = []
+    holdings, open_orders = [], {}
     quote_as_of = timestamp(last_current_prices.get("timestamp"))
     if user:
         # Reuse the same OAuth/owner gates, view-only checks and per-account
@@ -14038,6 +14038,10 @@ def get_portfolio_risk_levels():
             fallback_reason = None
             holdings = snapshot.get("holdings") or []
             quote_as_of = timestamp(snapshot.get("updated_at"))
+            open_orders = {
+                str(row.get("symbol") or "").upper(): row.get("open_orders") or []
+                for row in holdings
+            }
         else:
             fallback_reason = "Your portfolio is unavailable. Showing your saved watchlist without position sizes."
 
@@ -14087,6 +14091,22 @@ def get_portfolio_risk_levels():
                 logging.warning(
                     "Risk plan history could not be recorded for %s", row["symbol"]
                 )
+    # The published levels belong to the portfolio owner, so only the owner's own
+    # board takes its stops from them.
+    if source == "portfolio" and not _holdings_brief_owner_or_error()[1]:
+        try:
+            from portfolio_risk import apply_held_stops
+
+            entries, latest = _published_stop_levels()
+            apply_held_stops(
+                payload,
+                entries,
+                total_usd=latest["meta"].get("portfolio_total_usd"),
+                open_orders=open_orders,
+                now=time.time(),
+            )
+        except Exception:
+            logging.exception("Saved stop levels unavailable for the risk board")
     response = jsonify(payload)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Vary"] = "Cookie"
@@ -18529,24 +18549,33 @@ coinbase_orders.configure(
 )
 
 
-def _stop_sweep_levels(coins):
-    """The levels the Portfolio page shows, for coins held right now.
-
-    A coin the half-hourly brief has not seen yet, or has no current level for,
-    gets fresh ones here: it may have been bought minutes ago.
-    """
+def _published_stop_levels():
+    """``(entries by symbol, brief)``: the levels the Portfolio page shows."""
     import holding_levels
     import holdings_brief
 
     store, now = holdings_brief.get_store(), time.time()
     latest = store.latest() or {"entries": [], "meta": {}, "created_ts": 0}
-    total = latest["meta"].get("portfolio_total_usd")
     entries = {
         entry["symbol"]: entry
         for entry in holding_levels.rows(
             store, holdings_brief.expire_carried(latest["entries"], now)
         )
     }
+    return entries, latest
+
+
+def _stop_sweep_levels(coins):
+    """The levels the Portfolio page shows, for coins held right now.
+
+    A coin the half-hourly brief has not seen yet, or has no current level for,
+    gets fresh ones here: it may have been bought minutes ago.
+    """
+    import holdings_brief
+
+    now = time.time()
+    entries, latest = _published_stop_levels()
+    total = latest["meta"].get("portfolio_total_usd")
     missing = [
         coin for coin in coins if not entries.get(coin["symbol"], {}).get("available")
     ]

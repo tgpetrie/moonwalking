@@ -188,3 +188,94 @@ def build_risk_board(holdings, levels, contexts, *, source, quote_as_of, now):
             "breached_symbols": breached,
         },
     }
+
+
+# Coinbase stops covering this much of a position leave nothing for the page's own.
+FULL_COVER_PCT = 95
+
+
+def apply_held_stops(payload, entries, *, total_usd, open_orders, now):
+    """Give each held coin the stop the Portfolio page and Set stops give it.
+
+    ``entries`` are the published levels by symbol and ``open_orders`` Coinbase's
+    open orders by symbol. A level the price has passed is replaced by a new one
+    under the price, and Coinbase's own stops count for the share they cover, as
+    on the Portfolio page. The candle plan is left alone: it feeds the holdings
+    brief and the outcome history.
+    """
+    import holding_defense
+
+    amounts, excluded, breached = [], [], []
+    for row in payload["rows"]:
+        symbol, price, qty = row["symbol"], row.get("price_usd"), row.get("quantity")
+        current = bool(price) and quote_time(row, payload["quote_as_of"], now)[1]
+        plan = row.get("plan") or {}
+        stop = limit = None
+        source, passed = "plan", False
+        if plan.get("available"):
+            stop = plan["stop"]["trigger_price"]
+            limit = plan["stop"]["limit_price"]
+        entry = entries.get(symbol) or {}
+        if current and qty and entry.get("available") and entry.get("stop_trigger"):
+            share = qty * price / total_usd * 100 if total_usd else None
+            tiers = holding_defense.tier_stops(
+                holding_defense.resize(entry, qty, share, price), price
+            )
+            saved = number(entry.get("active_stop") or entry["stop_trigger"])
+            source, passed = "holding", saved >= price
+            stop, limit = tiers["normal"] if tiers else (None, None)
+        if stop is not None and (not current or stop >= price):
+            stop = limit = None  # a sell stop only exists under the live price
+        protecting = [
+            order
+            for order in open_orders.get(symbol, [])
+            if current
+            and order.get("protects_downside")
+            and 0 < (number(order.get("stop_price")) or 0) < price
+        ]
+        covered = min(
+            100,
+            sum(number(o.get("covered_pct_of_holding")) or 0 for o in protecting),
+        )
+        uncovered = 0 if covered >= FULL_COVER_PCT else 100 - covered
+        if protecting and not uncovered:
+            # Nothing left to protect: the stop to show is the one on Coinbase.
+            held = max(protecting, key=lambda o: number(o["stop_price"]))
+            stop, limit = number(held["stop_price"]), number(held.get("limit_price"))
+            source, passed = "coinbase", False
+        amount = None
+        if current and qty and (not uncovered or stop is not None):
+            amount = sum(
+                (price - number(o["stop_price"]))
+                * qty
+                * (number(o.get("covered_pct_of_holding")) or 0)
+                / 100
+                for o in protecting
+            )
+            if uncovered:
+                amount += (price - stop) * qty * uncovered / 100
+        row.update(
+            stop_price=stop,
+            stop_limit_price=limit,
+            stop_source=source,
+            stop_passed=passed,
+            coinbase_covered_pct=covered,
+            distance_to_stop_pct=(
+                (price - stop) / price * 100 if stop is not None else None
+            ),
+            capital_to_stop_usd=amount,
+            trigger_breached=False,
+        )
+        if amount is None:
+            excluded.append(symbol)
+        else:
+            amounts.append(amount)
+        if passed:
+            breached.append(symbol)
+    payload["summary"].update(
+        capital_to_stop_usd=sum(amounts) if amounts else None,
+        sized_plan_count=len(amounts),
+        excluded_symbols=excluded,
+        breached_symbols=breached,
+    )
+    return payload

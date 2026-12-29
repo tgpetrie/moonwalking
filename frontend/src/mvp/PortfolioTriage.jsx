@@ -109,7 +109,8 @@ function RowDetails({ holding, read, onOpen }) {
         {stats.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
       </dl>
       <p className="triage-note">
-        {note ? `${note} ` : ""}{facts.stop !== null ? "Dollars at risk is the drop to the stop level, or the whole position when it needs a new stop. " : ""}
+        {note ? `${note} ` : ""}{guard.state === "passed" && guard.shown !== null ? "The earlier level was passed, so this is a new stop under today's price. " : ""}
+        {guard.shown !== null ? "Dollars at risk is the drop from today's price to the stop. " : ""}
         Levels describe recent prices. They are not proven to predict anything.
       </p>
       <button type="button" className="desk-focus" aria-label={`Open ${holding.symbol} deep dive`} aria-haspopup="dialog" onClick={() => onOpen(holding.symbol)}>

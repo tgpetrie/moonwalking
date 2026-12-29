@@ -2468,7 +2468,7 @@ export default function MvpApp() {
   }
 
   return (
-    <CoinDetailProvider>
+    <CoinDetailProvider owner={session.isAuthenticated ? session.id || session.email || session.username : null}>
     <div className="mw-app">
       {isPublicRoute ? (
         <>

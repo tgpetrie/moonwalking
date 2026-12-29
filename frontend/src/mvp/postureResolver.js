@@ -1,5 +1,6 @@
 import { FULL_COVER_PCT, coverShare, orderProtection, stopCoverage } from "./orderProtection.js";
 import { consistentProximityState, deriveProximityState, isStablecoin, normalizeRiskLevels } from "./portfolioRisk.js";
+import { stopFor } from "./stopGuard.js";
 
 // One plain-English posture per holding. Rules run strictly top-down, so bad
 // data is caught before any rule that could read as a trade call. The levels
@@ -131,7 +132,7 @@ const amount = (value) => value.toLocaleString("en-US", value >= 1 ? { maximumFr
  * What the row says about Coinbase protection when price is not pressing a
  * level: a badge and one line, or null when there is nothing worth saying.
  */
-function guardFor(coverage, { price, stop, derivedStop, units, value }) {
+function guardFor(coverage, { price, units, value }, { shown: level, estimated }) {
   const { kind, prices, pct, coveredUnits, riskUsd } = coverage;
   const at = prices.length > 1 ? `${levelPrice(prices.at(-1))} to ${levelPrice(prices[0])}` : levelPrice(prices[0]);
   if (kind === "passed") return { label: "Check stop", tone: "warm", text: "Coinbase stop reached. Check whether it filled." };
@@ -147,12 +148,11 @@ function guardFor(coverage, { price, stop, derivedStop, units, value }) {
     };
   }
   if (kind !== "none" || !(value >= MATERIAL_USD)) return null;
-  const level = stop ?? derivedStop;
-  const risk = level !== null && units !== null && price > level ? ` · ${wholeDollars((price - level) * units)} risk` : "";
+  const risk = level !== null && units !== null ? ` · ${wholeDollars((price - level) * units)} risk` : "";
   return {
     label: "No CB stop", tone: "warm",
-    text: level === null || price <= level ? "Unprotected · No stop level yet"
-      : `Unprotected · ${stop === null ? "Est." : "Rec"} stop ${levelPrice(level)} (-${gapPct(price, level)}${risk})`,
+    text: level === null ? "Unprotected · No stop level yet"
+      : `Unprotected · ${estimated ? "Est." : "Rec"} stop ${levelPrice(level)} (-${gapPct(price, level)}${risk})`,
   };
 }
 
@@ -163,11 +163,14 @@ function guardFor(coverage, { price, stop, derivedStop, units, value }) {
  */
 export function resolvePosture(holding, options) {
   const facts = postureFacts(holding);
-  const read = positionPosture(holding, facts, options);
+  // The stop every screen shows: under the live price, or none. A level the
+  // price has passed still asks for a new stop, but is never counted or printed.
+  const stop = stopFor(holding);
+  const read = positionPosture(holding, facts, stop, options);
   if (["DUST", "CHECK_DATA"].includes(read.posture) || isStablecoin(holding?.symbol)) return read;
-  const coverage = stopCoverage(holding, { price: facts.price, units: facts.units, stop: facts.stop });
+  const coverage = stopCoverage(holding, { price: facts.price, units: facts.units, stop: stop.shown });
   if (read.posture === "SET_STOP" || read.posture === "STOP_ARMED") return { ...read, coverage };
-  const guard = guardFor(coverage, facts);
+  const guard = guardFor(coverage, facts, stop);
   if (read.posture !== "HOLD" || !guard) return { ...read, coverage, guard };
   const lead = { ...read, coverage, brief: guard.text, context: read.brief };
   // "Hold" stays the posture of an unprotected bag; the warning sits beside it.
@@ -188,7 +191,7 @@ export function orderAction({ posture, label, brief, coverage, guard }) {
   return unarmed ? { intent: "protect", label: guard?.label ?? label, reason: guard?.text ?? brief } : null;
 }
 
-function positionPosture(holding, facts, { market = null } = {}) {
+function positionPosture(holding, facts, { shown }, { market = null } = {}) {
   const { price, stop, trim, supportLow, supportHigh, value, units, rewardRisk, rangePct } = facts;
   const result = (posture, tempTone, label, brief, sortRank, extra = {}) => ({
     posture, tempTone, label, brief, tripwire: null, dollarAtRisk: null, sortRank, ...extra,
@@ -221,16 +224,16 @@ function positionPosture(holding, facts, { market = null } = {}) {
   if (["NEAR_STOP", "BROKE_SUPPORT"].includes(state) && supportLow !== null
     && (stop === null || supportLow > stop) && price >= supportLow) state = deriveProximityState(holding);
   const breached = stop !== null && price <= stop;
-  const toStop = stop !== null && units !== null ? Math.max(0, price - stop) * units : null;
+  const toStop = shown !== null && units !== null ? Math.max(0, price - shown) * units : null;
   const tripwire = tripwireFor(facts);
 
   if (breached || state === "NEAR_STOP" || state === "BROKE_SUPPORT") {
     const small = value !== null && value < SMALL_POSITION_USD;
-    const protection = orderProtection(holding, { price, level: stop ?? supportLow });
+    const protection = orderProtection(holding, { price, level: shown ?? supportLow });
     if (!protection.passed.length && protection.nearCoveredPct >= FULL_COVER_PCT) {
       return result("STOP_ARMED", "armed", "Stop armed",
         `Coinbase stop at ${levelPrice(protection.nearStopPrice)} covers ${coverShare(protection.nearCoveredPct)}.`,
-        SORT.STOP_ARMED, { tripwire, dollarAtRisk: breached || stop === null ? value : toStop });
+        SORT.STOP_ARMED, { tripwire, dollarAtRisk: toStop });
     }
     const brief = orderBrief(protection, {
       breached, broke: state === "BROKE_SUPPORT", gap: stop === null ? null : gapPct(price, stop),
@@ -242,7 +245,7 @@ function positionPosture(holding, facts, { market = null } = {}) {
         : stop === null ? "Price is pressing the stop level. Check your stop order."
           : `Only ${gapPct(price, stop)} above the stop level. Check your stop order.`);
     return result("SET_STOP", "hot", "Set stop", brief, small ? SORT.SET_STOP_SMALL : SORT.SET_STOP, {
-      tripwire, dollarAtRisk: breached || stop === null ? value : toStop,
+      tripwire, dollarAtRisk: toStop,
     });
   }
 
