@@ -27,7 +27,11 @@ const attachProxyErrorHandler = (proxy) => {
 export default defineConfig({
   plugins: [
     react(),
-    visualizer({ filename: 'dist/stats.html', gzipSize: true, brotliSize: true, template: 'treemap', emitFile: true })
+    // The bundle report lists the full folder path of every source file, which
+    // names the computer that built it. It is only made when ANALYZE is set, and
+    // it is never written inside dist/, which is the folder the site serves.
+    process.env.ANALYZE &&
+      visualizer({ filename: 'bundle-report.html', gzipSize: true, brotliSize: true, template: 'treemap' })
   ],
   build: {
     outDir: 'dist',
