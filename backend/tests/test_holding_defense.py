@@ -587,3 +587,71 @@ def test_a_coin_without_a_level_stays_without_one():
 
 
 SMALL_ONLY = ("active_stop", "deep_structure_floor")
+
+
+def test_risk_counts_what_the_portfolio_page_counts():
+    """Each resting stop at its limit, the rest at the limit under the level,
+    after the account's own fee (frontend/src/mvp/orderProtection.js)."""
+    stop = {"stop_price": 90, "limit_price": 89, "order_type": "stop_limit"}
+    entry = {
+        "quantity": 10,
+        "fee_rate": 0.01,
+        "volume_24h_usd": 9_000_000,
+        "stop_orders": [dict(stop, covered_pct_of_holding=50)],
+    }
+    # A liquid coin's limit sits 0.4% under its 80 level.
+    expected = 5 * (100 - 89 * 0.99) + 5 * (100 - 80 * 0.996 * 0.99)
+    assert defense.risk_to_stops(entry, 100, 80) == pytest.approx(expected)
+    text = brief.risk_text(entry, 100, 80)
+    assert f"~${expected:,.0f} at risk after fees" in text
+
+    # A bracket's limit is its take-profit, so its stop counts at the trigger.
+    bracket = dict(stop, order_type="bracket", limit_price=130)
+    entry["stop_orders"] = [dict(bracket, covered_pct_of_holding=100)]
+    assert defense.risk_to_stops(entry, 100) == pytest.approx(10 * (100 - 90 * 0.99))
+
+    # Reached, or at or above the price: it holds nothing back any more.
+    entry["stop_orders"] = [
+        dict(stop, covered_pct_of_holding=100, stop_triggered=True),
+        dict(stop, covered_pct_of_holding=100, stop_price=100),
+    ]
+    level_only = 10 * (100 - 80 * 0.996 * 0.99)
+    assert defense.risk_to_stops(entry, 100, 80) == pytest.approx(level_only)
+    assert defense.risk_to_stops(entry, 100) is None
+
+    # Until the account's rate is known, the page's 0.6% stands in.
+    del entry["fee_rate"]
+    assert defense.risk_to_stops(entry, 100, 80) == pytest.approx(
+        10 * (100 - 80 * 0.996 * 0.994)
+    )
+
+
+def test_a_passed_stop_counts_to_the_new_one_under_the_price():
+    fresh = defense.next_stop(AURORA, 0.025757)
+    dollars = defense.risk_to_stops(AURORA, 0.025757, fresh[0])
+    text = brief.risk_text(AURORA, 0.025757, 0.026309)
+    assert text.splitlines()[1].endswith(f"~${dollars:,.0f} at risk after fees")
+
+
+def test_order_context_carries_what_the_count_needs():
+    from portfolio_mode import holding_order_context
+
+    order = {
+        "protects_downside": True,
+        "stop_price": 90,
+        "limit_price": 89,
+        "order_type": "stop_limit",
+        "covered_pct_of_holding": 100,
+        "stop_triggered": False,
+    }
+    holding = {"orders_known": True, "open_orders": [order]}
+    context = holding_order_context(
+        holding, {"status": "live", "fee_rate": 0.01, "updated_at": "now"}
+    )
+    assert context["fee_rate"] == 0.01
+    assert context["stop_orders"] == [
+        {k: order[k] for k in order if k != "protects_downside"}
+    ]
+    row = dict(zec_row(), **context)
+    assert brief.entries_from_rows([row])[0]["fee_rate"] == 0.01
+    assert holding_order_context(holding, {"status": "stale"})["fee_rate"] is None
