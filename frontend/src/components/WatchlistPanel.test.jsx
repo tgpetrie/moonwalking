@@ -8,9 +8,6 @@ vi.mock("../context/WatchlistContext.jsx", () => ({
 vi.mock("../hooks/useDataFeed", () => ({
   useDataFeed: vi.fn(),
 }));
-vi.mock("../context/IntelligenceContext.jsx", () => ({
-  useIntelligence: () => ({ reports: {} }),
-}));
 
 import { useWatchlist } from "../context/WatchlistContext.jsx";
 import { useDataFeed } from "../hooks/useDataFeed";

@@ -3703,46 +3703,54 @@ def api_intelligence_report(symbol):
     )
 
 
+# A coin's intel waits seconds on outside services, and the whole server has
+# eight threads. Past this many at once the rest are told it is busy, so a page
+# asking about every coin can't make everything else queue behind it.
+_COIN_INTEL_SLOTS = threading.BoundedSemaphore(3)
+
+
+def _coin_intel_offline(symbol, reason):
+    """The answer when there is no intel to give, in the usual shape."""
+    events = {"status": "offline", "items": [], "error": reason}
+    social = {
+        "status": "offline",
+        "items": [],
+        "metrics": {
+            "social_volume_24h": None,
+            "social_engagement_24h": None,
+            "social_dominance_24h": None,
+            "sentiment_24h": None,
+            "social_rank": None,
+            "social_heat": None,
+            "social_heat_trend": None,
+            "posts_60m": None,
+            "posts_24h": None,
+            "unique_authors_24h": None,
+            "source": "none",
+            "updated_at": None,
+        },
+        "error": reason,
+    }
+    return {
+        "symbol": symbol,
+        "coin_id": None,
+        "status": "offline",
+        "events": events,
+        "news": events,
+        "social": social,
+        "ts": int(time.time()),
+    }
+
+
 @app.get("/api/coin-intel")
 def api_coin_intel():
     """Best-effort coin intel endpoint for popup tab (events + social pulse)."""
     raw_symbol = request.args.get("symbol", "")
     symbol = str(raw_symbol or "").strip().upper()
     if not symbol:
-        events = {"status": "offline", "items": [], "error": "symbol_missing"}
-        social = {
-            "status": "offline",
-            "items": [],
-            "metrics": {
-                "social_volume_24h": None,
-                "social_engagement_24h": None,
-                "social_dominance_24h": None,
-                "sentiment_24h": None,
-                "social_rank": None,
-                "social_heat": None,
-                "social_heat_trend": None,
-                "posts_60m": None,
-                "posts_24h": None,
-                "unique_authors_24h": None,
-                "source": "none",
-                "updated_at": None,
-            },
-            "error": "symbol_missing",
-        }
-        return (
-            jsonify(
-                {
-                    "symbol": "",
-                    "coin_id": None,
-                    "status": "offline",
-                    "events": events,
-                    "news": events,
-                    "social": social,
-                    "ts": int(time.time()),
-                }
-            ),
-            200,
-        )
+        return jsonify(_coin_intel_offline("", "symbol_missing")), 200
+    if not _COIN_INTEL_SLOTS.acquire(blocking=False):
+        return jsonify(_coin_intel_offline(symbol, "busy")), 200
 
     try:
         payload = fetch_coin_intel(symbol)
@@ -3753,36 +3761,9 @@ def api_coin_intel():
         return jsonify(payload), 200
     except Exception as e:
         logging.error(f"coin-intel error ({symbol}): {e}")
-        events = {"status": "offline", "items": [], "error": "unavailable"}
-        social = {
-            "status": "offline",
-            "items": [],
-            "metrics": {
-                "social_volume_24h": None,
-                "social_engagement_24h": None,
-                "social_dominance_24h": None,
-                "sentiment_24h": None,
-                "social_rank": None,
-                "social_heat": None,
-                "social_heat_trend": None,
-                "posts_60m": None,
-                "posts_24h": None,
-                "unique_authors_24h": None,
-                "source": "none",
-                "updated_at": None,
-            },
-            "error": "unavailable",
-        }
-        fallback = {
-            "symbol": symbol,
-            "coin_id": None,
-            "status": "offline",
-            "events": events,
-            "news": events,
-            "social": social,
-            "ts": int(time.time()),
-        }
-        return jsonify(fallback), 200
+        return jsonify(_coin_intel_offline(symbol, "unavailable")), 200
+    finally:
+        _COIN_INTEL_SLOTS.release()
 
 
 # /api/metrics already registered above (line ~1125)

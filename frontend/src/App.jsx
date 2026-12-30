@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { WatchlistProvider, useWatchlist } from "./context/WatchlistContext.jsx";
-import { IntelligenceProvider } from "./context/IntelligenceContext.jsx";
+import { WatchlistProvider } from "./context/WatchlistContext.jsx";
 import { DataProvider } from "./context/DataContext.jsx";
 import DashboardShell from "./components/DashboardShell.jsx";
 import MvpApp from "./mvp/MvpApp.jsx";
@@ -29,31 +28,18 @@ function isMvpRoute(pathname) {
   );
 }
 
-function IntelligenceBridge({ children }) {
-  const { items } = useWatchlist();
-  const watchSymbols = items.map((item) => item.symbol);
-
-  return (
-    <IntelligenceProvider watchSymbols={watchSymbols}>
-      {children}
-    </IntelligenceProvider>
-  );
-}
-
 function LegacyDashboardApp() {
   return (
     <DataProvider>
       <WatchlistProvider>
-        <IntelligenceBridge>
-          {/* One background rabbit; hovered board rows brighten the part behind them (bhabit-alignment.css). */}
-          <div className="bh-legacy-stage" style={{ "--bh-rabbit-stencil": `url(${bhabitRabbitStencil})` }}>
-            <div className="bh-page-backdrop" aria-hidden="true" />
-            <div className="bh-rabbit-stencil" aria-hidden="true" data-testid="bh-rabbit-stencil" />
-            <div className="bh-shell">
-              <DashboardShell />
-            </div>
+        {/* One background rabbit; hovered board rows brighten the part behind them (bhabit-alignment.css). */}
+        <div className="bh-legacy-stage" style={{ "--bh-rabbit-stencil": `url(${bhabitRabbitStencil})` }}>
+          <div className="bh-page-backdrop" aria-hidden="true" />
+          <div className="bh-rabbit-stencil" aria-hidden="true" data-testid="bh-rabbit-stencil" />
+          <div className="bh-shell">
+            <DashboardShell />
           </div>
-        </IntelligenceBridge>
+        </div>
       </WatchlistProvider>
     </DataProvider>
   );
