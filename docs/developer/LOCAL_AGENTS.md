@@ -88,30 +88,17 @@ runs:
 - `idle`: the latest run finished OK. Agents run on demand, so this is the
   normal resting state.
 
-## Agents page
+## No page in the app
 
-`/app/agents` (member sidebar: **Agents**) is a read-only view of the ledger:
+The Agents page (`/app/agents`) and the front page's Mission Control tab were
+removed on 2026-12-30: nothing on them was in use. The ledger, its routes and
+the CLI are unchanged.
 
-- Summary tiles: agents known and how many have run here, last pass, current
-  (non-expired) findings, and how many are critical or warning.
-- One card per agent: state, purpose, last activity, run count, the latest
-  run's findings by severity, and the error text when a run failed.
-- Findings: newest first, filterable by agent and severity, with each
-  finding's evidence fields and a link to the app page it came from (Live
-  Board, Risk Board). Expired findings are hidden unless "Show expired" is on.
-- Audit queue: audit-triage findings grouped into problems, recommended
-  changes and implementation steps, labelled *identified, not tracked*.
-- Local model narrator: on/off and which model, nothing more.
-
-Not built yet: audit task states (queued, working, awaiting review, verified)
-and a record of the changes and checks behind each fix. Today the audit agent
-only lists work, so the page says so instead of implying progress tracking.
-
-Run agents with `scripts/run_local_agents.py`; the page refreshes every 30 seconds
-while visible, or on demand with Refresh. The configured portfolio owner can
-also review Cycle Strategist proposals and change its autonomy settings. Cycle
-Strategist observations and run details can contain holding-derived evidence,
-so public observation and status responses omit those details.
+Run agents with `scripts/run_local_agents.py`. The configured portfolio owner
+can still decide Cycle Strategist proposals and change its autonomy settings
+through the routes. Cycle Strategist observations and run details can contain
+holding-derived evidence, so public observation and status responses omit those
+details.
 
 Approving or rejecting an entry or exit only records the decision in the agent
 ledger. Repeating the same decision returns the saved record; a later opposite

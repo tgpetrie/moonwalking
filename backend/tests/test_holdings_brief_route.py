@@ -7,7 +7,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app as backend_app
+import holding_levels
 import holdings_brief
+import holdings_watch
 import market_movers
 import portfolio_mode
 import watchlist
@@ -58,6 +60,31 @@ def test_past_alerts_are_the_owners_only(api, monkeypatch):
     _sign_in(monkeypatch, owner=True)
     payload = api.get("/api/holdings-brief/alerts?days=99").get_json()
     assert payload["alerts"] == [] and payload["days"] == 14
+
+
+def test_the_scorecard_asks_for_each_alerted_coins_ordinary_hour(api, monkeypatch):
+    _sign_in(monkeypatch, owner=True)
+    with holdings_watch.closing(api.store._connect()) as db, db:
+        for symbol, reason in (("SOL", None), ("DUST", "skipped:small_holding")):
+            event = {
+                "symbol": symbol,
+                "kind": "sharp_rise",
+                "tier": "large",
+                "urgent": False,
+                "price": 100.0,
+                "severity": 1.6,
+            }
+            holding_levels.record(db, event, time.time() - 7200, reason, False)
+    asked = []
+    usual = Mock()
+    usual.lookup.side_effect = lambda symbols: (asked.extend(symbols) or ({}, 1))
+    monkeypatch.setattr(backend_app, "_usual_hours_cache", usual)
+
+    payload = api.get("/api/holdings-brief/alerts?days=14&usual=1").get_json()
+    # Very small positions are not on the Scorecard, so they are not fetched.
+    assert asked == ["SOL"]
+    assert payload["usual"] == {} and payload["waiting"] == 1
+    assert "usual" not in api.get("/api/holdings-brief/alerts").get_json()
 
 
 def test_guest_gets_401(api):
