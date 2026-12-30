@@ -49,9 +49,15 @@ export function portfolioTotals(coins, cashRows = [], summary = {}) {
   const cash = cents(cashValues.length ? cashValues.reduce((sum, value) => sum + value, 0) : num(summary.cash_value_usd) ?? 0);
   const held = cents(cents(material) + cents(dust));
   // Same rule as the server: every row whose cost, and so profit, is known.
-  const profits = [...coins, ...cashRows].map((row) => num(row.unrealized_pnl_usd)).filter((value) => value !== null);
+  const measured = [...coins, ...cashRows].filter((row) => num(row.unrealized_pnl_usd) !== null && num(row.market_value_usd) !== null);
+  const add = (rows, key) => rows.reduce((sum, row) => sum + num(row[key]), 0);
+  const profit = add(measured, "unrealized_pnl_usd");
+  const cost = add(measured, "market_value_usd") - profit;
   return {
-    pnl: profits.length ? cents(profits.reduce((sum, value) => sum + value, 0)) : num(summary.known_unrealized_pnl_usd),
+    pnl: measured.length ? cents(profit) : num(summary.known_unrealized_pnl_usd),
+    pnlPct: measured.length && cost > 0 ? (profit / cost) * 100 : null,
+    // Real positions whose cost, and so profit, is not known.
+    costUnknown: coins.filter((coin) => num(coin.market_value_usd) >= DUST_USD && num(coin.unrealized_pnl_usd) === null).length,
     total: cents(held + cash), coins: held, cash, unpriced, stale: cents(stale), staleCount,
     // Nothing could be valued at all: a $0 total would be a false statement.
     known: cashValues.length > 0 || num(summary.cash_value_usd) !== null || unpriced < coins.length,

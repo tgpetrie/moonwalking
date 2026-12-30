@@ -32,7 +32,7 @@ export async function planStops({ signal } = {}) {
 /** How often past prices reached a stop at each distance, and the last week of them. */
 export const stopHistories = (symbols, { signal } = {}) => call("history", "ok", { body: { symbols }, signal, timeoutMs: PLAN_TIMEOUT_MS });
 
-/** Starts placing a plan's stops. Asking again for the same plan starts nothing new. */
+/** Places these coins of a plan, next to the ones that were asked for before. Asking for a coin again changes nothing. */
 export const startStops = (plan_id, coins) => call("start", "started", { body: { plan_id, coins } });
 /** The current or last run, or null. */
 export const stopsStatus = ({ signal } = {}) => call("status", "ok", { method: "GET", signal });

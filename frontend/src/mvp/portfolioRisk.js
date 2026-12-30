@@ -116,9 +116,9 @@ export function portfolioRiskSummary(holdings) {
   );
 }
 
-// Total of the selected rows, counting only rows with a real market value.
-// An unpriced holding is not worth $0: it is left out and counted, and a
-// selection of unpriced holdings only has no total at all.
+// Total of the rows `isSelected` keeps, counting only rows with a real market
+// value. An unpriced holding is not worth $0: it is left out and counted, and
+// a group of unpriced holdings only has no total at all.
 export function selectionTotal(rows, isSelected) {
   let count = 0;
   let priced = 0;

@@ -61,12 +61,12 @@
 }
 
 .mw-holdings-brief__table tr.is-near .mw-holdings-brief__dist--stop {
-  color: #ffb347;
+  color: var(--caution);
 }
 
 .mw-holdings-brief__table tr.is-breached th,
 .mw-holdings-brief__table tr.is-breached .mw-holdings-brief__dist {
-  color: #ff6b6b;
+  color: var(--danger);
 }
 
 .mw-holdings-brief__stale {
@@ -114,17 +114,17 @@
   margin-left: auto;
   font-style: normal;
   font-size: 0.7rem;
-  color: #ffb347;
+  color: var(--text-muted);
 }
 
 .mw-holdings-brief__stale-chip {
-  color: #ff6b6b;
+  color: var(--danger);
 }
 
 .mw-holdings-brief__stale-note {
   margin: 10px 0 0;
   font-size: 0.8rem;
-  color: #ffb347;
+  color: var(--caution);
 }
 
 /* Stale data: dim every value so nothing reads as current. */
@@ -225,8 +225,22 @@ button.mw-holdings-brief__open:hover {
   background: var(--wash);
 }
 
-.mw-holdings-brief__ticker {
-  color: var(--mw-signal);
+/* Up, down or halted: a mark and the ticker carry the color, the words stay plain. */
+.mw-holdings-brief__text[data-tone="up"] { --tone: var(--signal-positive); }
+.mw-holdings-brief__text[data-tone="down"] { --tone: var(--signal-negative); }
+.mw-holdings-brief__text[data-tone="danger"] { --tone: var(--danger); }
+.mw-holdings-brief__text[data-tone="flat"] { --tone: var(--text-primary); }
+
+.mw-holdings-brief__text i {
+  display: inline-block;
+  width: 1.4em;
+  font-size: 0.72em;
+  font-style: normal;
+  color: var(--tone);
+}
+
+.mw-holdings-brief__text .mw-holdings-brief__ticker {
+  color: var(--tone);
   font-weight: 700;
 }
 

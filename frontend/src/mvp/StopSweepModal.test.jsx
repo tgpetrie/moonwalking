@@ -56,17 +56,20 @@ let onClose;
 const calls = (name) => fetch.mock.calls.filter(([url]) => url === API + name);
 const bodies = (name) => calls(name).map(([, init]) => JSON.parse(init.body));
 const button = (name) => screen.getByRole("button", { name });
-const tick = (symbol) => screen.getByRole("checkbox", { name: `Set a stop on ${symbol}` });
 const line = (symbol) => screen.getByText(symbol, { selector: ".stop-sweep__coin b" }).closest("li");
 const open = (props = {}) => render(<StopSweepModal owner="alpha" onClose={onClose} onPlaced={onPlaced} {...props} />);
-const listed = () => screen.findByRole("list", { name: "Stops to set" });
-const place = (n) => button(`Place ${n} stop${n === 1 ? "" : "s"} on Coinbase`);
+const listed = () => screen.findAllByRole("slider");
+const adjust = (symbol) => button(`Adjust the ${symbol} stop`);
+const confirm = (symbol) => button(new RegExp(`^Confirm ${symbol}, stop at `));
+const LEAVE = "Leave it out of “Confirm all”";
+const leaveOut = (symbol) => { fireEvent.click(adjust(symbol)); fireEvent.click(button(LEAVE)); fireEvent.click(adjust(symbol)); };
+const total = () => document.querySelector(".stop-sweep__total");
 const slider = (symbol) => screen.getByRole("slider", { name: symbol ? `${symbol} stop, how close to the price` : "How close to the price" });
 const slide = (to, symbol) => fireEvent.change(slider(symbol), { target: { value: String(to) } });
 // Not the columns of the list, which go by the same names.
 const tile = (name) => screen.getByText(name, { selector: ".stop-facts dt" }).nextSibling;
 const step = (name) => screen.getByRole("region", { name });
-const ALL = "How far can your coins fall before they sell?";
+const forAll = () => step("For all coins");
 const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(1500); });
 
 beforeEach(() => {
@@ -79,7 +82,13 @@ beforeEach(() => {
   on = {
     plan: () => planned(),
     status: () => answer(200, { status: "ok", run: current }),
-    start: () => { current = run("running", [item("QNT", "placing"), item("SOL", "waiting")]); return answer(202, { status: "started", run: current }); },
+    // Like the server: coins of the same plan join the run that is there.
+    start: ({ body }) => {
+      const { plan_id, coins: asked } = JSON.parse(body);
+      const before = current?.plan_id === plan_id ? current.coins : [];
+      current = run("running", [...before, ...asked.map(({ symbol }) => item(symbol, "waiting"))], { plan_id });
+      return answer(202, { status: "started", run: current });
+    },
     history: ({ body }) => answer(200, { status: "ok", coins: Object.fromEntries(JSON.parse(body).symbols.map((symbol) => [symbol, past()])) }),
     moving: () => movers(),
     halt: () => { current = { ...current, halted: true }; return answer(200, { status: "ok", run: current }); },
@@ -96,35 +105,34 @@ describe("the list", () => {
     expect(calls("status")[0][1].method).toBe("GET");
     expect(bodies("plan")).toEqual([{}]);
     expect(calls("start")).toEqual([]);
-    expect(line("QNT")).toHaveTextContent("QNT 10 coins");
+    expect(within(screen.getByRole("list", { name: "Stops to set" })).getAllByRole("listitem")).toHaveLength(2);
     // 10 coins at $113.04 and the fee cost $1,137.18. At $113.05 it is $1,137.28, more than the sale left.
-    expect(line("QNT")).toHaveTextContent("Stop at$114.87 2.55% underYou keep at least$1,137.24 of $1,178.70Buy back at$113.04 or lower");
-    expect(tile("You keep at least")).toHaveTextContent("$2,274.47 of the $2,357.40 they are worth now, if both stops sell, after fees.");
-    expect(step("What these stops do")).toHaveTextContent("Coinbase fees if they sell: about $");
-    expect(step("What these stops do")).toHaveTextContent("A stop may not sell if the price drops right past its limit.");
-    expect(place(2)).toBeEnabled();
+    expect(line("QNT").textContent).toBe("QNT $117.87Stop at$114.87 2.55% underYou keep at least$1,137.24 of $1,178.70Buy back at$113.04 or lowerAdjustConfirm");
+    expect(total()).toHaveTextContent("If these 2 sell, you keep at least $2,274.47 of $2,357.40, after about $13.73 in Coinbase fees.");
+    expect(screen.getByText("A stop may not sell if the price drops right past its limit.")).toBeInTheDocument();
+    expect(confirm("QNT")).toBeEnabled();
+    expect(button("Confirm all 2")).toBeEnabled();
     expect(screen.getByRole("timer")).toHaveTextContent(/^Prices are good for (3:00|2:59)$/);
   });
 
-  it("asks one thing at a time, and folds past prices away", async () => {
+  it("has nothing to tick but whether the stops move up, and folds past prices away", async () => {
     open();
     await listed();
-    expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual([
-      `1${ALL}`, "2Should the stops climb with the price?", "3Which coins get a stop?",
-    ]);
-    expect(step("Which coins get a stop?")).toContainElement(line("QNT"));
-    expect(screen.getByText("Show price history", { selector: "summary" }).closest("details")).not.toHaveAttribute("open");
+    expect(screen.getAllByRole("checkbox")).toEqual([screen.getByRole("checkbox", { name: /^Move these stops up as prices rise/ })]);
+    expect(screen.getAllByRole("button", { name: /^Confirm/ }).map((node) => node.textContent)).toEqual(["Confirm", "Confirm", "Confirm all 2"]);
+    expect(screen.getByText("How often are stops like these hit?", { selector: "summary" }).closest("details")).not.toHaveAttribute("open");
   });
 
   it("says how far under the price the stops are, and what is usual when one is far off", async () => {
     coins = [coin("QNT"), coin("SOL"), coin("JUMP", { rungs: ["70.72 70.4", "71 70.7"], tiers: tiersAt(0, 0, 1, 1) })];
     open();
     await listed();
-    expect(step(ALL)).toHaveTextContent("The stops are 2.5% to 40.0% under the price now, typically 2.5%.");
-    fireEvent.click(tick("SOL"));
-    expect(step(ALL)).toHaveTextContent("The stops are 2.5% to 40.0% under the price now.");
-    fireEvent.click(tick("JUMP"));
-    expect(step(ALL)).toHaveTextContent("The stop is 2.5% under the price now.");
+    const range = () => forAll().querySelector(".stop-picker__line").textContent;
+    expect(range()).toBe("Typically 2.5% under the price, from 2.5% to 40.0%");
+    leaveOut("SOL");
+    expect(range()).toBe("2.5% to 40.0% under the price");
+    leaveOut("JUMP");
+    expect(range()).toBe("2.5% under the price");
   });
 
   it("moves every stop with the slider, without asking the server, and remembers where it was", async () => {
@@ -137,7 +145,7 @@ describe("the list", () => {
     expect(line("QNT")).toHaveTextContent("Stop at$115.32 2.16% under");
     expect(line("QNT")).toHaveTextContent("Buy back at$113.48 or lower");
     expect(line("SOL")).toHaveTextContent("Stop at$115.32");
-    expect(tile("You keep at least")).toHaveTextContent("$2,283.22");
+    expect(total()).toHaveTextContent("you keep at least $2,283.22 of $2,357.40");
     expect(localStorage.getItem(KEY)).toBe("15");
     slide(16); // closer to Aggressive than to Normal
     expect(slider()).toHaveAttribute("aria-valuetext", "Aggressive, keeps at least $2,283.22");
@@ -190,7 +198,7 @@ describe("the list", () => {
     expect(line("SOL")).toHaveTextContent("Set on its own. The slider for all coins leaves it alone.");
     expect(line("QNT")).toHaveTextContent("Stop at$115.32");
     expect(localStorage.getItem(KEY)).toBe("15");
-    fireEvent.click(place(2));
+    fireEvent.click(button("Confirm all 2"));
     await waitFor(() => expect(bodies("start")).toEqual([{ plan_id: "plan-1", coins: [{ symbol: "QNT", rung: 3 }, { symbol: "SOL", rung: 0, tier: "conservative" }] }]));
   });
 
@@ -207,42 +215,53 @@ describe("the list", () => {
     expect(line("SOL")).not.toHaveTextContent("Set on its own");
   });
 
-  it("sends only the ticked coins", async () => {
+  it("leaves a coin out of the button for all of them when asked to", async () => {
     open();
     await listed();
-    fireEvent.click(tick("QNT"));
-    expect(screen.getByText("1 of 2 coins")).toBeInTheDocument();
-    expect(tile("You keep at least")).toHaveTextContent("$1,137.24 of the $1,178.70 it is worth now, if that stop sells, after fees.");
-    fireEvent.click(place(1));
+    fireEvent.click(adjust("QNT"));
+    fireEvent.click(button(LEAVE));
+    expect(button("Put it back in “Confirm all”")).toBeInTheDocument();
+    fireEvent.click(adjust("QNT"));
+    expect(line("QNT")).toHaveTextContent("“Confirm all” leaves it out.");
+    expect(line("SOL")).not.toHaveTextContent("leaves it out");
+    expect(confirm("QNT")).toBeEnabled();
+    expect(total()).toHaveTextContent("If it sells, you keep at least $1,137.24 of $1,178.70, after about $6.86 in Coinbase fees.");
+    fireEvent.click(button("Confirm 1 of 2"));
     await waitFor(() => expect(bodies("start")).toEqual([{ plan_id: "plan-1", coins: [{ symbol: "SOL", rung: 2, tier: "normal" }] }]));
   });
 
-  it("unticks and ticks all", async () => {
-    coins = [coin("QNT"), NEAR];
+  it("takes a coin that was left out back in, and has nothing to confirm without any", async () => {
     open();
     await listed();
-    fireEvent.click(button("Untick all"));
-    expect(screen.getByText("No coins ticked")).toBeInTheDocument();
-    expect(place(0)).toBeDisabled();
-    expect(step(ALL)).toHaveTextContent("Tick a coin to see what its stop would leave you.");
-    expect(step(ALL)).not.toHaveTextContent(/NaN|undefined|of 0/);
-    fireEvent.click(button("Tick all"));
-    // Never the one that could sell right away. That takes its own tick.
-    expect([tick("QNT").checked, tick("NEAR").checked]).toEqual([true, false]);
+    leaveOut("QNT");
+    leaveOut("SOL");
+    expect(button("Confirm all")).toBeDisabled();
+    expect(total()).toHaveTextContent("“Confirm all” has no coins left in it. You can still confirm each one on its own.");
+    expect(screen.queryByText("How often are stops like these hit?")).toBeNull();
+    expect(screen.getByRole("dialog")).not.toHaveTextContent(/NaN|undefined|of 0/);
+    fireEvent.click(adjust("QNT"));
+    fireEvent.click(button("Put it back in “Confirm all”"));
+    expect(button("Confirm 1 of 2")).toBeEnabled();
+    expect(line("QNT")).not.toHaveTextContent("leaves it out");
   });
 
-  it("leaves out a coin whose stop could sell right away, until it is ticked or given room", async () => {
+  it("leaves out a coin whose stop could sell right away, until it has room", async () => {
     coins = [coin("QNT"), NEAR];
     open();
     await listed();
-    expect(tick("NEAR")).not.toBeChecked();
-    expect(line("NEAR")).toHaveTextContent("it could sell right away");
+    expect(line("NEAR")).toHaveTextContent("This close to the price it could sell right away.");
+    expect(line("NEAR")).toHaveTextContent("“Confirm all” leaves it out.");
+    expect(button("Confirm 1 of 2")).toBeEnabled();
+    // Putting it back is not on offer. More room is, and so is confirming it on its own.
+    fireEvent.click(adjust("NEAR"));
+    expect(screen.queryByRole("button", { name: /“Confirm all”/ })).toBeNull();
+    fireEvent.click(adjust("NEAR"));
     fireEvent.click(button("Conservative"));
-    expect(tick("NEAR")).toBeChecked();
+    expect(line("NEAR")).not.toHaveTextContent("leaves it out");
+    expect(button("Confirm all 2")).toBeEnabled();
     fireEvent.click(button("Normal"));
-    expect(tick("NEAR")).not.toBeChecked();
-    fireEvent.click(tick("NEAR"));
-    expect(place(2)).toBeEnabled();
+    fireEvent.click(confirm("NEAR"));
+    await waitFor(() => expect(bodies("start")).toEqual([{ plan_id: "plan-1", coins: [{ symbol: "NEAR", rung: 1, tier: "normal" }] }]));
   });
 
   it("says when an ordinary dip can hit a stop", async () => {
@@ -251,30 +270,40 @@ describe("the list", () => {
     await listed();
     expect(line("QNT")).not.toHaveTextContent("ordinary dip");
     expect(line("ZEC")).toHaveTextContent("Closer than ZEC moves in a normal hour (2.90%), so an ordinary dip can hit it.");
-    expect(tick("ZEC")).toBeChecked();
+    expect(button("Confirm all 2")).toBeEnabled();
     fireEvent.click(button("Conservative"));
     expect(line("ZEC")).not.toHaveTextContent("ordinary dip");
   });
 
   it("shows one coin with its own slider, and does not keep that as the pick for all", async () => {
-    open({ symbols: new Set(["SOL"]) });
+    coins = [coin("SOL"), covered("BTC", stop("order-1"))];
+    open();
     await listed();
-    expect(screen.getByRole("dialog", { name: "Set stops on 1 coin" })).toBeInTheDocument();
-    expect(screen.getByText("It sells only if the price falls that far.")).toBeInTheDocument();
-    expect(step("How far can SOL fall before it sells?")).toContainElement(line("SOL"));
+    expect(screen.getByRole("dialog", { name: "Set stops" })).toHaveTextContent("It sells only if the price falls that far. Confirm a stop, and the order goes to Coinbase.");
+    expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent).slice(0, 2)).toEqual([
+      "1How far can SOL fall before it sells?", "2Should the stop climb with the price?",
+    ]);
     expect(step("Should the stop climb with the price?")).toHaveTextContent("Move this stop up as the price rises");
-    expect(screen.queryByText("QNT")).toBeNull();
     expect(screen.queryByRole("slider", { name: "How close to the price" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Adjust/ })).toBeNull();
+    expect(total()).toBeNull();
     slide(5, "SOL");
     expect(localStorage.getItem(KEY)).toBeNull();
-    fireEvent.click(place(1));
+    fireEvent.click(button("Confirm this stop"));
     await waitFor(() => expect(bodies("start")[0].coins).toEqual([{ symbol: "SOL", rung: 1 }]));
+  });
+
+  it("lets the only coin be confirmed however close its stop is, and says what that means", async () => {
+    coins = [NEAR];
+    open();
+    await listed();
+    expect(step("What this does")).toHaveTextContent("This close to the price it could sell right away.");
+    expect(button("Confirm this stop")).toBeEnabled();
   });
 
   it("says why a coin is left out, the ones that need a look first", async () => {
     coins = [
-      coin("QNT", { protects_pct: 40, covered_pct: 60 }),
+      coin("QNT", { protects_pct: 40, covered_pct: 60 }), coin("SOL"),
       covered("BTC", stop("order-1")),
       skipped("ABC", "balance_locked", "0 of your 5 ABC is free to sell."),
       skipped("DAI", "stablecoin", "A stablecoin needs no stop."),
@@ -299,7 +328,7 @@ describe("the list", () => {
     open();
     expect(await screen.findByText("None of these coins needs or can take a stop right now.")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Left out" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Place/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Confirm/ })).toBeNull();
     expect(button("Check prices again")).toBeEnabled();
   });
 
@@ -314,8 +343,10 @@ describe("the list", () => {
     expect(screen.queryByRole("timer")).toBeNull();
     expect(screen.getByText(/levels are overdue/)).toBeInTheDocument();
     expect(line("QNT")).toHaveTextContent("Stop at$114.87");
-    expect(place(2)).toBeDisabled();
-    fireEvent.click(place(2));
+    for (const press of [confirm("QNT"), confirm("SOL"), button("Confirm all 2")]) {
+      expect(press).toBeDisabled();
+      fireEvent.click(press);
+    }
     expect(calls("start")).toEqual([]);
   });
 
@@ -323,14 +354,15 @@ describe("the list", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     open();
     await listed();
-    fireEvent.click(tick("QNT"));
+    leaveOut("QNT");
     act(() => { vi.advanceTimersByTime(180_000); });
     expect(screen.getByText("These prices are too old now. Check them again.")).toBeInTheDocument();
-    expect(place(1)).toBeDisabled();
+    expect(button("Confirm 1 of 2")).toBeDisabled();
+    expect(confirm("QNT")).toBeDisabled();
     fireEvent.click(button("Check prices again"));
-    await waitFor(() => expect(place(1)).toBeEnabled());
-    expect(tick("QNT")).not.toBeChecked();
-    fireEvent.click(place(1));
+    await waitFor(() => expect(button("Confirm 1 of 2")).toBeEnabled());
+    expect(line("QNT")).toHaveTextContent("leaves it out");
+    fireEvent.click(button("Confirm 1 of 2"));
     await waitFor(() => expect(bodies("start")).toEqual([{ plan_id: "plan-2", coins: [{ symbol: "SOL", rung: 2, tier: "normal" }] }]));
   });
 
@@ -375,7 +407,7 @@ describe("past prices", () => {
     await listed();
     // 0.8% and 0.6% twice plus 0.1%: past Very aggressive (1.02%) and between Aggressive (1.78%) and that.
     expect(marks()).toEqual([["Normal hour", expect.closeTo(83.9, 0)], ["Fees", expect.closeTo(65.8, 0)]]);
-    const about = step(ALL);
+    const about = screen.getByText("How often are stops like these hit?").closest("details");
     expect(about).toHaveTextContent("Normal hour: none of 2 stops are closer than its coin moves in a normal hour. Past the line, most are.");
     expect(about).toHaveTextContent("Fees: none of 2 stops are closer than it costs to sell and buy the same coins back (0.6% each way, plus the spread). Past the line, most are.");
     fireEvent.click(button("Very aggressive"));
@@ -434,7 +466,7 @@ describe("past prices", () => {
     expect(marks().map(([label]) => label)).toEqual(["Fees 1.20%"]);
     expect(about).toHaveTextContent("what selling and buying back costs (0.6% each way, an estimate).");
     expect(about).not.toHaveTextContent(/NaN|null|undefined/);
-    expect(place(1)).toBeEnabled();
+    expect(button("Confirm this stop")).toBeEnabled();
   });
 
   it("load a few coins at a time, the biggest first, and are kept for the next list", async () => {
@@ -466,7 +498,7 @@ describe("past prices", () => {
     await waitFor(() => expect(tile("Hit within 8 hours")).toHaveTextContent("Unknown no past prices loaded"));
     expect(tile("Back up within a day")).toHaveTextContent("Unknown no past prices loaded");
     expect(calls("history")).toHaveLength(1);
-    expect(place(8)).toBeEnabled();
+    expect(button("Confirm all 8")).toBeEnabled();
     on.history = works;
     fireEvent.click(button("Check prices again"));
     await waitFor(() => expect(tile("Hit within 8 hours")).toHaveTextContent("1 of 8"));
@@ -494,7 +526,7 @@ describe("stops that move up", () => {
     const pick = screen.getByRole("checkbox", { name: /^Move these stops up as prices rise/ });
     expect(pick).not.toBeChecked();
     fireEvent.click(pick);
-    fireEvent.click(place(2));
+    fireEvent.click(button("Confirm all 2"));
     await waitFor(() => expect(bodies("start")[0].coins).toEqual([
       { symbol: "QNT", rung: 2, tier: "normal", moving: true }, { symbol: "SOL", rung: 2, tier: "normal", moving: true },
     ]));
@@ -588,10 +620,10 @@ describe("stops that move up", () => {
     expect(bodies("moving/off")).toEqual([{ all: true }]);
   });
 
-  it("are not all switched off from a window that shows only some", async () => {
-    coins = [covered("BTC", stop("order-1"), stop("order-3", { stop_price: "105" })), covered("ETH", stop("order-2"))];
+  it("are not all switched off while one of them is out of sight", async () => {
+    coins = [covered("BTC", stop("order-1"), stop("order-3", { stop_price: "105" }))];
     on.moving = () => movers([follow("order-1"), follow("order-3"), follow("order-2", { symbol: "ETH" })]);
-    open({ symbols: new Set(["BTC"]) });
+    open();
     expect(await screen.findAllByRole("switch")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Switch all off" })).toBeNull();
   });
@@ -618,13 +650,255 @@ describe("stops that move up", () => {
   });
 });
 
-describe("placing", () => {
+describe("confirming one coin", () => {
   const begin = async (props) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const view = open(props);
     await listed();
-    fireEvent.click(place(2));
+    return view;
+  };
+  // Long enough for the next click to be meant.
+  const pause = () => act(() => { vi.advanceTimersByTime(600); });
+  const become = async (state, items, extra) => { current = run(state, items, extra); await poll(); };
+  const said = (symbol) => line(symbol).querySelector(".stop-sweep__status");
+
+  it("places that coin only, and the list stays where it is", async () => {
+    await begin();
+    fireEvent.click(confirm("SOL"));
+    expect(said("SOL")).toHaveTextContent("Placing…");
+    expect(within(line("SOL")).queryByRole("button")).toBeNull();
+    await waitFor(() => expect(bodies("start")).toEqual([{ plan_id: "plan-1", coins: [{ symbol: "SOL", rung: 2, tier: "normal" }] }]));
+    // The one button for all goes on with what is left.
+    expect(confirm("QNT")).toBeEnabled();
+    expect(button("Confirm the last one")).toBeEnabled();
+    expect(total()).toHaveTextContent("If it sells, you keep at least $1,137.24 of $1,178.70");
+    await become("done", [item("SOL", "placed")]);
+    expect(said("SOL")).toHaveTextContent("Placed");
+    expect(line("SOL")).toHaveTextContent("Stop at$114.87 2.55% under");
+    expect(calls("plan")).toHaveLength(1);
+    // The page behind reads the account once, when this is closed.
+    expect(onPlaced).not.toHaveBeenCalled();
+    fireEvent.click(button("Close"));
+    expect(onPlaced).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the next one while the first is on its way, and ends with what became of all", async () => {
+    await begin();
+    fireEvent.click(confirm("SOL"));
+    pause();
+    fireEvent.click(confirm("QNT"));
+    await waitFor(() => expect(bodies("start").map((body) => body.coins[0].symbol)).toEqual(["SOL", "QNT"]));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Placing stops: 0 of 2 done"));
+    await become("done", [item("SOL", "placed"), item("QNT", "placed")]);
+    expect(screen.getByRole("status")).toHaveTextContent("2 of 2 stops placed");
+    expect(onPlaced).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Check the rest" })).toBeNull();
+    fireEvent.click(button("Done"));
+    expect(onPlaced).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes a double click as one", async () => {
+    await begin();
+    fireEvent.click(confirm("QNT"));
+    fireEvent.click(confirm("SOL"));
+    pause();
+    expect(bodies("start").map((body) => body.coins[0].symbol)).toEqual(["QNT"]);
+    expect(confirm("SOL")).toBeEnabled();
+  });
+
+  it("leaves the others for one press of the button for all", async () => {
+    coins = [coin("QNT"), coin("SOL"), coin("ZEC")];
+    await begin();
+    expect(button("Confirm all 3")).toBeEnabled();
+    fireEvent.click(confirm("SOL"));
+    await waitFor(() => expect(calls("start")).toHaveLength(1));
+    fireEvent.click(button("Confirm the other 2"));
+    await waitFor(() => expect(bodies("start")[1].coins.map((pick) => pick.symbol)).toEqual(["QNT", "ZEC"]));
+    expect(await screen.findByText("Placing stops: 0 of 3 done")).toBeInTheDocument();
+    await become("done", [item("SOL", "placed"), item("QNT", "placed"), item("ZEC", "placed")]);
+    expect(screen.queryByRole("button", { name: "Check the rest" })).toBeNull();
+  });
+
+  it("can look for the coins that were left out once the others are placed", async () => {
+    coins = [coin("QNT"), coin("SOL"), coin("ZEC")];
+    await begin();
+    leaveOut("ZEC");
+    fireEvent.click(button("Confirm 2 of 3"));
     await screen.findByText(/^Placing stops/);
+    await become("done", [item("QNT", "placed"), item("SOL", "placed")]);
+    fireEvent.click(button("Check the rest"));
+    await waitFor(() => expect(calls("plan")).toHaveLength(2));
+  });
+
+  it("keeps showing what was sent, wherever the slider goes next", async () => {
+    let begun;
+    const start = on.start;
+    on.start = (init) => new Promise((resolve) => { begun = () => resolve(start(init)); });
+    await begin();
+    fireEvent.click(confirm("SOL"));
+    slide(0);
+    expect(line("QNT")).toHaveTextContent("Stop at$113.07");
+    expect(line("SOL")).toHaveTextContent("Stop at$114.87 2.55% under");
+    await act(async () => { begun(); });
+    slide(20);
+    expect(line("QNT")).toHaveTextContent("Stop at$115.77");
+    expect(line("SOL")).toHaveTextContent("Stop at$114.87 2.55% under");
+    expect(bodies("start")[0].coins).toEqual([{ symbol: "SOL", rung: 2, tier: "normal" }]);
+  });
+
+  it("lets it move up when that is switched on, and says whether it does", async () => {
+    coins = [coin("QNT"), coin("SOL"), coin("ZEC")];
+    await begin();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(confirm("SOL"));
+    await waitFor(() => expect(bodies("start")[0].coins).toEqual([{ symbol: "SOL", rung: 2, tier: "normal", moving: true }]));
+    pause();
+    fireEvent.click(confirm("ZEC"));
+    await waitFor(() => expect(calls("start")).toHaveLength(2));
+    await become("done", [item("SOL", "placed", { following: true }), item("ZEC", "placed", { following: false })]);
+    expect(line("SOL")).toHaveTextContent("moves up with the price");
+    expect(line("ZEC")).toHaveTextContent("It rests on Coinbase, but does not move up.");
+  });
+
+  it("says in its row why a coin was not placed, and the others can go on", async () => {
+    await begin();
+    fireEvent.click(confirm("SOL"));
+    await waitFor(() => expect(calls("start")).toHaveLength(1));
+    await become("done", [item("SOL", "failed", { code: "stop_reached", error: "The price has already reached this stop." })]);
+    expect(said("SOL")).toHaveTextContent("Not placed");
+    expect(line("SOL")).toHaveTextContent("The price has already reached this stop.");
+    expect(line("SOL")).toHaveTextContent("To try it once more, check prices again.");
+    expect(confirm("QNT")).toBeEnabled();
+    expect(button("Check prices again")).toBeEnabled();
+  });
+
+  it("puts a refusal in the row, with the button back for another try", async () => {
+    const start = on.start;
+    on.start = () => refuse(503, "coinbase_unavailable", "Coinbase did not answer.");
+    await begin();
+    fireEvent.click(confirm("SOL"));
+    expect(await within(line("SOL")).findByRole("alert")).toHaveTextContent("Not placed. Coinbase did not answer.");
+    on.start = start;
+    pause();
+    fireEvent.click(confirm("SOL"));
+    await waitFor(() => expect(calls("start")).toHaveLength(2));
+    expect(within(line("SOL")).queryByRole("alert")).toBeNull();
+    expect(said("SOL")).toHaveTextContent("Placing…");
+  });
+
+  it.each([["plan_expired", 410], ["plan_not_found", 404]])("asks for new prices when the server no longer takes these (%s)", async (code, status) => {
+    on.start = () => refuse(status, code, "These prices are too old. Check them again.");
+    await begin();
+    fireEvent.click(confirm("SOL"));
+    expect(await within(line("SOL")).findByRole("alert")).toHaveTextContent("Not placed. These prices are too old.");
+    expect(screen.getByText("These prices are too old now. Check them again.")).toBeInTheDocument();
+    expect(confirm("QNT")).toBeDisabled();
+    fireEvent.click(button("Check prices again"));
+    await waitFor(() => expect(confirm("SOL")).toBeEnabled());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("finds out what happened when the answer got lost", async () => {
+    await begin();
+    on.start = () => { current = run("done", [item("SOL", "placed")]); return offline(); };
+    fireEvent.click(confirm("SOL"));
+    await waitFor(() => expect(said("SOL")).toHaveTextContent("Placed"));
+    pause();
+    on.start = offline;
+    fireEvent.click(confirm("QNT"));
+    expect(await within(line("QNT")).findByRole("alert")).toHaveTextContent("Not placed. The server did not answer.");
+    expect(confirm("QNT")).toBeEnabled();
+  });
+
+  it("does not claim either way while it cannot know", async () => {
+    await begin();
+    on.start = () => { on.status = offline; return offline(); };
+    fireEvent.click(confirm("SOL"));
+    await waitFor(() => expect(said("SOL")).toHaveTextContent("Not confirmed"));
+    expect(line("SOL")).toHaveTextContent("The server did not answer, so this may have been placed. Check prices again to see.");
+    // No second try until that is known.
+    expect(within(line("SOL")).queryByRole("button")).toBeNull();
+    expect(button("Check prices again")).toBeEnabled();
+  });
+
+  it("follows the run of another screen, which has to end first", async () => {
+    await begin();
+    on.start = () => {
+      current = run("running", [item("BTC", "placing")], { run_id: "run-9", plan_id: "plan-9" });
+      return refuse(409, "sweep_running", "Stops are already being placed.");
+    };
+    fireEvent.click(confirm("SOL"));
+    expect(await screen.findByText("SOL was not placed. Stops are already being placed.")).toBeInTheDocument();
+    expect(screen.getByText("Placing stops: 0 of 1 done")).toBeInTheDocument();
+    expect(line("BTC")).toHaveTextContent("Placing…");
+  });
+
+  it("says when Coinbase has to be asked what became of an order", async () => {
+    await begin();
+    fireEvent.click(confirm("SOL"));
+    await waitFor(() => expect(calls("start")).toHaveLength(1));
+    await become("checking", [item("SOL", "unknown")]);
+    expect(said("SOL")).toHaveTextContent("Looking it up…");
+    expect(line("SOL")).toHaveTextContent("this order is being looked up. That takes about a minute.");
+    await become("done", [item("SOL", "unknown", { error: "Check your open orders on Coinbase." })]);
+    expect(said("SOL")).toHaveTextContent("Not confirmed");
+    expect(line("SOL")).toHaveTextContent("Check your open orders on Coinbase.");
+  });
+
+  it("shows how it ended when the server gives up on the rest", async () => {
+    await begin();
+    fireEvent.click(confirm("SOL"));
+    await waitFor(() => expect(calls("start")).toHaveLength(1));
+    const reason = { code: "trade_permission_missing", error: "This key cannot trade." };
+    await become("done", [item("SOL", "failed", reason)], { reason });
+    expect(screen.getByRole("alert")).toHaveTextContent("It ended earlyThis key cannot trade.");
+    expect(screen.queryByRole("button", { name: /^Confirm/ })).toBeNull();
+    fireEvent.click(button("Check the rest"));
+    await listed();
+    expect(confirm("SOL")).toBeEnabled();
+  });
+
+  it("is not set back by an older answer that comes in late", async () => {
+    await begin();
+    fireEvent.click(confirm("SOL"));
+    await waitFor(() => expect(calls("start")).toHaveLength(1));
+    const status = on.status;
+    let late;
+    const old = current;
+    on.status = () => new Promise((resolve) => { late = () => resolve(answer(200, { status: "ok", run: old })); });
+    await poll();
+    expect(late).toBeDefined();
+    on.status = status;
+    on.start = () => { current = run("running", [item("SOL", "placed"), item("QNT", "placing")]); return answer(202, { status: "started", run: current }); };
+    coins = [];
+    fireEvent.click(confirm("QNT"));
+    expect(await screen.findByText("Placing stops: 1 of 2 done")).toBeInTheDocument();
+    await act(async () => { late(); });
+    expect(screen.getByText("Placing stops: 1 of 2 done")).toBeInTheDocument();
+  });
+
+  it("goes on with the keyboard from what became of the coin", async () => {
+    await begin();
+    confirm("SOL").focus();
+    fireEvent.click(confirm("SOL"));
+    expect(said("SOL")).toHaveFocus();
+    // Not for a coin that somebody else moved on.
+    slider().focus();
+    await become("done", [item("SOL", "placed")]);
+    expect(slider()).toHaveFocus();
+  });
+});
+
+describe("confirming all of them", () => {
+  const begin = async (props) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const view = open(props);
+    await listed();
+    fireEvent.click(button("Confirm all 2"));
+    await screen.findByText(/^Placing stops/);
+    current = run("running", [item("QNT", "placing"), item("SOL", "waiting")]);
+    await poll();
     return view;
   };
 
@@ -649,6 +923,16 @@ describe("placing", () => {
     fireEvent.click(button("Done"));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onPlaced).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells how it goes from the top, however far down the list was", async () => {
+    open();
+    await listed();
+    const body = document.querySelector(".order-preview__body");
+    body.scrollTop = 400;
+    fireEvent.click(button("Confirm all 2"));
+    await screen.findByText("Placing stops: 0 of 2 done");
+    expect(body.scrollTop).toBe(0);
   });
 
   it("says what was not placed and why, and can look again", async () => {
@@ -744,11 +1028,11 @@ describe("placing", () => {
   });
 });
 
-describe("a start without an answer", () => {
+describe("confirming all of them without an answer", () => {
   const begin = async () => {
     open();
     await listed();
-    fireEvent.click(place(2));
+    fireEvent.click(button("Confirm all 2"));
   };
 
   it.each([["running"], ["done"]])("shows the run when it did begin and is %s", async (state) => {
@@ -759,12 +1043,12 @@ describe("a start without an answer", () => {
     expect(calls("plan")).toHaveLength(1);
   });
 
-  it("makes a new list when it did not, and says nothing was placed", async () => {
+  it("makes a new list when it did not, and says those were not placed", async () => {
     on.start = offline;
     await begin();
-    expect(await screen.findByText("That did not go through, so nothing was placed. These prices are new.")).toBeInTheDocument();
+    expect(await screen.findByText("That did not go through, so those were not placed. These prices are new.")).toBeInTheDocument();
     expect(calls("plan")).toHaveLength(2);
-    expect(place(2)).toBeEnabled();
+    expect(button("Confirm all 2")).toBeEnabled();
   });
 
   it("does not say nothing was placed while it cannot know", async () => {
@@ -782,7 +1066,7 @@ describe("a start without an answer", () => {
   it("passes on why the server refused", async () => {
     on.start = () => refuse(403, "live_orders_disabled", "Live orders are turned off on this server.");
     await begin();
-    expect(await screen.findByText("Nothing was placed. Live orders are turned off on this server.")).toBeInTheDocument();
+    expect(await screen.findByText("Those were not placed. Live orders are turned off on this server. These prices are new.")).toBeInTheDocument();
   });
 });
 
@@ -806,12 +1090,12 @@ describe("the keyboard", () => {
     await listed();
     button("Close").focus();
     fireEvent.keyDown(document.activeElement, { key: "Tab", shiftKey: true });
-    expect(place(2)).toHaveFocus();
+    expect(button("Confirm all 2")).toHaveFocus();
     fireEvent.keyDown(document.activeElement, { key: "Tab" });
     expect(button("Close")).toHaveFocus();
     // A tick box is inside the window, so Tab is left to the browser there.
-    tick("QNT").focus();
-    expect(fireEvent.keyDown(tick("QNT"), { key: "Tab" })).toBe(true);
+    screen.getByRole("checkbox").focus();
+    expect(fireEvent.keyDown(screen.getByRole("checkbox"), { key: "Tab" })).toBe(true);
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onPlaced).not.toHaveBeenCalled();

@@ -10,6 +10,15 @@ export function money(value) {
   return Number.isFinite(parsed) ? moneyFormatter.format(parsed) : "Unavailable";
 }
 
+/** A result, with its sign: "+$12.00", "-$40.00". */
+export const signedMoney = (value) => `${Number(value) > 0 ? "+" : ""}${money(value)}`;
+
+/** For a sentence: cents only where they matter. */
+export function roundMoney(value) {
+  const parsed = Number(value);
+  return Math.abs(parsed) >= 100 ? money(Math.round(parsed)).replace(/\.00$/, "") : money(value);
+}
+
 // Unit prices span orders of magnitude (AMP ~$0.0004, ETH ~$4,000). money() is
 // fixed at 2dp, which collapses every sub-cent price to "$0.00" and makes the
 // levels card unreadable, so per-unit prices use the shared significant-digit

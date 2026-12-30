@@ -20,7 +20,7 @@ import {
   indexLiveRankings,
 } from "./portfolioSignals.js";
 import { portfolioRiskSummary } from "./portfolioRisk.js";
-import { dateTime, money, percent, signClass, unitPrice } from "./portfolioFormat.js";
+import { dateTime, money, percent, roundMoney, signClass, unitPrice } from "./portfolioFormat.js";
 import { MATERIAL_USD, knownCosts, marketTrend, stopRollup } from "./postureResolver.js";
 import OrderPreviewModal from "./OrderPreviewModal.jsx";
 import PortfolioTriage from "./PortfolioTriage.jsx";
@@ -80,14 +80,29 @@ function estimated24hPnl(holdings, summary) {
   return total;
 }
 
-function TotalBreakdown({ totals }) {
-  const { coins, cash, unpriced, stale, staleCount } = totals;
+/** The answer first: what the coins are worth, and whether that is more or less than they cost. */
+function Worth({ totals: { known, coins, pnl, pnlPct } }) {
+  if (!known) return <p className="desk-worth">Your coins have no price right now.</p>;
   return (
-    <small className="desk-total-parts">
-      Coins {money(coins)} + Cash {money(cash)}
+    <p className="desk-worth">
+      Your coins are worth {roundMoney(coins)}{pnl === null ? "" : ", "}
+      {pnl !== null && <strong className={signClass(pnl)}>
+        {pnl === 0 ? "just what they cost" : `${pnl > 0 ? "up" : "down"} ${roundMoney(Math.abs(pnl))}`}
+        {pnl !== 0 && pnlPct !== null && <small> ({percent(Math.abs(pnlPct))})</small>}
+      </strong>}
+    </p>
+  );
+}
+
+function TotalBreakdown({ totals, children }) {
+  const { known, total, coins, cash, unpriced, stale, staleCount, costUnknown } = totals;
+  return (
+    <span className="desk-total-parts">
+      {money(known ? total : null)} total{known && ` = coins ${money(coins)} + cash ${money(cash)}`}{children}
+      {costUnknown > 0 && ` · profit leaves out ${costUnknown} coin${costUnknown === 1 ? "" : "s"} with no known cost`}
       {staleCount > 0 && ` · includes ${money(stale)} in ${staleCount} coin${staleCount === 1 ? "" : "s"} at an older price`}
       {unpriced > 0 && ` · ${unpriced} unpriced coin${unpriced === 1 ? "" : "s"} not counted`}
-    </small>
+    </span>
   );
 }
 
@@ -140,7 +155,7 @@ function SetupState({ state, onRetry, onConnectCoinbase }) {
     copy = "Sign in with the configured owner account to view Coinbase balances and fills.";
   } else if (unsafe) {
     title = "Unsafe Coinbase permissions blocked";
-    copy = "Replace this key with a portfolio-specific key that has View enabled and both Trade and Transfer disabled.";
+    copy = "Use a key for this portfolio only, with Transfer turned off. Trade is only accepted while live orders are on for this server.";
   } else if (dependency) {
     title = "Coinbase authentication support is missing";
     copy = "Install the backend deployment requirements, then restart the service.";
@@ -180,7 +195,7 @@ function SetupState({ state, onRetry, onConnectCoinbase }) {
               Check Again
             </button>
           )}
-          <span className="mw-portfolio-safety-note">No trading routes are enabled.</span>
+          <span className="mw-portfolio-safety-note">Nothing is placed without your confirmation.</span>
         </div>
       </div>
     </section>
@@ -563,7 +578,7 @@ export default function PortfolioModePage({ owner }) {
   const [focusedSymbol, setFocusedSymbol] = useState(() => new URLSearchParams(window.location.search).get("focus")?.trim().toUpperCase() || null);
   const [controls, setControls] = useDeskControls();
   const [order, setOrder] = useState(null); // { holding, intent, plan, place } behind the open order preview
-  const [sweep, setSweep] = useState(null); // { symbols } behind the open stop sweep, null symbols for every coin
+  const [settingStops, setSettingStops] = useState(false);
   const previewOrder = (holding, intent, plan) => setOrder({ holding, intent, plan, place: savedPlace(owner) });
   const [brief, setBrief] = useState();
   // Undefined means the initial request is pending. Null means use portfolio levels.
@@ -742,7 +757,7 @@ export default function PortfolioModePage({ owner }) {
       <section className="mw-panel mw-portfolio-loading" aria-live="polite">
         <p className="mw-eyebrow">Private Portfolio Mode</p>
         <h2>Loading Coinbase portfolio</h2>
-        <p>Checking owner access, View-only permissions, balances, and fills.</p>
+        <p>Reading your balances, prices and what each coin cost.</p>
       </section>
     );
   }
@@ -756,8 +771,8 @@ export default function PortfolioModePage({ owner }) {
         failing={Boolean(state.error && portfolio)} />
       <section className="desk-title">
         <div><h1>Portfolio Cockpit</h1>
-          <span>{money(portfolioTotal)} total · {cryptoHoldings.length} coins{portfolio?.permissions?.can_trade ? "" : " · View only"}</span>
-          {totals.known && <TotalBreakdown totals={totals} />}
+          <Worth totals={totals} />
+          <TotalBreakdown totals={totals}> · {cryptoHoldings.length} coins{portfolio?.permissions?.can_trade ? "" : " · View only"}</TotalBreakdown>
           <StopRollup holdings={displayedHoldings} />
         </div>
         <div className="mw-portfolio-command__refresh">
@@ -766,7 +781,7 @@ export default function PortfolioModePage({ owner }) {
             {servedFromBackground ? " · refreshing in the background" : ""}
           </span>
           {cryptoHoldings.length ? (
-            <button type="button" className="mw-button mw-button--primary" aria-haspopup="dialog" onClick={() => setSweep({ symbols: null })}>
+            <button type="button" className="mw-button mw-button--primary" aria-haspopup="dialog" onClick={() => setSettingStops(true)}>
               Set stops
             </button>
           ) : null}
@@ -787,10 +802,10 @@ export default function PortfolioModePage({ owner }) {
       <PortfolioTriage key={owner} owner={owner} observationsReady={brief !== undefined && marketContext !== undefined}
         holdings={displayedHoldings} market={marketTrend(marketContext, cryptoHoldings)}
         onOpen={openHolding} onPreviewOrder={(holding, intent) => previewOrder(holding, intent)}
-        onSetStops={(symbols) => setSweep({ symbols })} focusedSymbol={focusedSymbol} />
+        focusedSymbol={focusedSymbol} />
       {order && <OrderPreviewModal holding={positionWithPlan(orderRow, order.plan)} initialIntent={order.intent} initialPlace={order.place}
         onClose={() => setOrder(null)} onPlaced={() => load({ force: true })} />}
-      {sweep && <StopSweepModal owner={owner} symbols={sweep.symbols} costs={knownCosts(displayedHoldings)} onClose={() => setSweep(null)} onPlaced={() => load({ force: true })} />}
+      {settingStops && <StopSweepModal owner={owner} costs={knownCosts(displayedHoldings)} onClose={() => setSettingStops(false)} onPlaced={() => load({ force: true })} />}
       <CleanZoneRadar />
       <details className="desk-more"><summary>Portfolio metrics, cost basis &amp; open orders</summary>
       <PortfolioPulseBar holdings={displayedHoldings} summary={summary} total={portfolioTotal} marketContext={marketContext} />

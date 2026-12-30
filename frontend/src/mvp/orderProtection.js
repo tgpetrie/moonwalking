@@ -61,6 +61,7 @@ export function stopCoverage(holding, { price, units, stop }) {
   const next = Math.max(...prices, ...(openPct && stop !== null ? [stop] : []));
   return {
     kind, known, prices, riskUsd,
+    reached: passed.length ? passed[0].stop_price : null,
     pct: coveredPct, coveredUnits: units === null ? null : (units * coveredPct) / 100,
     distancePct: price > 0 && Number.isFinite(next) ? ((price - next) / price) * 100 : null,
   };

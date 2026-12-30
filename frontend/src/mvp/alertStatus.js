@@ -15,6 +15,15 @@ export const ALERT_STATUS = {
   mover: "Market mover",
 };
 
+// Which way an alert points for a coin you hold. The market scan only reports coins going up.
+const TONES = {
+  trim_hit: "up", near_trim: "up", support_held: "up", sharp_rise: "up", market_mover: "up",
+  stop_hit: "down", near_stop: "down", support_broken: "down", sharp_drop: "down",
+  pair_halted: "danger",
+};
+/** "up", "down", "danger" when the coin cannot be traded, or "flat" when it says neither. */
+export const alertTone = ({ kind }) => TONES[kind] ?? "flat";
+
 function stillTrue(kind, holding, facts, age) {
   const { price, stop, trim, supportLow } = facts;
   // The saved state can lag a recovery. The watch's near flags are judged

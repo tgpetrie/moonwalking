@@ -1359,11 +1359,17 @@ export function WatchlistsPage({
   const view = preferences.view || "cards";
   const showScore = preferences.score !== false;
   const showNotes = preferences.notes === true;
+  const [picking, setPicking] = useState(false); // whether each coin has a box, to copy some to another list
   const [selectedAssets, setSelectedAssets] = useState([]);
   const [copying, setCopying] = useState(false);
+  const stopPicking = () => { setPicking(false); setSelectedAssets([]); };
+  const copySelected = async (copy) => {
+    setCopying(true);
+    try { await copy(); stopPicking(); } finally { setCopying(false); }
+  };
   const updatePreferences = (patch) => setListPreferences((current) => ({ ...current, [selectedWatchlist.id]: { ...current[selectedWatchlist.id], ...patch } }));
   useEffect(() => { try { localStorage.setItem(watchlistViewsKey(owner), JSON.stringify(listPreferences)); } catch {} }, [owner, listPreferences]);
-  useEffect(() => { setSelectedAssets([]); }, [selectedWatchlist?.id]);
+  useEffect(() => { stopPicking(); }, [selectedWatchlist?.id]);
   const feed = useData();
   const [requestedQuotes, setRequestedQuotes] = useState(null);
   const marketBySymbol = useMemo(() => buildMarketBySymbol({
@@ -1629,21 +1635,22 @@ export function WatchlistsPage({
             <label><input type="checkbox" checked={showScore} onChange={(event) => updatePreferences({ score: event.target.checked })} /> Score &amp; market read</label>
             <label><input type="checkbox" checked={showNotes} onChange={(event) => updatePreferences({ notes: event.target.checked })} /> My notes</label>
             <a className="mw-pill" href="/app/risk-board">Entry &amp; protection levels</a>
+            {selectedWatchlist.items.length ? <button type="button" className="mw-pill" disabled={copying} onClick={() => (picking ? stopPicking() : setPicking(true))}>
+              {picking ? "Cancel copying" : "Copy coins to another list"}
+            </button> : null}
           </div>
-          <p className="mw-watchlist-help">{changeWindow === "all" ? "Performance sorting uses 24 hours. " : ""}Missing values sort last. Select assets to copy into a smaller watchlist.</p>
-          {selectedAssets.length > 0 ? <div className="mw-watchlist-selection">
-            <strong>{selectedAssets.length} selected</strong>
-            <button type="button" className="mw-pill" disabled={copying} onClick={async () => { setCopying(true); try { await onCreateWatchlist(selectedAssets); setSelectedAssets([]); } finally { setCopying(false); } }}>Create list from selection</button>
-            <select aria-label="Copy selected assets to watchlist" disabled={copying} value="" onChange={async (event) => {
+          <p className="mw-watchlist-help">{changeWindow === "all" ? "Performance sorting uses 24 hours. " : ""}Missing values sort last.</p>
+          {picking ? <div className="mw-watchlist-selection">
+            <strong role="status">{selectedAssets.length ? `${selectedAssets.length} selected` : "Tick the coins to copy"}</strong>
+            <button type="button" className="mw-pill" disabled={copying || !selectedAssets.length} onClick={() => copySelected(() => onCreateWatchlist(selectedAssets))}>Create list from selection</button>
+            <select aria-label="Copy selected assets to watchlist" disabled={copying || !selectedAssets.length} value="" onChange={(event) => {
               const target = event.target.value;
-              if (!target) return;
-              setCopying(true);
-              try { for (const symbol of selectedAssets) await onAddItem(target, symbol); setSelectedAssets([]); } finally { setCopying(false); }
+              if (target) copySelected(async () => { for (const symbol of selectedAssets) await onAddItem(target, symbol); });
             }}><option value="">Copy to existing list…</option>{watchlists.filter((list) => list.id !== selectedWatchlist.id).map((list) => <option key={list.id} value={list.id}>{list.name}</option>)}</select>
           </div> : null}
-          <div className={classNames("mw-watchlist-grid", `mw-watchlist-grid--${view}`)}>
+          <div className={classNames("mw-watchlist-grid", `mw-watchlist-grid--${view}`)} data-picking={picking || undefined}>
             {view === "list" && visibleItems.length ? <div className="mw-watchlist-listhead" aria-hidden="true">
-              <span /><span /><span>Asset</span><span className="is-num">Price</span>
+              {picking ? <span /> : null}<span /><span>Asset</span><span className="is-num">Price</span>
               {CHANGE_WINDOWS.map((window) => <span key={window.key} className={classNames("is-num", sortWindow === window.key && "is-selected")}>{window.label}</span>)}
               <span>{showScore ? "Read" : ""}</span><span />
             </div> : null}
@@ -1666,7 +1673,8 @@ export function WatchlistsPage({
               return (
                 <article className="mw-watchlist-asset" key={item.id}>
                   <div className="mw-watchlist-asset__identity">
-                    <input type="checkbox" className="mw-watchlist-select" aria-label={`Select ${symbol}`} checked={selectedAssets.includes(symbol)} onChange={(event) => setSelectedAssets((current) => event.target.checked ? [...current, symbol] : current.filter((value) => value !== symbol))} />
+                    {picking ? <input type="checkbox" className="mw-watchlist-select" aria-label={`Select ${symbol}`} checked={selectedAssets.includes(symbol)} disabled={copying}
+                      onChange={(event) => setSelectedAssets((current) => event.target.checked ? [...current, symbol] : current.filter((value) => value !== symbol))} /> : null}
                     {stock
                       ? <AssetLogo key={symbol} symbol={symbol} stock={stock} iconUrl={null} />
                       : <CoinOpen symbol={symbol} source="watchlists" mark>

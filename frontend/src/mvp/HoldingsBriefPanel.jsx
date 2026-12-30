@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ALERT_STATUS, classifyAlerts } from "./alertStatus.js";
+import { ALERT_STATUS, alertTone, classifyAlerts } from "./alertStatus.js";
 import { fetchHoldingsBrief, PortfolioApiError, sendHoldingsBriefTest } from "./portfolioApi.js";
 import { BRIEF_OFFLINE_AFTER_MS, BRIEF_REFRESH_MS } from "./heldPosition.js";
 import { stopForRow } from "./stopGuard.js";
@@ -52,14 +52,22 @@ function StopCells({ entry, feedLive }) {
 
 const symbolOf = (alert) => String(alert.symbol || "").trim().toUpperCase();
 
-/** Alert text with its ticker picked out. */
+const TONE_MARK = { up: "▲", down: "▼", danger: "■", flat: "●" };
+
+/** Alert text with its ticker picked out, in the color of the way it points. */
 function AlertText({ alert }) {
   const symbol = symbolOf(alert);
   const text = String(alert.text || "");
-  if (!symbol) return text;
-  const at = text.toUpperCase().search(new RegExp(`\\b${symbol.replace(/[^A-Z0-9]/g, "")}\\b`));
-  if (at < 0) return <><b className="mw-holdings-brief__ticker">{symbol}</b> {text}</>;
-  return <>{text.slice(0, at)}<b className="mw-holdings-brief__ticker">{text.slice(at, at + symbol.length)}</b>{text.slice(at + symbol.length)}</>;
+  const tone = alertTone(alert);
+  const at = symbol ? text.toUpperCase().search(new RegExp(`\\b${symbol.replace(/[^A-Z0-9]/g, "")}\\b`)) : -1;
+  const ticker = (name) => <b className="mw-holdings-brief__ticker">{name}</b>;
+  return (
+    <span className="mw-holdings-brief__text" data-tone={tone}>
+      <i aria-hidden="true">{TONE_MARK[tone]}</i>
+      {!symbol ? text : at < 0 ? <>{ticker(symbol)} {text}</>
+        : <>{text.slice(0, at)}{ticker(text.slice(at, at + symbol.length))}{text.slice(at + symbol.length)}</>}
+    </span>
+  );
 }
 
 function distance(value) {

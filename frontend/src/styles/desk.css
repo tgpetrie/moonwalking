@@ -60,7 +60,12 @@
 }
 .desk .desk-log > summary { padding: 11px 16px; gap: 16px; }
 .desk-log > summary span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 480px) { .desk-log > summary span { white-space: normal; } }
+/* On a phone the alert has a line of its own, under the count and "History". */
+@media (max-width: 480px) {
+  .desk .desk-log > summary { flex-wrap: wrap; gap: 6px 16px; }
+  .desk-log > summary span { order: 1; flex-basis: 100%; white-space: normal; }
+  .desk-log > summary b { margin-left: auto; }
+}
 .desk-log b, .desk summary:hover { color: var(--mw-signal); }
 .desk-log .mw-holdings-brief__changes li { display: grid; grid-template-columns: auto minmax(0,1fr) auto; overflow-wrap: anywhere; }
 .desk .desk-asset { gap: 8px; }
@@ -105,3 +110,9 @@
 .desk .mw-holding-card__metrics > div { min-width: 0; overflow-wrap: anywhere; }
 .desk .mw-needs-you__item .mw-agents-chip, .desk .desk-repeat { border-radius: 999px; padding: 6px 10px; }
 .desk .desk-title .mw-eyebrow { color: var(--mw-muted); }
+
+/* Portfolio: the answer is the headline, the page's name only labels it. */
+.mw-portfolio-mode .desk-title h1 { margin: 0; color: var(--mw-muted); font-size: 13px; font-weight: 700; }
+.desk .desk-worth { margin: 4px 0 8px; color: var(--mw-text); font-size: clamp(22px, 2.1vw, 32px); font-weight: 650; line-height: 1.2; text-wrap: balance; }
+.desk-worth strong { white-space: nowrap; }
+.desk-worth small { font-size: .62em; font-weight: 650; }

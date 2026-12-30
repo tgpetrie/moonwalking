@@ -1,6 +1,12 @@
 /* The stop sweep: many stops on one screen. It builds on order-preview.css. */
-.stop-sweep .order-preview__panel { max-width: 640px; }
+.stop-sweep .order-preview__panel { max-width: 760px; }
 .stop-sweep :is(.stop-sweep__list, .stop-sweep__left ul) { padding: 0; list-style: none; }
+
+/* What goes for every coin, kept low: the list under it is what this window is for. */
+.stop-sweep__all { display: grid; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--mw-line); }
+.stop-sweep .stop-picker[data-slim] { grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 0 var(--space-3); }
+.stop-sweep .stop-picker[data-slim] .stop-picker__name { font-size: 20px; }
+.stop-sweep .stop-picker[data-slim] .stop-slider { grid-column: 1 / -1; }
 
 .stop-sweep__move { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; cursor: pointer; }
 .stop-sweep__move input { width: 20px; height: 20px; margin: 0; accent-color: var(--mw-signal); cursor: inherit; }
@@ -13,35 +19,47 @@
 /* One coin per line, in columns: the coin, where its stop is, what the sale leaves,
    the price to buy back at, and what can be done about it. Notes go under that. */
 :is(.stop-sweep__names, .stop-sweep__list > li) {
-  display: grid; grid-template: "pick coin facts side" "pick notes notes notes" / 20px 116px minmax(0, 1fr) 80px; column-gap: var(--space-3); align-items: center;
+  display: grid; grid-template: "coin facts side" "own own own" "notes notes notes" / 108px minmax(0, 1fr) 148px; column-gap: var(--space-3); align-items: center;
 }
-:is(.stop-sweep__names, .stop-sweep__list > li)[data-resting] { grid-template: "coin facts side" "notes notes notes" / 116px minmax(0, 1fr) 96px; }
+:is(.stop-sweep__names, .stop-sweep__list > li)[data-resting] { grid-template-columns: 116px minmax(0, 1fr) 96px; }
 .stop-sweep__list > li[data-status] { grid-template: "coin side" "notes notes" / minmax(0, 1fr) auto; }
 .stop-sweep__list > li { padding: 10px 0; border-top: 1px solid var(--mw-line); }
-.stop-sweep__names { padding-bottom: 6px; color: var(--mw-muted); font-size: 12px; font-weight: 600; }
-.stop-sweep__names > :first-child { grid-area: coin; }
+/* The names stay in view over a long list. */
+.stop-sweep__names { position: sticky; top: -4px; z-index: 1; padding: 6px 0; color: var(--mw-muted); font-size: 12px; font-weight: 600; background: #0c0912; border-bottom: 1px solid var(--mw-line); }
+.stop-sweep__names + .stop-sweep__list > li:first-child { border-top: 0; }
+.stop-sweep__name { grid-area: coin; }
 .stop-columns { grid-area: facts; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 0 var(--space-3); min-width: 0; }
 .stop-columns > div { position: relative; min-width: 0; color: var(--mw-muted); font-size: 12px; line-height: 1.4; }
 .stop-columns b { display: block; color: var(--mw-text); font-size: 14px; overflow-wrap: anywhere; }
-.stop-sweep__pick { grid-area: pick; align-self: stretch; display: grid; align-content: start; padding: 10px 0; cursor: pointer; }
-.stop-sweep__pick input { width: 20px; height: 20px; margin: 0; accent-color: var(--mw-signal); cursor: inherit; }
 .stop-sweep__coin { grid-area: coin; min-height: 40px; color: var(--mw-muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .stop-sweep__coin b { display: block; color: var(--mw-text); font-size: 15px; }
-.stop-sweep__adjust {
-  grid-area: side; min-width: 80px; min-height: 40px; padding: 0 8px; font-size: 13px; font-weight: 700; cursor: pointer;
-  color: var(--mw-text); background: none; border: 1px solid var(--mw-line); border-radius: var(--r-2);
-}
-.stop-sweep__adjust[aria-expanded="true"] { background: color-mix(in srgb, var(--mw-signal) 12%, transparent); border-color: var(--mw-signal); }
-.stop-sweep__own { grid-column: 1 / -1; display: grid; gap: var(--space-3); min-width: 0; margin: var(--space-2) 0; padding: var(--space-3); border: 1px solid var(--mw-line); border-radius: var(--r-3); }
+.stop-sweep__now { color: var(--price-current); font-size: 13px; font-weight: 600; }
+.stop-sweep__act { grid-area: side; display: flex; justify-content: flex-end; gap: 4px; }
+.stop-sweep__act button { min-height: 40px; padding: 0 8px; font-size: 13px; font-weight: 700; cursor: pointer; background: none; border: 1px solid transparent; border-radius: var(--r-2); }
+.stop-sweep__act button:disabled { cursor: not-allowed; opacity: 0.5; }
+.stop-sweep__adjust { color: var(--mw-muted); }
+.stop-sweep__adjust:hover:not(:disabled) { color: var(--mw-text); }
+.stop-sweep__adjust[aria-expanded="true"] { color: var(--mw-signal); }
+.stop-sweep .stop-sweep__confirm { min-width: 80px; color: var(--mw-signal); border-color: color-mix(in srgb, var(--mw-signal) 55%, transparent); }
+.stop-sweep__confirm:hover:not(:disabled) { background: color-mix(in srgb, var(--mw-signal) 14%, transparent); border-color: var(--mw-signal); }
+.stop-sweep__own { grid-area: own; display: grid; gap: var(--space-3); min-width: 0; margin: var(--space-2) 0; padding: var(--space-3); border: 1px solid var(--mw-line); border-radius: var(--r-3); }
+.stop-sweep__choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.stop-sweep__choices:empty { display: none; }
 .stop-sweep__switch { grid-area: side; display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--mw-muted); font-size: 13px; font-weight: 700; cursor: pointer; }
 .stop-sweep__switch input { width: 20px; height: 20px; margin: 0; accent-color: var(--mw-signal); cursor: inherit; }
 .stop-sweep__notes { grid-area: notes; display: grid; gap: 2px; padding-top: 4px; color: var(--mw-muted); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 .stop-sweep__notes:empty { display: none; }
 .stop-sweep__notes b { color: var(--mw-text); font-size: 14px; }
 .stop-sweep__list [data-off] b { color: var(--mw-muted); }
-.stop-sweep__status { grid-area: side; color: var(--mw-muted); font-size: 13px; font-weight: 700; }
+.stop-sweep__status { grid-area: side; color: var(--mw-muted); font-size: 13px; font-weight: 700; text-align: right; }
+.stop-sweep__problem { grid-area: facts; color: var(--mw-text); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 .stop-sweep__status[data-tone="ok"] { color: var(--status-ok); }
 .stop-sweep__status[data-tone="danger"] { color: var(--danger); }
+
+/* What confirming all of them comes to, right over the button that does it. */
+.stop-sweep__total { flex: 1 1 100%; color: var(--mw-muted); font-size: 13px; line-height: 1.45; }
+.stop-sweep__total b { color: var(--mw-text); }
+.stop-sweep footer .order-preview__timer { flex: 1 1 auto; }
 
 .stop-sweep__left { display: grid; gap: 6px; padding-top: var(--space-3); border-top: 1px solid var(--mw-line); color: var(--mw-muted); font-size: 13px; line-height: 1.45; }
 .stop-sweep__left h3 { color: var(--mw-text); font-size: 14px; }
@@ -55,17 +73,23 @@
 .stop-sweep__log ul { display: grid; gap: 4px; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .stop-sweep__log b { color: var(--mw-text); }
 
-@media (min-width: 641px) {
-  /* The names over the columns say it. Read aloud, each number still has its own. */
-  .stop-columns dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-}
+/* The names over the columns say it. Read aloud, each number still has its own. */
+.stop-columns dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 @media (max-width: 640px) {
-  .stop-sweep .stop-sweep__names { display: none; }
-  .stop-sweep__list > li { grid-template: "pick coin side" "pick facts facts" "pick notes notes" / 20px minmax(0, 1fr) auto; }
-  .stop-sweep__list > li[data-resting] { grid-template: "coin side" "facts facts" "notes notes" / minmax(0, 1fr) auto; }
-  .stop-columns { padding-top: 4px; gap: 0 var(--space-2); }
+  /* The numbers get a line of their own, under the coin and its buttons. */
+  .stop-sweep__name { display: none; }
+  .stop-sweep .stop-sweep__list > li:not([data-status]) { grid-template: "coin side" "facts facts" "own own" "notes notes" / minmax(0, 1fr) auto; }
+  /* Named twice so that the stops already resting get the full width too. */
+  .stop-sweep .stop-sweep__names, .stop-sweep .stop-sweep__names[data-resting] { grid-template: "facts" / minmax(0, 1fr); }
+  .stop-sweep__coin { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); }
+  .stop-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr); gap: 0 var(--space-2); }
+  .stop-sweep__list :is(.stop-columns, .stop-sweep__problem) { padding-top: 6px; }
 }
 @media (max-width: 480px) {
+  /* The slider goes by one name at a time here, which stands over it. */
+  .stop-picker[data-slim] :is(.stop-slider__names, .stop-picker__range) { display: none; }
+  .stop-sweep footer .mw-button--ghost { flex: 1 0 auto; }
   /* The full width goes to the slider. */
   .stop-sweep__own { padding-inline: 0; border-inline: 0; border-radius: 0; }
 }
