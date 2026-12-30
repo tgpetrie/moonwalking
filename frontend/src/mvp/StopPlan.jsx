@@ -7,7 +7,6 @@ import {
 } from "./StopPicker.jsx";
 import { mostFrom, riskLine, roundTrip, tooClose, worth } from "./stopScale.js";
 import { tierNear } from "./stopTiers.js";
-import LiveStopStructureChart from "./LiveStopStructureChart.jsx";
 
 // The list to look over: every coin with its stop and a button that places it.
 // One slider over the list sets all of them. Each coin has a slider and a week
@@ -104,24 +103,6 @@ function OneCoin({ row, place, fee, reading, disabled, onPlace }) {
     <Outcome {...{ symbol, again }} keeps={kept} fee={feeOn(row)} now={worth(coin)} feeKnown={fee.known} what={stopText({ symbol, size, stop: step.stop, limit: step.limit })}
       odds={oddsText(history, step)} warnings={[closeText(coin, step, fee)]}>{part ? <p>{part}</p> : null}</Outcome>
     <PriceHistory {...{ coin, step, place, history, reading, fee, paid, gain, disabled }} onChange={onPlace} />
-    <LiveStopStructureChart
-      symbol={symbol}
-      levels={coin}
-      livePrice={coin.price}
-      entryPrice={coin.average_price ?? coin.entry_price ?? coin.cost_basis?.average_price}
-      stopTrigger={step.stop}
-      stopLimit={step.limit}
-      supportLow={coin.support_low ?? coin.support_zone?.low}
-      supportHigh={coin.support_high ?? coin.support_zone?.high}
-      deepFloor={coin.deep_structure_floor}
-      trim={coin.first_trim ?? coin.trim}
-      resistance={coin.resistance ?? coin.first_trim ?? coin.trim}
-      hourlyAtr={coin.hourly_atr ?? coin.atr}
-      dollarsKeep={kept}
-      dollarsAtRisk={worth(coin) - kept}
-      restingOrder={coin.resting?.[0]}
-      compact
-    />
   </>;
 }
 

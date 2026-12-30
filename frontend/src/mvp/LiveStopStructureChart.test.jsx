@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { normalizeCandlePayload } from "./LiveStopStructureChart.jsx";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import LiveStopStructureChart, { chartLines, normalizeCandlePayload, priceFormat, reachLevels } from "./LiveStopStructureChart.jsx";
+import { fetchMarketCandles } from "./portfolioApi.js";
+
+vi.mock("./portfolioApi.js", () => ({ fetchMarketCandles: vi.fn() }));
+
+const titles = (input) => chartLines(input).map((line) => line.title);
 
 describe("normalizeCandlePayload", () => {
   it("sorts Coinbase candles ascending and removes duplicate timestamps", () => {
@@ -22,5 +28,45 @@ describe("normalizeCandlePayload", () => {
       { time: 60, open: 10, high: 12, low: 9, close: 11 },
       { time: 120, open: 12, high: 14, low: 11, close: 13 },
     ]);
+  });
+});
+
+describe("chart lines", () => {
+  it("never draws a stop at or over the price", () => {
+    expect(titles({ price: 100, stop: 101, resting: [100] })).toEqual([]);
+    expect(titles({ price: null, stop: 90, resting: [90] })).toEqual([]);
+    expect(titles({ price: 100, stop: 90 })).toEqual(["Stop"]);
+    expect(titles({ price: 100, stop: 90, estimated: true })).toEqual(["Estimated stop"]);
+  });
+
+  it("shows the stop resting on Coinbase, once", () => {
+    expect(titles({ price: 100, stop: 90, resting: [90] })).toEqual(["Your stop"]);
+    expect(titles({ price: 100, stop: 90, resting: [85] })).toEqual(["Your stop", "Stop"]);
+  });
+
+  it("names a level once when two readings are the same price", () => {
+    expect(titles({ price: 100, trim: 110, resistance: 110, supportLow: 92, supportHigh: 95, paid: 80 }))
+      .toEqual(["Trim target", "Support", "", "Avg entry"]);
+  });
+
+  it("keeps nearby levels on screen and lets far ones fall off", () => {
+    const lines = chartLines({ price: 100, stop: 92, trim: 190, paid: 40 });
+    expect(reachLevels({ minValue: 98, maxValue: 103 }, lines, 100)).toEqual({ minValue: 92, maxValue: 103 });
+  });
+
+  it("gives a cheap coin enough decimals", () => {
+    expect(priceFormat(65000).precision).toBe(2);
+    expect(priceFormat(0.025).precision).toBe(6);
+    expect(priceFormat(0.0000012).precision).toBe(10);
+  });
+});
+
+describe("LiveStopStructureChart", () => {
+  it("asks for the chosen coin and says when there is no history", async () => {
+    fetchMarketCandles.mockRejectedValue(new Error("down"));
+    render(<LiveStopStructureChart holding={{ symbol: "abc" }} facts={{ price: 100 }} stop={90} />);
+    expect(await screen.findByText("Price history is unavailable right now.")).toBeTruthy();
+    expect(fetchMarketCandles).toHaveBeenCalledWith("ABC-USD", "1h", expect.anything());
+    expect(screen.getByRole("button", { name: "1H" }).getAttribute("aria-pressed")).toBe("true");
   });
 });

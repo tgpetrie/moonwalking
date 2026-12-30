@@ -4,6 +4,7 @@ import { fetchPortfolioChart } from "./portfolioApi.js";
 import { relativeStrengthContext } from "./portfolioDeepDive.js";
 import { money, percent, unitPrice } from "./portfolioFormat.js";
 import { hasOwnLevels, positionWithPlan } from "./positionLevels.js";
+import { isStablecoin } from "./portfolioRisk.js";
 import { levelPrice, orderAction, postureFacts, resolvePosture } from "./postureResolver.js";
 import { noPairText, stopFor } from "./stopGuard.js";
 import LiveStopStructureChart from "./LiveStopStructureChart.jsx";
@@ -43,8 +44,6 @@ export default function PositionPlaybook({ position, plan }) {
   const guard = stopFor(holding);
   const { shown: stop, estimated } = guard;
   const gap = facts.priceTrusted && stop > 0 ? (facts.price / stop - 1) * 100 : null;
-  const restingOrder = (position.open_orders || position.briefEntry?.open_orders || [])
-    .find((order) => String(order.side || "").toUpperCase() === "SELL" && !order.stranded);
   const strip = [
     ["Price", unitPrice(facts.price)],
     [estimated ? "Estimated stop" : "Stop", guard.state === "passed" && stop === null ? noPairText(guard) : unitPrice(stop)],
@@ -73,22 +72,8 @@ export default function PositionPlaybook({ position, plan }) {
         ) : null}
       </div>
       <dl className="position-playbook__levels">{strip.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
-      <LiveStopStructureChart
-        symbol={position.symbol}
-        levels={holding.risk_levels || {}}
-        livePrice={facts.price}
-        entryPrice={facts.entry}
-        stopTrigger={stop}
-        stopLimit={guard.pair?.limit ?? entry?.stop_limit}
-        supportLow={facts.supportLow}
-        supportHigh={facts.supportHigh}
-        deepFloor={entry?.deep_structure_floor}
-        trim={facts.trim}
-        resistance={facts.resistance}
-        hourlyAtr={facts.atr}
-        dollarsAtRisk={read.dollarAtRisk}
-        restingOrder={restingOrder}
-      />
+      {isStablecoin(position.symbol) ? null
+        : <LiveStopStructureChart holding={holding} facts={facts} stop={stop} estimated={estimated} />}
       <LevelPlaybook holding={holding} owner={position.owner} />
       {entry?.v2_ratchet_stop != null && !entry.deep_structure_floor ? (
         <details>

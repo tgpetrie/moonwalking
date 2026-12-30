@@ -1,7 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CandlestickSeries, ColorType, LineStyle, createChart } from "lightweight-charts";
+import { orderProtection } from "./orderProtection.js";
 import { fetchMarketCandles } from "./portfolioApi.js";
 import "../styles/live-stop-structure-chart.css";
+
+// Candles for one coin with the levels the coin window names, drawn where the
+// price can be compared with them. The numbers themselves stay in the window.
 
 export const CHART_TIMEFRAMES = [
   { key: "15m", label: "15m" },
@@ -10,10 +14,9 @@ export const CHART_TIMEFRAMES = [
   { key: "1d", label: "1D" },
 ];
 
-const MINT = "#5fdbad";
-const GOLD = "#ffbc66";
-const PURPLE = "#c084fc";
-const MUTED = "#aab2bd";
+// A level further from the price than this would flatten the candles.
+const REACH = 0.2;
+const REFRESH_MS = 30_000;
 
 const number = (value) => {
   if (value === null || value === undefined || value === "") return null;
@@ -53,211 +56,190 @@ export function normalizeCandlePayload(payload) {
   return [...unique.values()].sort((a, b) => a.time - b.time);
 }
 
-const money = (value) => {
-  const parsed = number(value);
-  if (parsed === null) return "—";
-  return `$${parsed.toLocaleString("en-US", { maximumSignificantDigits: 8 })}`;
-};
+const same = (a, b) => Math.abs(a / b - 1) < 1e-9;
 
-const pctFromSpot = (spot, level) => spot > 0 && level > 0 ? `${Math.abs((level / spot - 1) * 100).toFixed(2)}% from spot` : null;
-
-function levelLine(series, lines, key, price, options) {
-  const value = number(price);
-  if (!(value > 0)) {
-    if (lines.current[key]) {
-      series.removePriceLine(lines.current[key]);
-      delete lines.current[key];
-    }
-    return;
-  }
-  const next = { price: value, ...options };
-  if (!lines.current[key]) lines.current[key] = series.createPriceLine(next);
-  else lines.current[key].applyOptions(next);
+/**
+ * The levels worth a line, in the coin window's own words. A sell stop at or
+ * over the price cannot be placed and holds nothing, so it is never drawn.
+ */
+export function chartLines({ price, resting = [], stop, estimated, trim, resistance, supportLow, supportHigh, paid }) {
+  const under = (level) => price > 0 && level > 0 && level < price;
+  const lines = [];
+  const add = (key, level, title, tone) => {
+    if (number(level) > 0) lines.push({ key, price: Number(level), title, tone });
+  };
+  resting.filter(under).forEach((level, index) => add(`resting-${index}`, level, "Your stop", "resting"));
+  if (under(stop) && !resting.some((level) => same(level, stop))) add("stop", stop, estimated ? "Estimated stop" : "Stop", "stop");
+  add("trim", trim, "Trim target", "trim");
+  if (!(number(trim) > 0 && number(resistance) > 0 && same(resistance, trim))) add("resistance", resistance, "Resistance", "resistance");
+  add("support-high", supportHigh, "Support", "support");
+  if (!(number(supportHigh) > 0 && number(supportLow) > 0 && same(supportLow, supportHigh))) add("support-low", supportLow, "", "support");
+  add("paid", paid, "Avg entry", "paid");
+  return lines;
 }
 
-function lineLabel({ label, price, spot, atr, detail }) {
-  const parts = [label, money(price), pctFromSpot(spot, price)];
-  if (atr > 0 && price > 0 && spot > 0) parts.push(`${Math.abs(spot - price) / atr < 10 ? (Math.abs(spot - price) / atr).toFixed(1) : "10+"}x ATR`);
-  if (detail) parts.push(detail);
-  return parts.filter(Boolean).join(" · ");
+/** Stretch the price scale to hold the nearby levels, so a stop is never off screen. */
+export function reachLevels(range, lines, price) {
+  const near = lines
+    .filter((line) => line.tone !== "paid" && price > 0 && Math.abs(line.price / price - 1) <= REACH)
+    .map((line) => line.price);
+  if (!range || !near.length) return range;
+  return { minValue: Math.min(range.minValue, ...near), maxValue: Math.max(range.maxValue, ...near) };
 }
 
-export default function LiveStopStructureChart({
-  symbol,
-  levels = {},
-  livePrice = null,
-  entryPrice = null,
-  stopTrigger = null,
-  stopLimit = null,
-  supportLow = null,
-  supportHigh = null,
-  deepFloor = null,
-  trim = null,
-  resistance = null,
-  hourlyAtr = null,
-  dollarsKeep = null,
-  dollarsAtRisk = null,
-  restingOrder = null,
-  compact = false,
-}) {
+/** Enough decimals to tell one level from another, down to the cheapest coins. */
+export function priceFormat(price) {
+  const precision = price > 0 ? Math.min(10, Math.max(2, 4 - Math.floor(Math.log10(price)))) : 2;
+  return { type: "price", precision, minMove: Number((10 ** -precision).toFixed(precision)) };
+}
+
+// The board's own colors (styles/design-tokens.css): mint is price, amber up, violet down.
+const token = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+const palette = () => ({
+  price: token("--color-mint", "#10ae9b"),
+  up: token("--color-amber", "#ffb347"),
+  down: token("--color-violet", "#c084fc"),
+  ink: token("--color-ink", "#ece7df"),
+  muted: token("--white-58", "rgba(255,255,255,.58)"),
+});
+
+const lineStyle = (tone, colors) => ({
+  resting: { color: colors.ink, lineWidth: 2, lineStyle: LineStyle.Solid },
+  stop: { color: colors.down, lineWidth: 2, lineStyle: LineStyle.Dashed },
+  trim: { color: colors.up, lineWidth: 1, lineStyle: LineStyle.Dashed },
+  resistance: { color: colors.up, lineWidth: 1, lineStyle: LineStyle.Dotted },
+  support: { color: colors.price, lineWidth: 1, lineStyle: LineStyle.Dotted },
+  paid: { color: colors.muted, lineWidth: 1, lineStyle: LineStyle.SparseDotted },
+}[tone]);
+
+export default function LiveStopStructureChart({ holding, facts, stop = null, estimated = false }) {
   const [timeframe, setTimeframe] = useState("1h");
-  const [bars, setBars] = useState([]);
-  const [state, setState] = useState({ loading: true, error: null });
+  const [candles, setCandles] = useState({ timeframe: null, bars: [], failed: false });
   const containerRef = useRef(null);
   const chartRef = useRef(null);
   const seriesRef = useRef(null);
-  const lines = useRef({});
-  const lastBar = useRef(null);
-  const zoneRef = useRef(null);
-  const resistanceBandRef = useRef(null);
+  const linesRef = useRef([]);
+  const priceRef = useRef(null);
+  const drawnRef = useRef([]);
+  const fittedRef = useRef(null);
+  const lastBarRef = useRef(null);
 
-  const product = useMemo(() => {
-    const raw = String(levels.product_id || symbol || "").toUpperCase();
-    return raw.includes("-") ? raw : `${raw}-USD`;
-  }, [levels.product_id, symbol]);
-  const spot = number(livePrice) ?? number(levels.price) ?? null;
-  const stop = number(stopTrigger) ?? number(levels.stop) ?? null;
-  const limit = number(stopLimit) ?? number(levels.stop_limit) ?? null;
-  const support = number(supportLow) ?? number(levels.support_low);
-  const supportTop = number(supportHigh) ?? number(levels.support_high);
-  const floor = number(deepFloor) ?? number(levels.deep_structure_floor);
-  const firstTrim = number(trim) ?? number(levels.trim);
-  const top = number(resistance) ?? number(levels.resistance) ?? firstTrim;
-  const atr = number(hourlyAtr) ?? number(levels.hourly_atr) ?? number(levels.atr);
+  const symbol = String(holding?.symbol || "").toUpperCase();
+  const price = number(facts?.price);
+  const lines = chartLines({
+    price,
+    resting: orderProtection(holding, { price }).stops.map((order) => order.stop_price),
+    stop: number(stop),
+    estimated,
+    trim: facts?.trim,
+    resistance: facts?.resistance,
+    supportLow: facts?.supportLow,
+    supportHigh: facts?.supportHigh,
+    paid: facts?.entry,
+  });
+  linesRef.current = lines;
+  priceRef.current = price;
+  const lineKey = lines.map((line) => `${line.key}:${line.price}`).join("|");
+  const current = candles.timeframe === timeframe;
+  const bars = current ? candles.bars : null;
+  const failed = current && candles.failed;
 
   useEffect(() => {
-    if (!product || product === "-USD") return undefined;
+    if (!symbol) return undefined;
     const controller = new AbortController();
-    let active = true;
     const load = async () => {
-      setState((current) => ({ ...current, loading: true, error: null }));
       try {
-        const payload = await fetchMarketCandles(product, timeframe, { signal: controller.signal });
-        if (!active) return;
-        const next = normalizeCandlePayload(payload);
-        setBars(next);
-        setState({ loading: false, error: next.length ? null : "No candle data returned." });
-      } catch (error) {
-        if (!active || error?.name === "AbortError") return;
-        setState({ loading: false, error: error.message || "Candles are unavailable." });
+        const next = normalizeCandlePayload(await fetchMarketCandles(`${symbol}-USD`, timeframe, { signal: controller.signal }));
+        if (!controller.signal.aborted) setCandles({ timeframe, bars: next, failed: !next.length });
+      } catch {
+        // A failed refresh keeps the candles already on screen.
+        if (!controller.signal.aborted) {
+          setCandles((held) => (held.timeframe === timeframe && held.bars.length ? held : { timeframe, bars: [], failed: true }));
+        }
       }
     };
     load();
-    const timer = window.setInterval(load, 30000);
-    return () => { active = false; controller.abort(); window.clearInterval(timer); };
-  }, [product, timeframe]);
+    const timer = window.setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [symbol, timeframe]);
 
   useEffect(() => {
-    // Lightweight Charts needs browser canvas/media-query primitives. The
-    // surrounding UI remains testable in jsdom and still shows the level
-    // legend when those primitives are unavailable.
-    if (!containerRef.current || chartRef.current || typeof ResizeObserver === "undefined" || typeof window.matchMedia !== "function") return undefined;
+    // The library draws on a canvas and watches its size; a test page has neither.
+    if (!containerRef.current || typeof ResizeObserver === "undefined" || typeof window.matchMedia !== "function") return undefined;
+    const colors = palette();
+    const grid = { color: "rgba(255,255,255,.05)" };
     const chart = createChart(containerRef.current, {
-      autoSize: false,
-      width: containerRef.current.clientWidth || 640,
-      height: compact ? 260 : 360,
-      attributionLogo: true,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: MUTED },
-      grid: { vertLines: { color: "rgba(255,255,255,.05)" }, horzLines: { color: "rgba(255,255,255,.05)" } },
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: colors.muted, attributionLogo: true },
+      grid: { vertLines: grid, horzLines: grid },
       rightPriceScale: { borderColor: "rgba(255,255,255,.14)" },
       timeScale: { borderColor: "rgba(255,255,255,.14)", timeVisible: true, secondsVisible: false },
     });
-    const series = chart.addSeries(CandlestickSeries, {
-      upColor: MINT, downColor: PURPLE, borderUpColor: MINT, borderDownColor: PURPLE,
-      wickUpColor: MINT, wickDownColor: PURPLE,
+    seriesRef.current = chart.addSeries(CandlestickSeries, {
+      upColor: colors.up, downColor: colors.down, borderUpColor: colors.up, borderDownColor: colors.down,
+      wickUpColor: colors.up, wickDownColor: colors.down, priceLineColor: colors.price,
+      autoscaleInfoProvider: (original) => {
+        const info = original();
+        return info && { ...info, priceRange: reachLevels(info.priceRange, linesRef.current, priceRef.current) };
+      },
     });
     chartRef.current = chart;
-    seriesRef.current = series;
-    const resize = new ResizeObserver(() => {
-      if (containerRef.current) chart.applyOptions({ width: containerRef.current.clientWidth, height: compact ? 260 : 360 });
-    });
-    resize.observe(containerRef.current);
     return () => {
-      resize.disconnect();
-      Object.values(lines.current).forEach(() => {});
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
+      drawnRef.current = [];
+      fittedRef.current = null;
     };
-  }, [compact]);
+  }, []);
 
   useEffect(() => {
     const series = seriesRef.current;
-    if (!series || !bars.length) return;
-    series.setData(bars);
-    lastBar.current = bars.at(-1);
-    chartRef.current?.timeScale().fitContent();
-  }, [bars]);
+    if (!series) return;
+    series.setData(bars || []);
+    lastBarRef.current = bars?.at(-1) ?? null;
+    if (!bars?.length) return;
+    series.applyOptions({ priceFormat: priceFormat(bars.at(-1).close) });
+    // Fit once per candle size: a refresh must not undo the user's own zoom.
+    if (fittedRef.current !== timeframe) {
+      chartRef.current?.timeScale().fitContent();
+      fittedRef.current = timeframe;
+    }
+  }, [bars, timeframe]);
 
-  // Keep the last candle live without remounting the chart or recomputing levels.
+  // Keep the last candle live between refreshes.
   useEffect(() => {
     const series = seriesRef.current;
-    const current = lastBar.current;
-    if (!series || !current || !(spot > 0)) return;
-    const next = { ...current, close: spot, high: Math.max(current.high, spot), low: Math.min(current.low, spot) };
-    lastBar.current = next;
+    const last = lastBarRef.current;
+    if (!series || !last || !(price > 0) || !facts?.priceTrusted) return;
+    const next = { ...last, close: price, high: Math.max(last.high, price), low: Math.min(last.low, price) };
+    lastBarRef.current = next;
     series.update(next);
-  }, [spot]);
+  }, [price, facts?.priceTrusted, bars]);
 
   useEffect(() => {
     const series = seriesRef.current;
     if (!series) return;
-    const labels = lines;
-    levelLine(series, labels, "trim", firstTrim, { color: GOLD, lineWidth: 2, axisLabelVisible: true, title: lineLabel({ label: "First trim / resistance", price: firstTrim, spot, atr }) });
-    levelLine(series, labels, "spot", spot, { color: MINT, lineWidth: 2, axisLabelVisible: true, title: "Live spot" });
-    levelLine(series, labels, "entry", entryPrice, { color: MUTED, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "Coinbase average cost / entry" });
-    levelLine(series, labels, "stop", stop, { color: PURPLE, lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: lineLabel({ label: "Protect stop trigger", price: stop, spot, atr, detail: dollarsAtRisk != null ? `${money(dollarsAtRisk)} at risk` : null }) });
-    levelLine(series, labels, "limit", limit, { color: PURPLE, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: lineLabel({ label: "Stop-limit cushion", price: limit, spot, atr, detail: dollarsKeep != null ? `${money(dollarsKeep)} kept` : null }) });
-    levelLine(series, labels, "support", support, { color: MINT, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: "Dip / add support" });
-    levelLine(series, labels, "supportTop", supportTop, { color: MINT, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: "Support zone" });
-    levelLine(series, labels, "floor", floor, { color: PURPLE, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "Deep structure floor" });
-  }, [firstTrim, spot, entryPrice, stop, limit, support, supportTop, floor, atr, dollarsAtRisk, dollarsKeep]);
+    const colors = palette();
+    drawnRef.current.forEach((line) => series.removePriceLine(line));
+    drawnRef.current = linesRef.current.map(({ price: level, title, tone }) => series.createPriceLine({
+      price: level, title, axisLabelVisible: Boolean(title), ...lineStyle(tone, colors),
+    }));
+  }, [lineKey]);
 
-  useEffect(() => {
-    const series = seriesRef.current;
-    if (!series) return;
-    const setBand = (element, low, high, label) => {
-      const y1 = series.priceToCoordinate(low);
-      const y2 = series.priceToCoordinate(high);
-      if (!element || y1 === null || y2 === null || !(high > 0) || !(low > 0)) return;
-      element.style.display = "block";
-      element.style.top = `${Math.min(y1, y2)}px`;
-      element.style.height = `${Math.max(2, Math.abs(y2 - y1))}px`;
-      element.textContent = label;
-    };
-    setBand(zoneRef.current, support, supportTop, "Dip / add support");
-    const band = atr > 0 && top > 0 ? Math.max(top - atr * 0.25, 0) : null;
-    setBand(resistanceBandRef.current, band, top, "Recent swing-high rejection · resistance");
-  }, [support, supportTop, top, atr, bars]);
-
-  const warning = stop && spot && atr && spot - stop < atr ? "Stop is inside 1× hourly ATR normal noise." : null;
   return (
-    <section className={`mw-live-stop-chart${compact ? " is-compact" : ""}`} aria-label={`${symbol} live structure, resistance and stop-limit chart`}>
-      <header className="mw-live-stop-chart__header">
-        <div><p className="mw-eyebrow">Live structure &amp; protection</p><h3>{product} · {timeframe.toUpperCase()} candles</h3></div>
-        {restingOrder ? <span className="mw-live-stop-chart__badge is-resting">Resting on Coinbase</span> : <span className="mw-live-stop-chart__badge">Proposed levels</span>}
-      </header>
-      <div className="mw-live-stop-chart__controls" role="group" aria-label="Candle timeframe">
-        {CHART_TIMEFRAMES.map(({ key, label }) => <button key={key} type="button" className={key === timeframe ? "is-selected" : ""} aria-pressed={key === timeframe} onClick={() => setTimeframe(key)}>{label}</button>)}
+    <section className="mw-live-stop-chart" aria-label={`${symbol} price chart with its levels`}>
+      <div className="mw-live-stop-chart__times" role="group" aria-label="Candle size">
+        {CHART_TIMEFRAMES.map(({ key, label }) => (
+          <button key={key} type="button" aria-pressed={key === timeframe} onClick={() => setTimeframe(key)}>{label}</button>
+        ))}
       </div>
-      <div className="mw-live-stop-chart__canvas-wrap">
-        <div ref={containerRef} className="mw-live-stop-chart__canvas" data-testid="live-stop-chart-canvas" />
-        <div ref={resistanceBandRef} className="mw-live-stop-chart__band is-resistance" />
-        <div ref={zoneRef} className="mw-live-stop-chart__band is-support" />
-      </div>
-      {state.loading ? <p className="mw-live-stop-chart__status" role="status">Loading live {timeframe} candles…</p> : null}
-      {state.error ? <p className="mw-live-stop-chart__status" role="status">{state.error}</p> : null}
-      <div className="mw-live-stop-chart__legend" aria-label="Chart level legend">
-        <span className="is-mint">Spot {money(spot)}</span>
-        <span className="is-gold">Trim / resistance {money(firstTrim || top)}</span>
-        <span className="is-purple">Stop {money(stop)} · limit {money(limit)}</span>
-        <span>Support {money(support)} · floor {money(floor)}</span>
-      </div>
-      {warning ? <p className="mw-live-stop-chart__warning" role="alert">{warning}</p> : null}
-      <p className="mw-live-stop-chart__metrics">
-        {stop && spot ? `${pctFromSpot(spot, stop) || ""}${atr > 0 ? ` · ${(Math.abs(spot - stop) / atr).toFixed(1)}× hourly ATR` : ""}` : "Stop distance unavailable"}
-        {dollarsKeep != null ? ` · ${money(dollarsKeep)} you keep` : ""}{dollarsAtRisk != null ? ` · ${money(dollarsAtRisk)} at risk` : ""}
-      </p>
+      <div ref={containerRef} className="mw-live-stop-chart__canvas" data-testid="live-stop-chart-canvas" />
+      {!bars?.length ? (
+        <p className="mw-live-stop-chart__status" role="status">
+          {failed ? "Price history is unavailable right now." : "Loading price history…"}
+        </p>
+      ) : null}
     </section>
   );
 }

@@ -26,6 +26,7 @@ class Session:
 def test_market_candles_route_uses_advanced_trade_granularity(monkeypatch):
     session = Session()
     monkeypatch.setattr(backend_app, "_coinbase_http", lambda: session)
+    monkeypatch.setattr(backend_app, "_MARKET_CANDLE_CACHE", {})
     monkeypatch.setattr(backend_app.time, "time", lambda: 1700007200)
 
     with backend_app.app.test_request_context("/api/market/candles/BTC-USD?timeframe=4h&limit=200"):
@@ -39,6 +40,16 @@ def test_market_candles_route_uses_advanced_trade_granularity(monkeypatch):
         "start": str(1700007200 - 14400 * 200),
         "end": "1700007200",
     }
+
+
+def test_repeated_asks_reach_coinbase_once(monkeypatch):
+    session = Session()
+    monkeypatch.setattr(backend_app, "_coinbase_http", lambda: session)
+    monkeypatch.setattr(backend_app, "_MARKET_CANDLE_CACHE", {})
+    for _ in range(3):
+        with backend_app.app.test_request_context("/api/market/candles/ETH-USD?timeframe=1h"):
+            assert backend_app.get_market_candles("ETH-USD").get_json()["candles"]
+    assert len(session.calls) == 1
 
 
 def test_market_candles_route_rejects_non_usd_products():

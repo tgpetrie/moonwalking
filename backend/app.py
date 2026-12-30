@@ -5155,6 +5155,12 @@ _MARKET_CANDLE_GRANULARITIES = {
 }
 
 
+# Every open coin window asks twice a minute, and the address is public: answer
+# repeats from memory so they cannot use up the server's own Coinbase allowance.
+_MARKET_CANDLE_CACHE: dict = {}
+_MARKET_CANDLE_CACHE_S = 20
+
+
 @app.route("/api/market/candles/<product_id>")
 def get_market_candles(product_id):
     product = str(product_id or "").strip().upper()
@@ -5169,6 +5175,11 @@ def get_market_candles(product_id):
         limit = max(24, min(int(request.args.get("limit", 180)), 350))
     except (TypeError, ValueError):
         limit = 180
+
+    key = (product, granularity, limit)
+    cached = _MARKET_CANDLE_CACHE.get(key)
+    if cached and time.monotonic() - cached[0] < _MARKET_CANDLE_CACHE_S:
+        return jsonify(cached[1])
 
     url = (
         "https://api.coinbase.com/api/v3/brokerage/market/products/"
@@ -5195,12 +5206,16 @@ def get_market_candles(product_id):
     candles = payload.get("candles") if isinstance(payload, dict) else payload
     if not isinstance(candles, list):
         candles = []
-    return jsonify({
+    body = {
         "product_id": product,
         "timeframe": requested if requested in _MARKET_CANDLE_GRANULARITIES else "1h",
         "granularity_seconds": seconds,
         "candles": candles,
-    })
+    }
+    if len(_MARKET_CANDLE_CACHE) >= 200:
+        _MARKET_CANDLE_CACHE.clear()
+    _MARKET_CANDLE_CACHE[key] = (time.monotonic(), body)
+    return jsonify(body)
 
 
 _BACKFILL_1H_LOCK = threading.Lock()
