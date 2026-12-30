@@ -769,7 +769,13 @@ def holding_order_context(holding, snapshot):
             [
                 {
                     k: order.get(k)
-                    for k in ("stop_price", "covered_pct_of_holding", "stop_triggered")
+                    for k in (
+                        "stop_price",
+                        "limit_price",
+                        "order_type",
+                        "covered_pct_of_holding",
+                        "stop_triggered",
+                    )
                 }
                 for order in holding.get("open_orders") or []
                 if order.get("protects_downside") or order.get("stop_triggered")
@@ -778,6 +784,7 @@ def holding_order_context(holding, snapshot):
             else []
         ),
         "orders_as_of": snapshot.get("updated_at"),
+        "fee_rate": snapshot.get("fee_rate") if live else None,
     }
 
 

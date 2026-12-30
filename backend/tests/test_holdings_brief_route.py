@@ -51,6 +51,15 @@ def _sign_in(monkeypatch, *, owner):
     monkeypatch.setattr(portfolio_mode, "_is_portfolio_owner", lambda user_id: owner)
 
 
+def test_past_alerts_are_the_owners_only(api, monkeypatch):
+    assert api.get("/api/holdings-brief/alerts").status_code == 401
+    _sign_in(monkeypatch, owner=False)
+    assert api.get("/api/holdings-brief/alerts").status_code == 403
+    _sign_in(monkeypatch, owner=True)
+    payload = api.get("/api/holdings-brief/alerts?days=99").get_json()
+    assert payload["alerts"] == [] and payload["days"] == 14
+
+
 def test_guest_gets_401(api):
     assert api.get("/api/holdings-brief").status_code == 401
     assert api.post("/api/holdings-brief/test", json={}).status_code == 401

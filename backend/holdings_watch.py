@@ -36,7 +36,8 @@ Not spammy: one alert per coin and event, then a cooldown (30 minutes by
 default). Inside the cooldown a second message goes out only if the event got
 materially worse (severity up 50%: deeper below the stop, a bigger move, more
 volume, much closer to the stop). Urgent alerts bypass the daily cap for minor
-ones but have their own hourly ceiling as a safety net.
+ones but have their own hourly ceiling as a safety net. Minor sharp rises and
+sharp drops each have a daily limit of their own, apart from the rest.
 
 The stop and trim levels are BHABIT's sell-level formula; they are not proven
 to predict anything. Alerts are messages only: nothing here places, prepares or
@@ -111,6 +112,18 @@ def cooldown_seconds() -> int:
 
 def max_minor_per_day() -> int:
     return hb.env_int("MW_WATCH_MAX_MINOR_PER_DAY", 10, 0, 200)
+
+
+# Each sharp move has a daily limit of its own: sharing one with the other minor
+# messages, they nearly always came after it was used up.
+MOVE_LIMITS = {
+    "sharp_rise": "MW_WATCH_MAX_RISE_PER_DAY",
+    "sharp_drop": "MW_WATCH_MAX_DROP_PER_DAY",
+}
+
+
+def max_move_per_day(kind: str) -> int:
+    return hb.env_int(MOVE_LIMITS[kind], 8, 0, 200)
 
 
 def max_urgent_per_hour() -> int:
@@ -598,17 +611,31 @@ def flush(store, sender):
     return True
 
 
-def at_cap(store, urgent, now):
+def at_cap(store, urgent, now, kind=None):
+    """Whether the limit this message falls under is used up."""
     since = hb.cap_since(now - (3600 if urgent else 86400))
+    # Urgent messages share one ceiling. Of the rest, each sharp move has its
+    # own limit and everything else shares one.
+    own = kind if not urgent and kind in MOVE_LIMITS else None
+    without = () if urgent or own else tuple(MOVE_LIMITS)
 
     def count(rows):
         return sum(
             1
             for e, t, d, *_ in rows
-            if t >= since and e["urgent"] == urgent and d in ("sent", "queued")
+            if t >= since
+            and e["urgent"] == urgent
+            and d in ("sent", "queued")
+            and (own is None or e["kind"] == own)
+            and e["kind"] not in without
         )
 
-    saved = optional("cap read", lambda: store.alerts_sent_since(since, urgent=urgent))
+    saved = optional(
+        "cap read",
+        lambda: store.alerts_sent_since(
+            since, urgent=urgent, kind=own, without=without
+        ),
+    )
     used = (
         count(store.recent_dispatches)
         if saved is None
@@ -616,7 +643,8 @@ def at_cap(store, urgent, now):
     )
     if urgent:
         used += optional("external cap", lambda: context.external_urgent(store, now), 0)
-    return used >= (max_urgent_per_hour() if urgent else max_minor_per_day())
+        return used >= max_urgent_per_hour()
+    return used >= (max_move_per_day(own) if own else max_minor_per_day())
 
 
 def deliver(events, *, store, sender, now, market=None):
@@ -707,7 +735,7 @@ def deliver(events, *, store, sender, now, market=None):
                 event.get("deep_structure_floor")
                 and kind in ("near_stop", "stop_hit")
                 and event.get("breach") != "deeper"  # a slide can send many
-            ) and at_cap(store, event["urgent"], now):
+            ) and at_cap(store, event["urgent"], now, kind):
                 delivery = (
                     "skipped:urgent_hourly_cap"
                     if event["urgent"]

@@ -4,8 +4,10 @@ import { fetchPortfolioChart } from "./portfolioApi.js";
 import { relativeStrengthContext } from "./portfolioDeepDive.js";
 import { money, percent, unitPrice } from "./portfolioFormat.js";
 import { hasOwnLevels, positionWithPlan } from "./positionLevels.js";
+import { isStablecoin } from "./portfolioRisk.js";
 import { levelPrice, orderAction, postureFacts, resolvePosture } from "./postureResolver.js";
 import { noPairText, stopFor } from "./stopGuard.js";
+import LiveStopStructureChart from "./LiveStopStructureChart.jsx";
 import "../styles/position-playbook.css";
 
 function BenchmarkCompare({ symbol }) {
@@ -70,6 +72,8 @@ export default function PositionPlaybook({ position, plan }) {
         ) : null}
       </div>
       <dl className="position-playbook__levels">{strip.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+      {isStablecoin(position.symbol) ? null
+        : <LiveStopStructureChart holding={holding} facts={facts} stop={stop} estimated={estimated} />}
       <LevelPlaybook holding={holding} owner={position.owner} />
       {entry?.v2_ratchet_stop != null && !entry.deep_structure_floor ? (
         <details>

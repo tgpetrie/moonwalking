@@ -5143,6 +5143,86 @@ def _fetch_coinbase_candles(product_id, granularity=60, count=70):
         return None
 
 
+# The Advanced Trade market candle endpoint uses named granularities and a
+# different response shape from the legacy Exchange candles helper above. Keep
+# this small proxy public and read-only so the frontend never needs Coinbase
+# credentials or a cross-origin request.
+_MARKET_CANDLE_GRANULARITIES = {
+    "15m": ("FIFTEEN_MINUTE", 900),
+    "1h": ("ONE_HOUR", 3600),
+    "4h": ("FOUR_HOUR", 14400),
+    "1d": ("ONE_DAY", 86400),
+}
+
+
+# Every open coin window asks twice a minute, and the address is public: answer
+# repeats from memory so they cannot use up the server's own Coinbase allowance.
+_MARKET_CANDLE_CACHE: dict = {}
+_MARKET_CANDLE_CACHE_S = 20
+
+
+@app.route("/api/market/candles/<product_id>")
+def get_market_candles(product_id):
+    product = str(product_id or "").strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{1,15}-USD", product):
+        return jsonify({"error": "A valid USD product is required"}), 400
+
+    requested = str(request.args.get("timeframe") or "1h").strip().lower()
+    granularity, seconds = _MARKET_CANDLE_GRANULARITIES.get(
+        requested, _MARKET_CANDLE_GRANULARITIES["1h"]
+    )
+    try:
+        limit = max(24, min(int(request.args.get("limit", 180)), 350))
+    except (TypeError, ValueError):
+        limit = 180
+
+    key = (product, granularity, limit)
+    cached = _MARKET_CANDLE_CACHE.get(key)
+    if cached and time.monotonic() - cached[0] < _MARKET_CANDLE_CACHE_S:
+        return jsonify(cached[1])
+
+    url = (
+        "https://api.coinbase.com/api/v3/brokerage/market/products/"
+        f"{product}/candles"
+    )
+    end = int(time.time())
+    try:
+        response = _coinbase_http().get(
+            url,
+            params={
+                "granularity": granularity,
+                "start": str(end - seconds * limit),
+                "end": str(end),
+            },
+            timeout=5,
+        )
+        if not response.ok:
+            return (
+                jsonify({"error": "Coinbase candles unavailable"}),
+                response.status_code,
+            )
+        payload = response.json()
+    except Exception:
+        logging.warning(
+            "[MarketCandles] Coinbase request failed for %s", product, exc_info=True
+        )
+        return jsonify({"error": "Coinbase candles unavailable"}), 503
+
+    candles = payload.get("candles") if isinstance(payload, dict) else payload
+    if not isinstance(candles, list):
+        candles = []
+    body = {
+        "product_id": product,
+        "timeframe": requested if requested in _MARKET_CANDLE_GRANULARITIES else "1h",
+        "granularity_seconds": seconds,
+        "candles": candles,
+    }
+    if len(_MARKET_CANDLE_CACHE) >= 200:
+        _MARKET_CANDLE_CACHE.clear()
+    _MARKET_CANDLE_CACHE[key] = (time.monotonic(), body)
+    return jsonify(body)
+
+
 _BACKFILL_1H_LOCK = threading.Lock()
 _BACKFILL_1H_STARTED = False
 
@@ -14258,6 +14338,28 @@ def get_clean_zone_springs():
     return response
 
 
+@app.get("/api/holdings-brief/alerts")
+def get_holdings_past_alerts():
+    """Past alerts on the owner's coins and where the price was an hour later."""
+    import holding_levels
+    import holdings_brief
+
+    _user, error = _holdings_brief_owner_or_error()
+    if error:
+        return error
+    days = min(max(request.args.get("days", 7, type=int), 1), 14)
+    now = time.time()
+    response = jsonify(
+        {
+            "days": days,
+            "server_now": int(now),
+            "alerts": holding_levels.past_alerts(holdings_brief.get_store(), now, days),
+        }
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.get("/api/holdings-brief")
 def get_holdings_brief():
     """Sell levels for the owner's holdings, recent changes and live alerts."""
@@ -14409,7 +14511,9 @@ def get_holdings_brief():
                 **telegram_sender.status(),
                 "max_minor_per_day": holdings_watch.max_minor_per_day(),
                 "minor_sent_last_24h": store.alerts_sent_since(
-                    now - 86_400, urgent=False
+                    now - 86_400,
+                    urgent=False,
+                    without=tuple(holdings_watch.MOVE_LIMITS),
                 ),
                 "urgent_sent_last_hour": store.alerts_sent_since(
                     now - 3600, urgent=True
@@ -14442,10 +14546,10 @@ def post_holdings_brief_test():
         return jsonify({"ok": False, "detail": "not_configured"}), 409
     store = holdings_brief.get_store()
     now = time.time()
-    if (
-        store.alerts_sent_since(now - 86_400, urgent=False)
-        >= holdings_watch.max_minor_per_day()
-    ):
+    used = store.alerts_sent_since(
+        now - 86_400, urgent=False, without=tuple(holdings_watch.MOVE_LIMITS)
+    )
+    if used >= holdings_watch.max_minor_per_day():
         return jsonify({"ok": False, "detail": "daily_cap"}), 429
     ok, detail = telegram_sender.send_test()
     store.record_alert(

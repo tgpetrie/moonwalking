@@ -26,6 +26,11 @@ WIDE_SHARE = Decimal("1.6")
 CLOSE_SHARE = Decimal("0.4")
 LADDER_STEPS = 40
 
+# As the page reads it (frontend/src/mvp/orderProtection.js): lot rounding leaves
+# crumbs, and 0.6% stands in until the account's own fee is known.
+FULL_COVER_PCT = 95
+DEFAULT_SELL_FEE = 0.006
+
 
 def limit_buffer(volume_24h_usd=None):
     """Share of the stop left for the fill. Unknown volume counts as liquid."""
@@ -47,6 +52,44 @@ def stop_limit(stop, volume_24h_usd=None, step=None):
         if snapped > 0:
             return float(snapped)
     return float(limit)
+
+
+def risk_to_stops(entry, spot, stop=None):
+    """What selling at each stop's limit leaves short of ``spot``, after fees.
+
+    The Portfolio page's own count: the part a resting Coinbase stop covers at
+    that order's limit, the rest at the limit under ``stop``. None when the size
+    is unknown, or an open part has no level to count to.
+    """
+    quantity = entry.get("quantity")
+    if quantity is None or not spot or spot <= 0:
+        return None
+    fee = entry.get("fee_rate")
+    fee = DEFAULT_SELL_FEE if fee is None else fee
+
+    def short(sale):
+        return max(0.0, spot - sale * (1 - fee))
+
+    risk = covered = 0.0
+    for order in entry.get("stop_orders") or []:
+        trigger = order.get("stop_price") or 0
+        if order.get("stop_triggered") or not 0 < trigger < spot:
+            continue
+        limit = order.get("limit_price") or 0
+        # A bracket's limit_price is its take-profit, so its trigger stands in.
+        if order.get("order_type") == "bracket" or limit <= 0:
+            limit = trigger
+        share = order.get("covered_pct_of_holding") or 0
+        risk += short(min(limit, trigger)) * quantity * share / 100
+        covered += share
+    if covered < FULL_COVER_PCT:
+        if not stop:
+            return None
+        limit = stop_limit(
+            stop, entry.get("volume_24h_usd"), entry.get("price_increment")
+        )
+        risk += short(limit) * quantity * (100 - covered) / 100
+    return risk
 
 
 def uses_dollar_cap(value, tier):

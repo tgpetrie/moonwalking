@@ -278,6 +278,81 @@ def sample(db, prices, now):
         )
 
 
+# What happened, worded like the Telegram headline (holdings_watch._headline)
+# minus the coin, from the only numbers the event store keeps.
+_ALERT_WORDS = {
+    "SHARP_RISE": "rose {size:.1f}% fast",
+    "SHARP_DROP": "fell {size:.1f}% fast",
+    "VOLUME_SPIKE": "traded {size:.1f}× the hour before",
+    # "Suggested": this is the app's level, not an order set on Coinbase.
+    "NEAR_STOP": "{stop_pct:.1f}% above its suggested stop",
+    "STOP_HIT": "at or below its suggested stop",
+    "TRIM_HIT": "reached its take-profit level",
+    "NEAR_TRIM": "close to its take-profit level",
+    "SUPPORT_BROKEN": "slipped below its support zone",
+    "SUPPORT_HELD": "reclaimed its support zone",
+    "PAIR_HALTED": "trading unavailable",
+}
+_FOLD_S = 3600
+
+
+def _alert_words(kind, size, stop_pct):
+    try:
+        return _ALERT_WORDS[kind].format(size=size, stop_pct=stop_pct)
+    except (KeyError, TypeError, ValueError):
+        return kind.replace("_", " ").lower()
+
+
+def past_alerts(store, now, days=7):
+    """Alerts on held coins, newest first, with the price an hour after each.
+
+    One coin's repeats of one alert within an hour are one line, counted, with
+    the price and the hour that followed taken from the first of them.
+    """
+    with closing(store._connect()) as db:
+        found = db.execute(
+            """SELECT a.symbol, a.event_type, a.created_at_ms, a.price_at_trigger,
+                      a.pct_to_stop, a.severity_metric, a.suppressed_reason, o.p_60m
+               FROM unified_alerts a
+               LEFT JOIN event_price_outcomes o
+                 ON o.alert_id = a.alert_id AND o.symbol = a.symbol
+               WHERE a.stream_type = 'HOLDING' AND a.is_shadow_only = 0
+                 AND a.event_type != 'DIP_DIGEST' AND a.created_at_ms >= ?
+               ORDER BY a.created_at_ms""",
+            (int((now - days * 86400) * 1000),),
+        ).fetchall()
+    lines, latest = [], {}
+    for row in found:
+        ts = row["created_at_ms"] // 1000
+        key = (row["symbol"], row["event_type"])
+        # Too small a position to message about: the page leaves these out unless asked.
+        small = row["suppressed_reason"] == "skipped:small_holding"
+        line = latest.get(key)
+        if line and ts - line["ts"] < _FOLD_S:
+            line["count"] += 1
+            line["small"] = line["small"] and small
+            continue
+        price, after = row["price_at_trigger"], row["p_60m"]
+        line = latest[key] = {
+            "ts": ts,
+            "symbol": row["symbol"],
+            "kind": row["event_type"].lower(),
+            "words": _alert_words(
+                row["event_type"], row["severity_metric"], row["pct_to_stop"]
+            ),
+            "count": 1,
+            "small": small,
+            "price": price,
+            "price_after": after,
+            "move_pct": (
+                round((after / price - 1) * 100, 2) if price and after else None
+            ),
+        }
+        lines.append(line)
+    lines.reverse()
+    return lines
+
+
 def compare(store, entries, prices, ratios, now, total, tape, history, sender):
     import holdings_watch as w
 

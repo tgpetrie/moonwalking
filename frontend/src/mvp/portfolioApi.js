@@ -37,6 +37,11 @@ export function fetchHoldingsBrief() {
   return jsonRequest("/api/holdings-brief");
 }
 
+// Past alerts on held coins with the price an hour after each (owner only).
+export function fetchPastAlerts(days = 7) {
+  return jsonRequest(`/api/holdings-brief/alerts?days=${days}`);
+}
+
 export async function sendHoldingsBriefTest() {
   const response = await fetch(apiUrl("/api/holdings-brief/test"), {
     method: "POST",
@@ -112,6 +117,19 @@ export function fetchPortfolioMarketContext() {
 export function fetchPortfolioChart(symbol, mode = "intraday") {
   const horizon = mode === "swing" ? "cycle" : "swing";
   return jsonRequest(`/api/chart-read/${encodeURIComponent(String(symbol || "").toUpperCase())}?horizon=${horizon}`);
+}
+
+export function fetchMarketCandles(productId, timeframe = "1h", { signal } = {}) {
+  const product = String(productId || "").toUpperCase();
+  return fetch(apiUrl(`/api/market/candles/${encodeURIComponent(product)}?timeframe=${encodeURIComponent(timeframe)}&limit=180`), {
+    signal,
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  }).then(async (response) => {
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new PortfolioApiError(payload?.error || "Market candles are unavailable.", response, payload);
+    return payload;
+  });
 }
 
 export function fetchCoinIntel(symbol) {

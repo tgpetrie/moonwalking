@@ -251,6 +251,7 @@ def entries_from_rows(
                 "orders_known": row.get("orders_known"),
                 "stop_orders": row.get("stop_orders") or [],
                 "orders_as_of": row.get("orders_as_of"),
+                "fee_rate": _number(row.get("fee_rate")),
                 "stop_limit": _number(stop.get("limit_price")) if available else None,
                 "stop_distance_pct": _pct_from(price, stop_trigger),
                 "first_trim": first_trim,
@@ -407,6 +408,11 @@ def carry_forward(
                     "orders_known": entry.get("orders_known"),
                     "stop_orders": entry.get("stop_orders") or [],
                     "orders_as_of": entry.get("orders_as_of"),
+                    "fee_rate": (
+                        prior.get("fee_rate")
+                        if entry.get("fee_rate") is None
+                        else entry["fee_rate"]
+                    ),
                     "on_watchlist": entry.get("on_watchlist"),
                 }
             )
@@ -485,24 +491,28 @@ def fmt_usd(value: float | None) -> str:
 
 
 def risk_text(entry, spot, stop):
-    qty = entry.get("quantity")
-    gap = spot - stop if spot > stop else spot
+    passed = spot <= stop
+    fresh = holding_defense.next_stop(entry, spot) if passed else None
+    # Counted as the Portfolio page counts it. A passed level holds nothing, so
+    # the open part counts to the new one under the price.
+    level = (fresh[0] if fresh else None) if passed else stop
+    dollars = holding_defense.risk_to_stops(entry, spot, level)
     risk = (
-        f"~{fmt_usd(gap * qty)} at risk"
-        if qty is not None
+        f"~{fmt_usd(dollars)} at risk after fees"
+        if dollars is not None
         else "position risk unavailable"
     )
-    if spot <= stop:
+    if passed:
         # Never print a passed level as a stop to place: Coinbase would refuse it.
         text = (
             f"Spot ${level_price(spot)} · Stop already breached (${level_price(stop)} passed)"
-            f" · remaining position exposed, {risk}"
+            " · remaining position exposed"
         )
-        fresh = holding_defense.next_stop(entry, spot)
         if fresh:
             text += "\nNew stop under spot ${} / limit ${}".format(
                 *map(level_price, fresh)
             )
+        text += f" · {risk}"
     else:
         text = f"Spot ${fmt_price(spot)} · Protect Stop ${fmt_price(stop)} ({(stop - spot) / spot:+.2%} · {risk})"
     if holding_defense.risk_capped(entry, spot):
@@ -817,14 +827,30 @@ class HoldingsBriefStore:
             conn.close()
         return dict(row) if row else None
 
-    def alerts_sent_since(self, since_ts: float, *, urgent: bool) -> int:
+    def alerts_sent_since(
+        self,
+        since_ts: float,
+        *,
+        urgent: bool,
+        kind: str | None = None,
+        without: tuple[str, ...] = (),
+    ) -> int:
+        """Messages delivered since then: of one ``kind`` if given, and never
+        of the kinds in ``without`` (those have limits of their own)."""
+        sql = (
+            "SELECT COUNT(*) FROM holdings_watch_alerts "
+            "WHERE delivered = 1 AND urgent = ? AND ts >= ?"
+        )
+        values: list[Any] = [1 if urgent else 0, int(since_ts)]
+        if kind:
+            sql += " AND kind = ?"
+            values.append(kind)
+        if without:
+            sql += f" AND kind NOT IN ({','.join('?' * len(without))})"
+            values.extend(without)
         conn = self._connect()
         try:
-            row = conn.execute(
-                "SELECT COUNT(*) FROM holdings_watch_alerts "
-                "WHERE delivered = 1 AND urgent = ? AND ts >= ?",
-                (1 if urgent else 0, int(since_ts)),
-            ).fetchone()
+            row = conn.execute(sql, values).fetchone()
         finally:
             conn.close()
         return int(row[0] if row else 0)
