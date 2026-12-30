@@ -828,22 +828,29 @@ class HoldingsBriefStore:
         return dict(row) if row else None
 
     def alerts_sent_since(
-        self, since_ts: float, *, urgent: bool, rises: bool | None = None
+        self,
+        since_ts: float,
+        *,
+        urgent: bool,
+        kind: str | None = None,
+        without: tuple[str, ...] = (),
     ) -> int:
-        """Messages delivered since then. ``rises`` narrows the count to sharp
-        rises (True) or to everything else (False): each has its own limit."""
-        only = {
-            None: "",
-            True: " AND kind = 'sharp_rise'",
-            False: " AND kind != 'sharp_rise'",
-        }[rises]
+        """Messages delivered since then: of one ``kind`` if given, and never
+        of the kinds in ``without`` (those have limits of their own)."""
+        sql = (
+            "SELECT COUNT(*) FROM holdings_watch_alerts "
+            "WHERE delivered = 1 AND urgent = ? AND ts >= ?"
+        )
+        values: list[Any] = [1 if urgent else 0, int(since_ts)]
+        if kind:
+            sql += " AND kind = ?"
+            values.append(kind)
+        if without:
+            sql += f" AND kind NOT IN ({','.join('?' * len(without))})"
+            values.extend(without)
         conn = self._connect()
         try:
-            row = conn.execute(
-                "SELECT COUNT(*) FROM holdings_watch_alerts "
-                "WHERE delivered = 1 AND urgent = ? AND ts >= ?" + only,
-                (1 if urgent else 0, int(since_ts)),
-            ).fetchone()
+            row = conn.execute(sql, values).fetchone()
         finally:
             conn.close()
         return int(row[0] if row else 0)

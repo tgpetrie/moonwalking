@@ -49,6 +49,7 @@ def _clean_env(monkeypatch):
         "MW_WATCH_COOLDOWN_SECONDS",
         "MW_WATCH_MAX_MINOR_PER_DAY",
         "MW_WATCH_MAX_RISE_PER_DAY",
+        "MW_WATCH_MAX_DROP_PER_DAY",
         "MW_WATCH_MAX_URGENT_PER_HOUR",
         "MW_WATCH_LARGE_USD",
         "MW_WATCH_MEDIUM_USD",
@@ -296,14 +297,40 @@ def test_minor_alerts_respect_daily_cap_but_urgent_do_not(store, monkeypatch):
     )
 
 
-def test_sharp_rises_have_a_daily_limit_of_their_own(tmp_path, monkeypatch):
+def _move(symbol, price):
+    """A mid-sized holding that went from 100 to ``price`` in five minutes."""
+    tape = hw.PriceTape()
+    tape.add(symbol, 0, 100.0)
+    tape.add(symbol, 300, price)
+    return hw.evaluate(
+        [_entry(symbol, qty=10, stop=80, trim=200)],
+        {symbol: price},
+        tape=tape,
+        now=300,
+        total_usd=50_000,
+    )
+
+
+@pytest.mark.parametrize(
+    "kind, price, opposite",
+    [("sharp_rise", 104.0, 96.0), ("sharp_drop", 96.0, 104.0)],
+)
+def test_each_sharp_move_has_a_daily_limit_of_its_own(
+    tmp_path, monkeypatch, kind, price, opposite
+):
     monkeypatch.setenv("MW_WATCH_MAX_MINOR_PER_DAY", "1")
-    monkeypatch.setenv("MW_WATCH_MAX_RISE_PER_DAY", "2")
+    monkeypatch.setenv(hw.MOVE_LIMITS[kind], "2")
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "0")  # tested on its own
     path = tmp_path / "watch.sqlite"
     sender = FakeSender()
 
     def send(store, events, now):
         return hw.deliver(events, store=store, sender=sender, now=now)[0]["delivery"]
+
+    def move(symbol):
+        events = _move(symbol, price)
+        assert _kinds(events) == [kind] and events[0]["urgent"] is False
+        return events
 
     def near_trim(symbol):
         return hw.evaluate(
@@ -314,45 +341,28 @@ def test_sharp_rises_have_a_daily_limit_of_their_own(tmp_path, monkeypatch):
             total_usd=50_000,
         )
 
-    def rise(symbol):
-        tape = hw.PriceTape()
-        tape.add(symbol, 0, 100.0)
-        tape.add(symbol, 300, 104.0)
-        events = hw.evaluate(
-            [_entry(symbol, trim=200)],
-            {symbol: 104.0},
-            tape=tape,
-            now=300,
-            total_usd=50_000,
-        )
-        assert _kinds(events) == ["sharp_rise"]
-        return events
-
     store = hb.HoldingsBriefStore(path)
-    assert send(store, rise("AAA"), 10) == "sent"
-    assert send(store, rise("BBB"), 20) == "sent"
-    # Two rises took nothing from the other messages' limit of one.
+    assert send(store, move("AAA"), 10) == "sent"
+    assert send(store, move("BBB"), 20) == "sent"
+    # Two moves took nothing from the other messages' limit of one.
     assert send(store, near_trim("CCC"), 30) == "sent"
     assert send(store, near_trim("DDD"), 40) == "skipped:daily_cap"
-    assert send(store, rise("EEE"), 50) == "skipped:daily_cap"
+    assert send(store, move("EEE"), 50) == "skipped:daily_cap"
 
-    restarted = hb.HoldingsBriefStore(path)  # both limits survive a restart
-    assert send(restarted, rise("FFF"), 60) == "skipped:daily_cap"
+    restarted = hb.HoldingsBriefStore(path)  # the limits survive a restart
+    assert send(restarted, move("FFF"), 60) == "skipped:daily_cap"
     assert send(restarted, near_trim("GGG"), 70) == "skipped:daily_cap"
-    assert restarted.alerts_sent_since(0, urgent=False, rises=True) == 2
-    assert restarted.alerts_sent_since(0, urgent=False, rises=False) == 1
+    # A move the other way still has all its own room.
+    assert send(restarted, _move("HHH", opposite), 80) == "sent"
 
 
-def test_a_sharp_rise_goes_out_when_the_other_limit_is_used_up(store, monkeypatch):
+@pytest.mark.parametrize("price", [104.0, 96.0])
+def test_a_sharp_move_goes_out_when_the_other_limit_is_used_up(
+    store, monkeypatch, price
+):
     monkeypatch.setenv("MW_WATCH_MAX_MINOR_PER_DAY", "0")
-    tape = hw.PriceTape()
-    tape.add("SOL", 0, 100.0)
-    tape.add("SOL", 300, 104.0)
-    events = hw.evaluate(
-        [_entry(trim=200)], {"SOL": 104.0}, tape=tape, now=300, total_usd=50_000
-    )
     sender = FakeSender()
-    result = hw.deliver(events, store=store, sender=sender, now=300)
+    result = hw.deliver(_move("SOL", price), store=store, sender=sender, now=300)
     assert result[0]["delivery"] == "sent" and len(sender.sent) == 1
 
 
