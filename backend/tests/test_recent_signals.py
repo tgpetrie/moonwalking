@@ -128,6 +128,29 @@ def test_a_running_signal_tells_how_far_the_price_has_moved_so_far(store, signal
     assert (line["price"], line["move_pct"]) == (200, -1.5)
 
 
+@pytest.mark.parametrize("second_hour", [[300] * 5, [300] * 15])
+def test_a_longer_grading_window_does_not_stretch_the_hour(store, second_hour):
+    """Whether it is still being graded or done, nothing from after the hour shows."""
+    store.horizon_seconds = 2 * HOUR
+    now = track(store, BREAKOUT_UP, [198] * 15 + second_hour)
+
+    [line] = recent(store, now)
+
+    assert line["running"] is False
+    assert line["move_pct"] == -1.0
+    assert (line["high_pct"], line["low_pct"]) == (None, None)
+
+
+def test_a_signal_watched_for_an_hour_keeps_its_extremes_if_the_window_grows(store):
+    now = track(store, BREAKOUT_UP, [190] * 5 + [206] * 5 + [196] * 5)
+    store.horizon_seconds = 2 * HOUR
+
+    [line] = recent(store, now)
+
+    assert line["move_pct"] == -2.0
+    assert (line["high_pct"], line["low_pct"]) == (3.0, -5.0)
+
+
 def test_the_highest_and_lowest_always_take_in_the_price_an_hour_later(store):
     """That price can be read just after the extremes stop being kept."""
     add(store, T0, return_60m=2.4, max_favorable_pct=2.1, max_adverse_pct=-0.3)

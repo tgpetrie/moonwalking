@@ -96,7 +96,7 @@ function SignalLine({ line, formatPlanPrice }) {
       ) : (
         <Fact kind="move" label={label} tone={moveTone(move)}>{formatMove(move)}</Fact>
       )}
-      {!running && move !== null && (
+      {!running && line.high_pct !== null && (
         <>
           <Fact kind="edge" label="Highest">{formatMove(line.high_pct)}</Fact>
           <Fact kind="edge" label="Lowest">{formatMove(line.low_pct)}</Fact>

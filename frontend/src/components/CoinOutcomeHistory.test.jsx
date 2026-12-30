@@ -100,6 +100,12 @@ describe("a finished signal", () => {
     expect(move(rows()[0])).toHaveAttribute("data-tone", "flat");
   });
 
+  it("leaves out a highest and lowest point the server can't vouch for", async () => {
+    await show([line({ high_pct: null, low_pct: null })]);
+
+    expect(figures(rows()[0])).toEqual(["Price then $412.5", "Next hour +1.50%"]);
+  });
+
   it("says so when the price an hour later wasn't recorded", async () => {
     await show([line({ move_pct: null, high_pct: null, low_pct: null })]);
 

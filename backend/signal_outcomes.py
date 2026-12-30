@@ -87,6 +87,10 @@ EVIDENCE_GATE_SPAN_DAYS = max(1, int(os.getenv("MW_EVIDENCE_GATE_SPAN_DAYS", "14
 # thousand or more behind it.
 RECENT_SIGNAL_LINES = 100
 
+# That list always speaks of the hour after a signal, also when
+# MW_OUTCOME_HORIZON_SECONDS has signals graded over a longer window.
+LISTED_SECONDS = 3600
+
 # Shape returned for any category whose track has not cleared the evidence
 # gate.  Every performance field is None by construction, so a learning
 # category cannot render a percentage no matter what a client does with it.
@@ -1023,6 +1027,9 @@ class SignalOutcomeStore:
             move = side * row["return_60m"]
         if move is None:
             return {"move_pct": None, "high_pct": None, "low_pct": None}
+        if watched > LISTED_SECONDS + self._gaps.seconds:
+            # The extremes were kept past the hour, so they may be from after it.
+            return {"move_pct": round(move, 3), "high_pct": None, "low_pct": None}
         # That last price can be read just after the extremes stop being kept.
         reached = (side * row["max_favorable_pct"], side * row["max_adverse_pct"], move)
         return {
@@ -1032,7 +1039,7 @@ class SignalOutcomeStore:
         }
 
     def _recent_signals(
-        self, open_rows: list[Any], finished_rows: list[Any], pending_after: int
+        self, open_rows: list[Any], finished_rows: list[Any], running_after: int
     ) -> tuple[list[dict[str, Any]], bool]:
         """What a coin's signals said and what its price did next, newest first.
 
@@ -1059,7 +1066,7 @@ class SignalOutcomeStore:
                 words = plain_read(
                     row["primary_state"], row["direction"], row["read_label"]
                 )
-                running = not row["complete"] and row["started_ts"] > pending_after
+                running = not row["complete"] and row["started_ts"] > running_after
                 alike.setdefault((words, running), []).append(row)
             for (words, running), rows in alike.items():
                 first = rows[-1]
@@ -1115,8 +1122,9 @@ class SignalOutcomeStore:
             conn.close()
 
         pending_after = self._pending_after(now_ts)
+        past_the_hour = max(0, self.horizon_seconds - LISTED_SECONDS)
         recent_signals, older_signals_left_out = self._recent_signals(
-            open_rows, finished_rows, pending_after
+            open_rows, finished_rows, pending_after + past_the_hour
         )
         # The list also shows signals nobody could grade. Nothing below may.
         rows = [
