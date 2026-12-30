@@ -122,7 +122,7 @@ describe("posture with Coinbase orders", () => {
 
   it("counts a sale as Set stops does: at the limit, after the account's own fee", () => {
     const risk = (orders, extra) => read(orders, { price_usd: 108, market_value_usd: 1080, ...extra }).coverage.riskUsd;
-    expect(risk([stop()], { fee_rate: 0.003 })).toBeCloseTo(10 * (108 - 89 * 0.997), 6);
+    expect(risk([stop()], { fee_rate: 0.0042 })).toBeCloseTo(10 * (108 - 89 * 0.9958), 6);
     // A bracket's limit is its take-profit, so its stop counts at the trigger.
     expect(risk([stop({ order_type: "bracket", limit_price: 130 })])).toBeCloseTo(10 * (108 - 89.5 * 0.994), 6);
   });
