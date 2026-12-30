@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { fetchData } from '../api';
+import { clockTime, dayName, formatMove, moveTone } from '../utils/outcomeFormat.js';
 import '../styles/coin-outcome-history.css';
 
 /*
@@ -18,30 +19,12 @@ import '../styles/coin-outcome-history.css';
 const REFRESH_MS = 60000;
 const LINES_AT_ONCE = 20;
 
-const CLOCK = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
-
-// "9:10 PM". Some browsers put a narrow no-break space before the PM.
-const clockTime = (ts) => CLOCK.format(ts * 1000).replace(/\s/g, ' ');
-
 const repeatTimes = ({ count, first_ts: firstTs, last_ts: lastTs }) => {
   const from = clockTime(firstTs);
   const to = clockTime(lastTs);
   if (from === to) return `${count} times at ${to}`;
   const sameHalf = from.slice(-2) === to.slice(-2);
   return `${count} times, ${sameHalf ? from.slice(0, -3) : from} to ${to}`;
-};
-
-const dayName = (ts) => {
-  const day = new Date(ts * 1000);
-  const today = new Date();
-  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-  if (day.toDateString() === today.toDateString()) return 'Today';
-  if (day.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return day.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    ...(day.getFullYear() !== today.getFullYear() && { year: 'numeric' }),
-  });
 };
 
 // The lines arrive in order: the running ones, then the rest, newest first.
@@ -53,20 +36,6 @@ const groupLines = (lines) => {
     groups.at(-1).lines.push(line);
   }
   return groups;
-};
-
-// Rounded before the sign is read, so a hair under zero isn't "-0.00%".
-const roundMove = (pct) => Math.round(pct * 100) / 100;
-
-const formatMove = (pct) => {
-  const move = roundMove(pct);
-  return `${move > 0 ? '+' : ''}${move.toFixed(2)}%`;
-};
-
-const moveTone = (pct) => {
-  const move = roundMove(pct);
-  if (move === 0) return 'flat';
-  return move > 0 ? 'up' : 'down';
 };
 
 function Fact({ kind, label, tone, children }) {

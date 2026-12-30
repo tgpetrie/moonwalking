@@ -12,12 +12,13 @@ import { DeskProvider, StatusChip, feedStatus } from "./Desk.jsx";
 import PortfolioModePage from "./PortfolioModePage.jsx";
 import PortfolioRiskBoard, { clearRiskBoardSnapshots } from "../components/PortfolioRiskBoard.jsx";
 import AgentsPage from "./AgentsPage.jsx";
+import AlertsPage from "./AlertsPage.jsx";
 import ScorecardRedesignPage from "../components/ScorecardRedesignPage.jsx";
 import bhabitWordmark from "../assets/brand/bhabit-wordmark.svg";
 import moonRabbitMark from "../assets/brand/moon-rabbit-mark.svg";
 import bhabitRabbitStencil from "../assets/brand/moon-rabbit-silhouette.svg";
 import PasswordField from "./PasswordField.jsx";
-import { Activity, Bot, ClipboardCheck, LayoutDashboard, ListChecks, LogOut, Pin, PinOff, Settings, ShieldAlert, UserRound, Wallet } from "lucide-react";
+import { Activity, Bell, Bot, ClipboardCheck, LayoutDashboard, ListChecks, LogOut, Pin, PinOff, Settings, ShieldAlert, UserRound, Wallet } from "lucide-react";
 import { CoinDetailProvider, CoinOpen } from "./CoinDetail.jsx";
 import "../styles/mvp-shell.css";
 // Cockpit design layer for every member route; last so it wins the cascade.
@@ -32,6 +33,7 @@ const APP_SCORECARD_PATH = "/app/scorecard";
 const APP_SCORECARD_REDESIGN_PATH = "/app/scorecard-redesign";
 const APP_SCORECARD_COMPARE_PATH = "/app/scorecard-compare";
 const APP_AGENTS_PATH = "/app/agents";
+const APP_ALERTS_PATH = "/app/alerts";
 const APP_SETTINGS_PATH = "/app/settings";
 const PUBLIC_SCORECARD_PATH = "/scorecard";
 const PUBLIC_SCORECARD_REDESIGN_PATH = "/scorecard-redesign";
@@ -46,6 +48,7 @@ const protectedPaths = new Set([
   APP_SCORECARD_REDESIGN_PATH,
   APP_SCORECARD_COMPARE_PATH,
   APP_AGENTS_PATH,
+  APP_ALERTS_PATH,
   APP_SETTINGS_PATH,
 ]);
 
@@ -1126,6 +1129,7 @@ function MemberShell({
     { label: "Dashboard", to: APP_DASHBOARD_PATH, Icon: LayoutDashboard },
     { label: "Watchlists", to: APP_WATCHLISTS_PATH, Icon: ListChecks },
     { label: "Portfolio", to: APP_PORTFOLIO_PATH, Icon: Wallet },
+    { label: "Alerts", to: APP_ALERTS_PATH, Icon: Bell },
     { label: "Risk Board", to: APP_RISK_PATH, Icon: ShieldAlert },
     { label: "Scorecard", to: APP_SCORECARD_PATH, Icon: ClipboardCheck },
     { label: "Agents", to: APP_AGENTS_PATH, Icon: Bot },
@@ -1206,7 +1210,7 @@ function MemberShell({
       </aside>
 
       <main className="mw-workspace" key={session.id || session.email || session.username}>
-        {![APP_PORTFOLIO_PATH, APP_AGENTS_PATH].includes(currentPath) && <header className="mw-member-header">
+        {![APP_PORTFOLIO_PATH, APP_AGENTS_PATH, APP_ALERTS_PATH].includes(currentPath) && <header className="mw-member-header">
           <div>
             <p className="mw-eyebrow">Member workspace</p>
             <h1>
@@ -2419,6 +2423,8 @@ export default function MvpApp() {
         return <PortfolioModePage owner={session.id || session.email || session.username} />;
       case APP_AGENTS_PATH:
         return <AgentsPage />;
+      case APP_ALERTS_PATH:
+        return <AlertsPage />;
       case APP_RISK_PATH:
       case PUBLIC_RISK_PATH:
         return <PortfolioRiskBoard key={session?.email || session?.id || "guest"} owner={session?.isAuthenticated ? session.email || session.username : "guest"} />;

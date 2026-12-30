@@ -11,7 +11,17 @@ class Response:
     status_code = 200
 
     def json(self):
-        return {"candles": [{"start": "1700000000", "open": "100", "high": "105", "low": "99", "close": "104"}]}
+        return {
+            "candles": [
+                {
+                    "start": "1700000000",
+                    "open": "100",
+                    "high": "105",
+                    "low": "99",
+                    "close": "104",
+                }
+            ]
+        }
 
 
 class Session:
@@ -29,7 +39,9 @@ def test_market_candles_route_uses_advanced_trade_granularity(monkeypatch):
     monkeypatch.setattr(backend_app, "_MARKET_CANDLE_CACHE", {})
     monkeypatch.setattr(backend_app.time, "time", lambda: 1700007200)
 
-    with backend_app.app.test_request_context("/api/market/candles/BTC-USD?timeframe=4h&limit=200"):
+    with backend_app.app.test_request_context(
+        "/api/market/candles/BTC-USD?timeframe=4h&limit=200"
+    ):
         response = backend_app.get_market_candles("BTC-USD")
 
     assert response.status_code == 200
@@ -47,13 +59,17 @@ def test_repeated_asks_reach_coinbase_once(monkeypatch):
     monkeypatch.setattr(backend_app, "_coinbase_http", lambda: session)
     monkeypatch.setattr(backend_app, "_MARKET_CANDLE_CACHE", {})
     for _ in range(3):
-        with backend_app.app.test_request_context("/api/market/candles/ETH-USD?timeframe=1h"):
+        with backend_app.app.test_request_context(
+            "/api/market/candles/ETH-USD?timeframe=1h"
+        ):
             assert backend_app.get_market_candles("ETH-USD").get_json()["candles"]
     assert len(session.calls) == 1
 
 
 def test_market_candles_route_rejects_non_usd_products():
     with backend_app.app.test_request_context("/api/market/candles/BTC-EUR"):
-        response = backend_app.get_market_candles("BTC-EUR")
+        response = backend_app.app.make_response(
+            backend_app.get_market_candles("BTC-EUR")
+        )
 
     assert response.status_code == 400

@@ -37,6 +37,11 @@ export function fetchHoldingsBrief() {
   return jsonRequest("/api/holdings-brief");
 }
 
+// Past alerts on held coins with the price an hour after each (owner only).
+export function fetchPastAlerts(days = 7) {
+  return jsonRequest(`/api/holdings-brief/alerts?days=${days}`);
+}
+
 export async function sendHoldingsBriefTest() {
   const response = await fetch(apiUrl("/api/holdings-brief/test"), {
     method: "POST",

@@ -5197,10 +5197,15 @@ def get_market_candles(product_id):
             timeout=5,
         )
         if not response.ok:
-            return jsonify({"error": "Coinbase candles unavailable"}), response.status_code
+            return (
+                jsonify({"error": "Coinbase candles unavailable"}),
+                response.status_code,
+            )
         payload = response.json()
     except Exception:
-        logging.warning("[MarketCandles] Coinbase request failed for %s", product, exc_info=True)
+        logging.warning(
+            "[MarketCandles] Coinbase request failed for %s", product, exc_info=True
+        )
         return jsonify({"error": "Coinbase candles unavailable"}), 503
 
     candles = payload.get("candles") if isinstance(payload, dict) else payload
@@ -14329,6 +14334,28 @@ def get_clean_zone_springs():
         "prepared or sized."
     )
     response = jsonify(data)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/api/holdings-brief/alerts")
+def get_holdings_past_alerts():
+    """Past alerts on the owner's coins and where the price was an hour later."""
+    import holding_levels
+    import holdings_brief
+
+    _user, error = _holdings_brief_owner_or_error()
+    if error:
+        return error
+    days = min(max(request.args.get("days", 7, type=int), 1), 14)
+    now = time.time()
+    response = jsonify(
+        {
+            "days": days,
+            "server_now": int(now),
+            "alerts": holding_levels.past_alerts(holdings_brief.get_store(), now, days),
+        }
+    )
     response.headers["Cache-Control"] = "no-store"
     return response
 
