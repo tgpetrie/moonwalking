@@ -114,6 +114,19 @@ export function fetchPortfolioChart(symbol, mode = "intraday") {
   return jsonRequest(`/api/chart-read/${encodeURIComponent(String(symbol || "").toUpperCase())}?horizon=${horizon}`);
 }
 
+export function fetchMarketCandles(productId, timeframe = "1h", { signal } = {}) {
+  const product = String(productId || "").toUpperCase();
+  return fetch(apiUrl(`/api/market/candles/${encodeURIComponent(product)}?timeframe=${encodeURIComponent(timeframe)}&limit=180`), {
+    signal,
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  }).then(async (response) => {
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new PortfolioApiError(payload?.error || "Market candles are unavailable.", response, payload);
+    return payload;
+  });
+}
+
 export function fetchCoinIntel(symbol) {
   return jsonRequest(`/api/coin-intel?symbol=${encodeURIComponent(String(symbol || "").toUpperCase())}`);
 }

@@ -1,0 +1,91 @@
+.mw-live-stop-chart {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--mw-line, rgba(255,255,255,.12));
+  border-radius: var(--r-3, 8px);
+  background: rgba(7, 6, 12, .72);
+}
+
+.mw-live-stop-chart__header,
+.mw-live-stop-chart__controls,
+.mw-live-stop-chart__legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mw-live-stop-chart__header h3 { margin: 0; font-size: .9rem; }
+.mw-live-stop-chart__header .mw-eyebrow { margin: 0 0 4px; }
+.mw-live-stop-chart__badge {
+  padding: 4px 8px;
+  border: 1px solid rgba(255,255,255,.16);
+  border-radius: 999px;
+  color: var(--mw-muted, rgba(255,255,255,.58));
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.mw-live-stop-chart__badge.is-resting { color: var(--status-ok, #5fdbad); border-color: color-mix(in srgb, #5fdbad 45%, transparent); }
+
+.mw-live-stop-chart__controls { justify-content: flex-start; }
+.mw-live-stop-chart__controls button {
+  min-width: 42px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(255,255,255,.14);
+  border-radius: 999px;
+  background: rgba(255,255,255,.03);
+  color: var(--mw-muted, rgba(255,255,255,.58));
+  cursor: pointer;
+  font-size: .72rem;
+  font-weight: 800;
+}
+.mw-live-stop-chart__controls button.is-selected { color: #130d07; background: var(--mw-signal, #ffbc66); border-color: var(--mw-signal, #ffbc66); }
+
+.mw-live-stop-chart__canvas-wrap { position: relative; min-height: 260px; overflow: hidden; border-radius: 4px; }
+.mw-live-stop-chart__canvas { width: 100%; min-height: 260px; }
+.mw-live-stop-chart:not(.is-compact) .mw-live-stop-chart__canvas { min-height: 360px; }
+.mw-live-stop-chart__band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: none;
+  pointer-events: none;
+  border-top: 1px solid;
+  border-bottom: 1px solid;
+  opacity: .28;
+}
+.mw-live-stop-chart__band::after {
+  position: absolute;
+  right: 6px;
+  top: 2px;
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: rgba(5,3,8,.75);
+  font-size: .62rem;
+  font-weight: 700;
+}
+.mw-live-stop-chart__band.is-support { background: rgba(95,219,173,.14); border-color: #5fdbad; }
+.mw-live-stop-chart__band.is-support::after { color: #5fdbad; }
+.mw-live-stop-chart__band.is-resistance { background: rgba(255,188,102,.14); border-color: #ffbc66; }
+.mw-live-stop-chart__band.is-resistance::after { color: #ffbc66; }
+
+.mw-live-stop-chart__status,
+.mw-live-stop-chart__metrics { margin: 0; color: var(--mw-muted, rgba(255,255,255,.58)); font-size: .72rem; line-height: 1.4; }
+.mw-live-stop-chart__warning { margin: 0; color: var(--mw-danger, #ff9fb4); font-size: .72rem; font-weight: 700; }
+.mw-live-stop-chart__legend { justify-content: flex-start; color: var(--mw-muted, rgba(255,255,255,.58)); font-size: .68rem; }
+.mw-live-stop-chart__legend span::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 4px; border-radius: 50%; background: currentColor; }
+.mw-live-stop-chart__legend .is-mint { color: #5fdbad; }
+.mw-live-stop-chart__legend .is-gold { color: #ffbc66; }
+.mw-live-stop-chart__legend .is-purple { color: #c084fc; }
+
+@media (max-width: 560px) {
+  .mw-live-stop-chart { padding: 10px; }
+  .mw-live-stop-chart__header { align-items: flex-start; }
+  .mw-live-stop-chart__canvas-wrap { margin-inline: -4px; }
+}
