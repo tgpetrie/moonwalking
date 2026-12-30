@@ -19,7 +19,6 @@ import {
   describeEvidenceTier,
   indexLiveRankings,
 } from "./portfolioSignals.js";
-import { portfolioRiskSummary } from "./portfolioRisk.js";
 import { dateTime, money, percent, roundMoney, signClass, unitPrice } from "./portfolioFormat.js";
 import { MATERIAL_USD, knownCosts, marketTrend, stopRollup } from "./postureResolver.js";
 import OrderPreviewModal from "./OrderPreviewModal.jsx";
@@ -51,7 +50,7 @@ function finiteOrNull(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-/** How much of the book has a full Coinbase stop, and the drop to every stop. */
+/** How much of the book has a full Coinbase stop, and what selling at every stop would leave short of today. */
 function StopRollup({ holdings }) {
   const { held, armed, unprotected, unchecked, unmeasured, riskUsd } = stopRollup(holdings);
   if (!held) return null;
@@ -59,7 +58,7 @@ function StopRollup({ holdings }) {
     <span className="desk-total-parts">
       {[
         `Stops armed: ${armed}/${held} held`,
-        `Est. risk to stops: ${unmeasured === held ? "unavailable" : `~$${Math.round(riskUsd).toLocaleString("en-US")}`}${unmeasured && unmeasured < held ? ` (${unmeasured} not measured)` : ""}`,
+        `Est. risk to stops: ${unmeasured === held ? "unavailable" : `~$${Math.round(riskUsd).toLocaleString("en-US")} after fees`}${unmeasured && unmeasured < held ? ` (${unmeasured} not measured)` : ""}`,
         unprotected > 0 && `${unprotected} over $${MATERIAL_USD} without a stop`,
         unchecked > 0 && `${unchecked} not checked`,
       ].filter(Boolean).join(" · ")}
@@ -107,14 +106,14 @@ function TotalBreakdown({ totals, children }) {
 }
 
 function PortfolioPulseBar({ holdings, summary, total, marketContext }) {
-  const risk = portfolioRiskSummary(holdings);
+  const { held, unmeasured, riskUsd } = stopRollup(holdings);
   const pnl24h = estimated24hPnl(holdings, summary);
   const regime = marketContext?.market_regime || marketContext?.regime || summary?.market_regime || "Market regime unavailable";
   return (
     <section className="mw-portfolio-pulse" aria-label="Portfolio pulse">
       <article><span>Total portfolio value</span><strong>{money(total)}</strong></article>
       <article><span>24h P&amp;L</span><strong className={pnl24h < 0 ? "is-negative" : "is-positive"}>{money(pnl24h)}</strong></article>
-      <article><span>Value at risk to stop</span><strong>{money(risk.risk)}</strong><small>Known stop levels only</small></article>
+      <article><span>Est. risk to stops</span><strong>{held && unmeasured === held ? "Unavailable" : money(riskUsd)}</strong><small>After Coinbase&apos;s fee</small></article>
       <article className="mw-portfolio-pulse__regime"><span>Market regime</span><strong>{typeof regime === "string" ? regime : regime.label ?? "Market regime unavailable"}</strong><small>BTC / ETH correlation {finiteOrNull(marketContext?.btc_eth_correlation)?.toFixed(2) ?? "unavailable"}</small></article>
     </section>
   );

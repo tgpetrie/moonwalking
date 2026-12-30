@@ -40,8 +40,11 @@ describe("resolvePosture precedence", () => {
 
   it("measures a passed stop to a new one under the price, never the whole position", () => {
     // 3x the hourly ATR of 1 under the live price: 86 from 89, 87 from 90.
-    expect(read({ price_usd: 89, market_value_usd: 890 })).toMatchObject({ posture: "SET_STOP", tempTone: "hot", dollarAtRisk: 30 });
-    expect(read({ price_usd: 90, market_value_usd: 900 }).dollarAtRisk).toBe(30);
+    // Counted at the 0.4% limit under the new stop, less the 0.6% fee.
+    const at89 = read({ price_usd: 89, market_value_usd: 890 });
+    expect(at89).toMatchObject({ posture: "SET_STOP", tempTone: "hot" });
+    expect(at89.dollarAtRisk).toBeCloseTo(10 * (89 - 86 * 0.996 * 0.994), 6);
+    expect(read({ price_usd: 90, market_value_usd: 900 }).dollarAtRisk).toBeCloseTo(10 * (90 - 87 * 0.996 * 0.994), 6);
   });
 
   it("counts nothing for a passed stop with nothing to work a new one out from", () => {
@@ -51,7 +54,8 @@ describe("resolvePosture precedence", () => {
 
   it("totals a passed stop as the drop to the new one", () => {
     const passed = coin({ price_usd: 89, market_value_usd: 890, orders_known: true, open_orders: [] });
-    expect(stopRollup([passed])).toMatchObject({ held: 1, riskUsd: 30, unmeasured: 0 });
+    expect(stopRollup([passed])).toMatchObject({ held: 1, unmeasured: 0 });
+    expect(stopRollup([passed]).riskUsd).toBeCloseTo(10 * (89 - 86 * 0.996 * 0.994), 6);
   });
 
   it("never offers or measures a stop at or above the price", () => {
@@ -64,11 +68,13 @@ describe("resolvePosture precedence", () => {
     }
   });
 
-  it("counts only the distance to the stop while price is above it", () => {
+  it("counts only the drop to what the stop would bring while price is above it", () => {
     const near = read({ price_usd: 90.4, market_value_usd: 904 });
     expect(near.posture).toBe("SET_STOP");
-    expect(near.dollarAtRisk).toBeCloseTo(4);
-    expect(read({ price_usd: 94, market_value_usd: 940 })).toMatchObject({ posture: "SET_STOP", dollarAtRisk: 40 });
+    expect(near.dollarAtRisk).toBeCloseTo(10 * (90.4 - 90 * 0.996 * 0.994), 6);
+    const higher = read({ price_usd: 94, market_value_usd: 940 });
+    expect(higher.posture).toBe("SET_STOP");
+    expect(higher.dollarAtRisk).toBeCloseTo(10 * (94 - 90 * 0.996 * 0.994), 6);
   });
 
   it("trusts the live price over a saved state that lags it", () => {

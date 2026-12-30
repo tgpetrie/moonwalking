@@ -75,19 +75,21 @@ describe("posture with Coinbase orders", () => {
     it.each(["USD", "USDC"])("says a full %s stop is armed, with distance and risk", (quote) => {
       expect(calm([stop({ product_id: `SOL-${quote}`, covered_pct_of_holding: 97 })])).toMatchObject({
         posture: "STOP_ARMED", tempTone: "armed", label: "Stop armed", context: "Between levels.",
-        brief: "Coinbase stop armed at $89.50 (-17.1% · ~$179 risk)",
+        // 9.7 coins sold at the $89 limit, less the 0.6% fee.
+        brief: "Coinbase stop armed at $89.50 (-17.1% · ~$189 risk)",
       });
     });
 
     it.each(["USD", "USDC"])("counts what a partial %s stop leaves open", (quote) => {
-      const result = read([stop({ product_id: `QNT-${quote}`, stop_price: 116.83, covered_pct_of_holding: 65.828 })], {
+      const result = read([stop({ product_id: `QNT-${quote}`, stop_price: 116.83, limit_price: 116.36, covered_pct_of_holding: 65.828 })], {
         symbol: "QNT", quantity: 15.191, price_usd: 125, market_value_usd: 1898.88,
         risk_levels: { stop: 111, support_low: 113, support_high: 115, trim: 140, hourly_atr: 1 },
       });
       expect(result).toMatchObject({
         posture: "HOLD", tempTone: "warm", label: "Partial stop (66%)", brief: "10 / 15.19 covered @ $116.83 · 5.19 unarmed",
       });
-      expect(result.coverage.riskUsd).toBeCloseTo(10 * 8.17 + 5.191 * 14, 1);
+      // The open part sells at $110.556, the limit under the page's $111 stop.
+      expect(result.coverage.riskUsd).toBeCloseTo(10 * (125 - 116.36 * 0.994) + 5.191 * (125 - 110.556 * 0.994), 1);
     });
 
     it("never rounds a partial stop up to full", () => {
@@ -97,7 +99,7 @@ describe("posture with Coinbase orders", () => {
     it("warns on a material bag with no stop without raising an emergency", () => {
       expect(calm([])).toMatchObject({
         posture: "HOLD", tempTone: "neutral", label: "Hold", guard: { label: "No CB stop", tone: "warm" },
-        brief: "Unprotected · Rec stop $90.00 (-16.7% · ~$180 risk)",
+        brief: "Unprotected · Rec stop $90.00 (-16.7% · ~$189 risk)",
       });
     });
 
@@ -118,15 +120,23 @@ describe("posture with Coinbase orders", () => {
     });
   });
 
+  it("counts a sale as Set stops does: at the limit, after the account's own fee", () => {
+    const risk = (orders, extra) => read(orders, { price_usd: 108, market_value_usd: 1080, ...extra }).coverage.riskUsd;
+    expect(risk([stop()], { fee_rate: 0.003 })).toBeCloseTo(10 * (108 - 89 * 0.997), 6);
+    // A bracket's limit is its take-profit, so its stop counts at the trigger.
+    expect(risk([stop({ order_type: "bracket", limit_price: 130 })])).toBeCloseTo(10 * (108 - 89.5 * 0.994), 6);
+  });
+
   it("rolls up and sorts by stop distance and dollars at risk", () => {
     const at = (symbol, orders, extra) => coin(orders, { symbol, price_usd: 108, market_value_usd: 1080, ...extra });
     const holdings = [
-      at("FULL", [stop()]), at("HALF", [stop({ stop_price: 100, covered_pct_of_holding: 50 })]),
+      at("FULL", [stop()]), at("HALF", [stop({ stop_price: 100, limit_price: 99.6, covered_pct_of_holding: 50 })]),
       at("BARE", [], { quantity: 20, market_value_usd: 2160 }), at("BLIND", [], { orders_known: false, risk_levels: {} }),
       at("USDT", []), at("CRUMB", [], { market_value_usd: 0.4 }),
     ];
     expect(stopRollup(holdings)).toMatchObject({ held: 4, armed: 1, unprotected: 1, unchecked: 1, unmeasured: 1 });
-    expect(stopRollup(holdings).riskUsd).toBeCloseTo(185 + (40 + 90) + 360, 6);
+    // Each sale at its limit, less the 0.6% fee: $89 and $99.60 on Coinbase, $89.64 under the page's $90.
+    expect(stopRollup(holdings).riskUsd).toBeCloseTo(195.34 + (44.988 + 94.4892) + 377.9568, 6);
     const rows = sortByPosture(holdings.slice(0, 4).map((holding) => ({ holding, read: resolvePosture(holding) })));
     const order = (by) => sortRows(rows, by).map((row) => row.holding.symbol);
     expect(order("closest")).toEqual(["HALF", "BARE", "FULL", "BLIND"]);

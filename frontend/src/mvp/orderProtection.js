@@ -40,23 +40,40 @@ export function orderProtection(holding, { price = null, level = null } = {}) {
   };
 }
 
+export const DEFAULT_ASSUMPTIONS = { feePct: 0.6, slippagePct: 0.1 };
+/** The same, with what Coinbase charges this account once that is known (`fee_rate` in the portfolio). */
+export const assumptionsFor = (holding) => (holding?.fee_rate == null ? DEFAULT_ASSUMPTIONS
+  : { ...DEFAULT_ASSUMPTIONS, feePct: Number((holding.fee_rate * 100).toFixed(4)) });
+
+/**
+ * How far short of today's price a sale of one coin at `sale` leaves you, after
+ * Coinbase's `fee` share. `Set stops` totals the same way: at each order's limit.
+ */
+export const shortfall = (price, sale, fee) => Math.max(0, price - sale * (1 - fee));
+
+// The least a resting stop sells at: its limit. A bracket's `limit_price` is its
+// take-profit, so its trigger stands in.
+const floorOf = ({ order_type: type, limit_price: limit, stop_price: stop }) => (
+  type !== "bracket" && limit > 0 ? Math.min(limit, stop) : stop);
+
 /**
  * How much of a position Coinbase's resting stops cover, wherever they sit:
  * "full", "partial", "none", "passed" (a stop was reached and may not have
  * filled) or "unknown". Risk and distance use the Coinbase stop for the part it
- * covers and the page's own stop level for the rest. Null means unmeasured.
+ * covers and the page's own `stop` level for the rest. Risk is what selling at
+ * each limit (`limit` under the page's stop) would leave short of today, after
+ * the fee. Null means unmeasured.
  */
-export function stopCoverage(holding, { price, units, stop }) {
+export function stopCoverage(holding, { price, units, stop, limit, fee }) {
   const { known, stops, passed, coveredPct } = orderProtection(holding, { price });
   const full = coveredPct >= FULL_COVER_PCT;
   const kind = passed.length ? "passed" : full ? "full" : coveredPct > 0 ? "partial" : known === true ? "none" : "unknown";
   const prices = stops.map((order) => order.stop_price).sort((a, b) => b - a);
   const openPct = full ? 0 : 100 - coveredPct;
-  const drop = (level) => Math.max(0, price - level);
   const measured = units !== null && price > 0 && (openPct === 0 || stop !== null);
   const riskUsd = !measured ? null
-    : stops.reduce((total, order) => total + (drop(order.stop_price) * units * (Number(order.covered_pct_of_holding) || 0)) / 100, 0)
-      + (openPct ? (drop(stop) * units * openPct) / 100 : 0);
+    : stops.reduce((total, order) => total + (shortfall(price, floorOf(order), fee) * units * (Number(order.covered_pct_of_holding) || 0)) / 100, 0)
+      + (openPct ? (shortfall(price, limit, fee) * units * openPct) / 100 : 0);
   // The first level price would reach on the way down.
   const next = Math.max(...prices, ...(openPct && stop !== null ? [stop] : []));
   return {

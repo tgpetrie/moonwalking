@@ -128,7 +128,7 @@ function RowDetails({ holding, read, onOpen }) {
       </dl>
       <p className="triage-note">
         {note ? `${note} ` : ""}{guard.state === "passed" && guard.shown !== null ? "The earlier level was passed, so this is a new stop under today's price. " : ""}
-        {guard.shown !== null ? "Dollars at risk is the drop from today's price to the stop. " : ""}
+        {guard.shown !== null ? "Dollars at risk is how much less than today's value you get if the stop sells at its limit, after Coinbase's fee. " : ""}
         Levels describe recent prices. They are not proven to predict anything.
       </p>
       <button type="button" className="desk-focus" aria-label={`Open ${holding.symbol} deep dive`} aria-haspopup="dialog" onClick={() => onOpen(holding.symbol)}>

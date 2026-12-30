@@ -177,6 +177,10 @@ export function stopFor(holding, { step } = {}) {
   return { ...guard, shown: passed ? guard.pair?.trigger ?? null : guard.level, estimated: estimated && !passed };
 }
 
+/** The limit under the stop `stopFor` shows: the least that stop sells at. Null without a stop. */
+export const limitFor = (holding, { shown, pair }) => (shown === null ? null
+  : pair?.limit ?? limitUnder(shown, holdingRule(holding)));
+
 /**
  * What the slider can do with a holding: its `tiers`, every one of its `stops`,
  * and how far the coin moves in a normal `hour`. Null while there is no level or

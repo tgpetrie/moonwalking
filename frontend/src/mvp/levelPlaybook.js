@@ -1,4 +1,5 @@
 import Decimal from "decimal.js";
+import { DEFAULT_ASSUMPTIONS, assumptionsFor, shortfall } from "./orderProtection.js";
 import { buyBackPrice, quantize } from "./portfolioPlan.js";
 import { postureFacts } from "./postureResolver.js";
 import { positive, stopFor } from "./stopGuard.js";
@@ -7,10 +8,7 @@ import { limitBufferPct, limitUnder } from "./stopLimit.js";
 // What selling, protecting or adding a slice would look like at the levels the
 // Portfolio table already shows. Estimates only: nothing here places an order.
 
-export const DEFAULT_ASSUMPTIONS = { feePct: 0.6, slippagePct: 0.1 };
-/** The same, with what Coinbase charges this account once that is known (`fee_rate` in the portfolio). */
-export const assumptionsFor = (holding) => (holding?.fee_rate == null ? DEFAULT_ASSUMPTIONS
-  : { ...DEFAULT_ASSUMPTIONS, feePct: Number((holding.fee_rate * 100).toFixed(4)) });
+export { DEFAULT_ASSUMPTIONS, assumptionsFor };
 // The tight stop for locking in a spike: 3.5% under price, or 1.2 hourly ATR
 // when that is wider, so an ordinary hour does not trip it.
 export const LOCK_PCT = 3.5;
@@ -82,7 +80,7 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
     if (!(slice > 0)) return { ...result, unavailable: tooSmall };
     return {
       ...result, quantity: slice,
-      atRisk: price === null || level === null ? null : ((units * slicePct) / 100) * (price - level),
+      atRisk: price === null || !pair ? null : ((units * slicePct) / 100) * shortfall(price, pair.limit, fee),
       net: pair ? slice * pair.trigger * (1 - slip) * (1 - fee) : null,
       buyBack: pair ? again(pair.limit) : null,
     };
@@ -102,7 +100,7 @@ export function buildPlaybook({ holding, slicePct = 25, addUsd = 100, rules = {}
       basis: wide ? `${LOCK_ATR}x 1H ATR` : `${LOCK_PCT}% under price`,
     };
     if (!(slice > 0)) return { ...result, unavailable: tooSmall };
-    return { ...result, quantity: slice, atRisk: (price - trigger) * slice, net: slice * trigger * (1 - slip) * (1 - fee), buyBack: again(limit) };
+    return { ...result, quantity: slice, atRisk: shortfall(price, limit, fee) * slice, net: slice * trigger * (1 - slip) * (1 - fee), buyBack: again(limit) };
   })();
 
   const add = (() => {

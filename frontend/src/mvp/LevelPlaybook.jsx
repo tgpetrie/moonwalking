@@ -137,7 +137,7 @@ export default function LevelPlaybook({ holding, owner, addOnly = false }) {
           <label>Coinbase fee %<input type="number" min="0" step="0.05" value={assumptions.feePct} onChange={assume("feePct")} /></label>
           <label>Slippage %<input type="number" min="0" step="0.05" value={assumptions.slippagePct} onChange={assume("slippagePct")} /></label>
         </div>
-        <p>{holding.fee_rate == null ? "The fee is a guess" : "The fee is what Coinbase charges your account now"} and applies to every fill. Slippage applies to stops and buys, not to a trim resting at its target. “Buy the same back at” is the price of one coin at which that sale pays for the same coins again, with both fees. For a stop it counts from the limit, the least it can sell at.</p>
+        <p>{holding.fee_rate == null ? "The fee is a guess" : "The fee is what Coinbase charges your account now"} and applies to every fill. Slippage applies to stops and buys, not to a trim resting at its target. “Buy the same back at” is the price of one coin at which that sale pays for the same coins again, with both fees. For a stop, that and the loss shown both count from the limit, the least it can sell at.</p>
       </details>
     </section>
   );
