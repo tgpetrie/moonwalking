@@ -1,16 +1,5 @@
 # Moonwalking / BHABIT Handoff
 
-## Portfolio screen — WIP 2026-12-29, not deployed (10 lines; delete this section before merging)
-- Branch `claude/portfolio-screen`, cut from main `175b4786`. Changed: `backend/portfolio_mode.py`, `backend/stop_sweep.py`, `frontend/src/mvp/`, `frontend/src/styles/`.
-- Done: profit and loss from Coinbase's own average cost, in the site's colors; `Set stops` has a `Confirm` per coin and `Confirm all`.
-- Done: no tick boxes on Portfolio or in `Set stops`; Watchlist boxes show only after `Copy coins to another list`; `docs/PORTFOLIO_MODE.md` updated.
-- Tested: all 1,256 frontend tests, the build, `scripts/validate_ui_rules.sh` and lint passed.
-- Backend: 2,775 passed, 36 skipped with #115's test fix applied. Without it, 2 live-loop tests failed at random (they pass alone).
-- Looked at on wide and phone screens, and the confirm flow walked through on a simulated account: one fix, the phone headings over resting stops.
-- Next, only on the owner's word: PR, both checks green, merge, deploy to the Mac with real orders left on.
-- Merge #115 (`claude/steady-backend-tests`) first, or the backend check can fail at random.
-- #116 (`codex/live-stop-structure-chart`) also edits `StopPlan.jsx`; it merges cleanly but has not been looked at together.
-
 ## News, macro and buzz Telegram alerts — 2026-12-20
 
 `claude/project-thread-gdti4k` adds `backend/news_watch.py`: Fed press feed,
