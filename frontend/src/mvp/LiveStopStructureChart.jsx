@@ -17,6 +17,8 @@ export const CHART_TIMEFRAMES = [
 // A level further from the price than this would flatten the candles.
 const REACH = 0.2;
 const REFRESH_MS = 30_000;
+const LABEL_ROOM = 100; // px the line names take at the right edge
+const CANDLE_PX = 3; // narrower than this and candles run together
 
 const number = (value) => {
   if (value === null || value === undefined || value === "") return null;
@@ -56,6 +58,22 @@ export function normalizeCandlePayload(payload) {
   return [...unique.values()].sort((a, b) => a.time - b.time);
 }
 
+/** The library only speaks UTC, so move each bar by this device's offset to read in local time. */
+export function localTime(seconds) {
+  return seconds - new Date(seconds * 1000).getTimezoneOffset() * 60;
+}
+
+/** The newest candles that stay readable, with clear space beside them for the line names. */
+export function showRecent(scale, count) {
+  const room = (scale?.width() || 0) - LABEL_ROOM;
+  if (room <= 0) {
+    scale?.fitContent();
+    return;
+  }
+  const visible = Math.min(count, Math.floor(room / CANDLE_PX));
+  scale.setVisibleLogicalRange({ from: count - visible - 0.5, to: count - 0.5 + (visible * LABEL_ROOM) / room });
+}
+
 const same = (a, b) => Math.abs(a / b - 1) < 1e-9;
 
 /**
@@ -69,7 +87,8 @@ export function chartLines({ price, resting = [], stop, estimated, trim, resista
     if (number(level) > 0) lines.push({ key, price: Number(level), title, tone });
   };
   resting.filter(under).forEach((level, index) => add(`resting-${index}`, level, "Your stop", "resting"));
-  if (under(stop) && !resting.some((level) => same(level, stop))) add("stop", stop, estimated ? "Estimated stop" : "Stop", "stop");
+  // Only "Your stop" is set on Coinbase. The page's own level is a suggestion and says so.
+  if (under(stop) && !resting.some((level) => same(level, stop))) add("stop", stop, estimated ? "Estimated stop" : "Suggested stop", "stop");
   add("trim", trim, "Trim target", "trim");
   if (!(number(trim) > 0 && number(resistance) > 0 && same(resistance, trim))) add("resistance", resistance, "Resistance", "resistance");
   add("support-high", supportHigh, "Support", "support");
@@ -196,13 +215,15 @@ export default function LiveStopStructureChart({ holding, facts, stop = null, es
   useEffect(() => {
     const series = seriesRef.current;
     if (!series) return;
-    series.setData(bars || []);
-    lastBarRef.current = bars?.at(-1) ?? null;
+    // Daily candles are Coinbase's UTC days and keep their own dates.
+    const shown = (bars || []).map((bar) => (timeframe === "1d" ? bar : { ...bar, time: localTime(bar.time) }));
+    series.setData(shown);
+    lastBarRef.current = shown.at(-1) ?? null;
     if (!bars?.length) return;
     series.applyOptions({ priceFormat: priceFormat(bars.at(-1).close) });
-    // Fit once per candle size: a refresh must not undo the user's own zoom.
+    // Set the view once per candle size: a refresh must not undo the user's own zoom.
     if (fittedRef.current !== timeframe) {
-      chartRef.current?.timeScale().fitContent();
+      showRecent(chartRef.current?.timeScale(), shown.length);
       fittedRef.current = timeframe;
     }
   }, [bars, timeframe]);

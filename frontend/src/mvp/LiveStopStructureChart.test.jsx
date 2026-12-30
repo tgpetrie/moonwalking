@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import LiveStopStructureChart, { chartLines, normalizeCandlePayload, priceFormat, reachLevels } from "./LiveStopStructureChart.jsx";
+import LiveStopStructureChart, { chartLines, localTime, normalizeCandlePayload, priceFormat, reachLevels, showRecent } from "./LiveStopStructureChart.jsx";
 import { fetchMarketCandles } from "./portfolioApi.js";
 
 vi.mock("./portfolioApi.js", () => ({ fetchMarketCandles: vi.fn() }));
@@ -35,13 +35,13 @@ describe("chart lines", () => {
   it("never draws a stop at or over the price", () => {
     expect(titles({ price: 100, stop: 101, resting: [100] })).toEqual([]);
     expect(titles({ price: null, stop: 90, resting: [90] })).toEqual([]);
-    expect(titles({ price: 100, stop: 90 })).toEqual(["Stop"]);
+    expect(titles({ price: 100, stop: 90 })).toEqual(["Suggested stop"]);
     expect(titles({ price: 100, stop: 90, estimated: true })).toEqual(["Estimated stop"]);
   });
 
   it("shows the stop resting on Coinbase, once", () => {
     expect(titles({ price: 100, stop: 90, resting: [90] })).toEqual(["Your stop"]);
-    expect(titles({ price: 100, stop: 90, resting: [85] })).toEqual(["Your stop", "Stop"]);
+    expect(titles({ price: 100, stop: 90, resting: [85] })).toEqual(["Your stop", "Suggested stop"]);
   });
 
   it("names a level once when two readings are the same price", () => {
@@ -52,6 +52,26 @@ describe("chart lines", () => {
   it("keeps nearby levels on screen and lets far ones fall off", () => {
     const lines = chartLines({ price: 100, stop: 92, trim: 190, paid: 40 });
     expect(reachLevels({ minValue: 98, maxValue: 103 }, lines, 100)).toEqual({ minValue: 92, maxValue: 103 });
+  });
+
+  it("leaves room for the line names and shows fewer candles on a narrow screen", () => {
+    const view = (width) => {
+      const scale = { width: () => width, setVisibleLogicalRange: vi.fn(), fitContent: vi.fn() };
+      showRecent(scale, 168);
+      return scale.setVisibleLogicalRange.mock.calls[0]?.[0] ?? null;
+    };
+    const wide = view(580);
+    const narrow = view(265);
+    expect(wide.to).toBeGreaterThan(190);
+    expect(wide.from).toBeCloseTo(7.5);
+    expect(narrow.from).toBeCloseTo(112.5);
+    expect(narrow.to).toBeGreaterThan(195);
+    expect(view(0)).toBeNull();
+  });
+
+  it("reads in this device's local time", () => {
+    const seconds = 1_800_000_000;
+    expect(localTime(seconds)).toBe(seconds - new Date(seconds * 1000).getTimezoneOffset() * 60);
   });
 
   it("gives a cheap coin enough decimals", () => {
