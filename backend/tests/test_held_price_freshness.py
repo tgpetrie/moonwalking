@@ -535,7 +535,7 @@ def test_held_prices_refresh_on_their_own_schedule(monkeypatch):
     assert holding_feed.health()["held prices"] == failed + 1
 
 
-def test_the_refresher_starts_with_the_backend(monkeypatch):
+def test_the_refresher_starts_with_the_backend(monkeypatch, real_startup):
     class Started(Exception):
         pass
 
@@ -546,7 +546,7 @@ def test_the_refresher_starts_with_the_backend(monkeypatch):
         backend_app, "_maybe_start_held_price_refresher", Mock(side_effect=Started)
     )
     with pytest.raises(Started):
-        backend_app._mw_ensure_background_started()
+        real_startup()
 
 
 @pytest.mark.parametrize(
