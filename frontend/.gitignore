@@ -14,3 +14,6 @@ yarn-debug.log*
 yarn-error.log*
 
 BHABIT_CBMOONERS_backup_20250710_055654.zip
+
+# Bundle report, made only with ANALYZE=1
+bundle-report.html
