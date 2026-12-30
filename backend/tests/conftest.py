@@ -36,6 +36,20 @@ def _held_prices_start_empty(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def real_startup(monkeypatch):
+    """No request from a test starts the app's real loops. They never stop, so the
+    first route test left one writing live Coinbase prices every 8 seconds into
+    the prices and caches of every test after it. Returns the real startup, for
+    the tests that are about it."""
+    backend_app = sys.modules.get("app")  # slow to import: only if a test did
+    if backend_app is None:
+        return None
+    startup = backend_app._mw_ensure_background_started
+    monkeypatch.setattr(backend_app, "_mw_ensure_background_started", lambda: None)
+    return startup
+
+
+@pytest.fixture(autouse=True)
 def _live_orders_off(monkeypatch):
     """No test inherits live-order settings from the developer's environment."""
     monkeypatch.delenv("ENABLE_LIVE_COINBASE_ORDERS", raising=False)
