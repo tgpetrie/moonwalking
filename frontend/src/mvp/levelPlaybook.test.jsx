@@ -36,7 +36,8 @@ describe("buildPlaybook", () => {
   it("gives the stop trigger, a limit under it and the same risk as the table at 100%", () => {
     const { protect } = build(amp(), { slicePct: 100 });
     expect(protect).toMatchObject({ trigger: 0.0004297, limit: 0.0004279, bufferPct: 0.4, estimated: false, basis: null });
-    expect(protect.atRisk).toBeCloseTo((0.000445 - 0.0004297) * 4500000, 6);
+    expect(protect.atRisk).toBeCloseTo((0.000445 - 0.0004279 * 0.994) * 4500000, 6);
+    expect(protect.atRisk).toBeCloseTo(resolvePosture({ ...amp(), ...rules }).dollarAtRisk, 6);
   });
 
   it("falls back to support minus one ATR and says it is an estimate", () => {
@@ -58,7 +59,8 @@ describe("buildPlaybook", () => {
     fireEvent.click(screen.getByRole("button", { name: "100%" }));
     expect(card).toHaveTextContent("$680.70");
     expect(card).toHaveTextContent("Deep structure floor$575.10");
-    expect(card).toHaveTextContent("Value at risk$109.41");
+    // 2.19 coins from $730.66 to the $677.97 limit, less the 0.6% fee.
+    expect(card).toHaveTextContent("Value at risk$124.30");
     const book = buildPlaybook({ holding: zec, rules: zecRules });
     expect(paperPlanFrom(book, { slicePct: 25, assumptions: {} }).stop_trigger_price).toBe(680.70);
   });
@@ -133,7 +135,7 @@ describe("buildPlaybook", () => {
     // Three hourly ATR of 0.00000491 under the price.
     expect(playbook.protect).toMatchObject({ trigger: 0.0003852, limit: 0.0003836, basis: "3x hourly ATR under the live price", estimated: false, defended: false });
     expect(playbook.protect.distancePct).toBeCloseTo(-3.7, 6);
-    expect(playbook.protect.atRisk).toBeCloseTo((0.0004 - 0.0003852) * 1125000, 6);
+    expect(playbook.protect.atRisk).toBeCloseTo((0.0004 - 0.0003836 * 0.994) * 1125000, 6);
     expect(playbook.add.unavailable).toMatch(/below support/);
     expect(paperPlanFrom(playbook, { slicePct: 25, assumptions: {} })).toMatchObject({ stop_trigger_price: 0.0003852, stop_limit_price: 0.0003836 });
   });
@@ -155,8 +157,8 @@ describe("buildPlaybook", () => {
     expect(card).not.toHaveTextContent(/breached|0\.026309|new level/i);
     expect(card.querySelector(".playbook-level strong")).toHaveTextContent("$0.024882");
     expect(card).toHaveTextContent("-3.40% from price · 2.5x hourly ATR under the live price");
-    // A quarter of 1,000 coins, from $0.025757 down to the stop.
-    expect(card).toHaveTextContent("Value at risk$0.22");
+    // A quarter of 1,000 coins, from $0.025757 down to the $0.024508 limit, less the fee.
+    expect(card).toHaveTextContent("Value at risk$0.35");
     expect(card).toHaveTextContent("Suggested stop-limit (1.5% cushion)Stop $0.024882 / Limit $0.024508");
     expect(card).toHaveTextContent("Buy the same back at$0.024215 or lower");
     // The feed stalls: no level is offered against an old price.

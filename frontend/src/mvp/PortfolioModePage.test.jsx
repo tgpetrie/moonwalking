@@ -1002,7 +1002,9 @@ describe("Portfolio triage", () => {
       holding("BARE", 108, 2160, { orders_known: true, open_orders: [] }),
       holding("USDT", 1, 900, { orders_known: true, open_orders: [] }),
     ]);
-    expect(document.querySelector(".desk-title")).toHaveTextContent("Stops armed: 1/2 held · Est. risk to stops: ~$440 · 1 over $250 without a stop");
+    // FULL: 10 × ($108 − $99.60 less the 0.6% fee) = $90. BARE: 20 × ($108 − $89.64 less the fee) = $378.
+    expect(document.querySelector(".desk-title")).toHaveTextContent("Stops armed: 1/2 held · Est. risk to stops: ~$468 after fees · 1 over $250 without a stop");
+    expect(screen.getByRole("region", { name: "Portfolio pulse", hidden: true })).toHaveTextContent("Est. risk to stops$467.93After Coinbase's fee");
     const bare = screen.getByLabelText("BARE details").closest("tr");
     expect(bare).toHaveTextContent("$90.0016.7% under · not setSet stop");
     expect(screen.getByLabelText("FULL details").closest("tr")).toHaveTextContent("$100.007.4% under · setStop armed");

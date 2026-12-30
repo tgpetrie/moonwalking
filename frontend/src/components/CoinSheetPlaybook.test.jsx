@@ -81,7 +81,10 @@ it("holds the chart and the position playbook in one dialog, at the row's levels
   expect(within(playbook).getByText("Stop", { selector: "dt" }).nextSibling).toHaveTextContent("$111.21");
   expect(within(playbook).getByText("Trim target").nextSibling).toHaveTextContent("$125.90");
   expect(within(playbook).getByText("Typical swing (ATR)").nextSibling).toHaveTextContent("$2.29");
-  expect(within(playbook).getByText("Dollars at risk").nextSibling).toHaveTextContent("$87.90");
+  // 10 coins from $120 to the limit 0.4% under the $111.21 stop, less the 0.6% fee.
+  expect(within(playbook).getByText("Dollars at risk").nextSibling).toHaveTextContent("$98.99");
+  fireEvent.click(within(playbook).getByRole("button", { name: "100%" }));
+  expect(within(playbook).getByText("Value at risk").nextSibling).toHaveTextContent("$98.99");
   expect(within(playbook).getByRole("group", { name: "Share of position" })).toHaveTextContent("25%50%100%");
   expect(within(playbook).getByText("Adjust fee assumptions").closest("details")).not.toHaveAttribute("open");
   expect(screen.queryByTestId("chart")).toBeNull();

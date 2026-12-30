@@ -96,26 +96,6 @@ export function sortHoldingsByUrgency(holdings) {
   });
 }
 
-export function dollarValueAtRisk(holding) {
-  const price = numberOrNull(holding?.price_usd ?? holding?.current_price);
-  const stop = normalizeRiskLevels(holding).stop;
-  const quantity = numberOrNull(holding?.quantity);
-  if (price === null || stop === null || quantity === null || price <= stop) return 0;
-  return (price - stop) * quantity;
-}
-
-export function portfolioRiskSummary(holdings) {
-  return (holdings || []).reduce(
-    (summary, holding) => {
-      const state = holding?.proximity_state || deriveProximityState(holding);
-      summary.byState[state] = (summary.byState[state] || 0) + 1;
-      summary.risk += dollarValueAtRisk(holding);
-      return summary;
-    },
-    { risk: 0, byState: {} }
-  );
-}
-
 // Total of the rows `isSelected` keeps, counting only rows with a real market
 // value. An unpriced holding is not worth $0: it is left out and counted, and
 // a group of unpriced holdings only has no total at all.

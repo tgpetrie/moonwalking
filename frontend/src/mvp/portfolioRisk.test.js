@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   consistentProximityState,
   deriveProximityState,
-  dollarValueAtRisk,
-  portfolioRiskSummary,
   sortHoldingsByUrgency,
   selectionTotal,
 } from "./portfolioRisk.js";
@@ -29,16 +27,9 @@ describe("portfolio risk view helpers", () => {
     expect(deriveProximityState(holding())).toBe("ABOVE_SUPPORT");
   });
 
-  it("sorts most urgent first and calculates dollar distance to stop", () => {
+  it("sorts most urgent first", () => {
     const rows = [holding({ symbol: "SAFE", price_usd: 0.00048 }), holding({ symbol: "HIT", price_usd: 0.00039 })];
     expect(sortHoldingsByUrgency(rows).map((row) => row.symbol)).toEqual(["HIT", "SAFE"]);
-    expect(dollarValueAtRisk(holding())).toBeCloseTo(46.58, 6);
-  });
-
-  it("summarizes state counts and ignores unavailable stop levels", () => {
-    const result = portfolioRiskSummary([holding(), holding({ symbol: "NONE", risk_levels: {} })]);
-    expect(result.byState.ABOVE_SUPPORT).toBe(1);
-    expect(result.risk).toBeCloseTo(46.58, 6);
   });
 });
 
