@@ -57,7 +57,10 @@ def test_the_place_is_given_back_even_when_the_lookup_fails(api, monkeypatch):
         raise OSError("no answer")
 
     monkeypatch.setattr(backend_app, "fetch_coin_intel", broken)
-    assert api.get("/api/coin-intel?symbol=aaa").get_json()["events"]["error"] == "unavailable"
+    assert (
+        api.get("/api/coin-intel?symbol=aaa").get_json()["events"]["error"]
+        == "unavailable"
+    )
 
     monkeypatch.setattr(backend_app, "fetch_coin_intel", _intel)
     assert api.get("/api/coin-intel?symbol=aaa").get_json()["status"] == "live"
