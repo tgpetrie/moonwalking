@@ -458,6 +458,47 @@ def derive_event_read(
     }
 
 
+# Every label derive_event_read can give, said for someone who has never traded.
+# They name the signal. They don't claim the price was moving that minute,
+# because it often wasn't.
+_PLAIN_READS = {
+    "Moonwalking": {
+        "CONTINUATION FAVORED": "Very strong rise, several signs agree",
+        "STRONG · STILL UNPROVEN": "Very strong rise, little to back it up yet",
+    },
+    "Breakout": {
+        "CONTINUATION FAVORED": "Start of a rise, several signs agree",
+        "EARLY — WATCH FOR CONFIRMATION": "Start of a rise, little to back it up yet",
+    },
+    "Building": {
+        "EARLY — WATCH FOR CONFIRMATION": "Something unusual starting, still early",
+        "QUIET FLOW BUILDING": "Heavy trading, price barely moving",
+        "QUIET STRENGTH BUILDING": "Heavy trading, price edging up",
+        "DOWNSIDE PRESSURE BUILDING": "Selling picking up, still early",
+    },
+    "Reversal Risk": {
+        "DOWNSIDE PRESSURE BUILDING": "Selling getting stronger",
+        "BREAKDOWN CONFIRMED": "Strong selling, several signs agree",
+        "REVERSAL RISK RISING": "The move may be turning around",
+    },
+}
+_SHARED_PLAIN_READS = {
+    "MIXED — NO CLEAR EDGE": "Mixed signs, no clear direction",
+    "MARKET-LED MOVE": "Moving with the whole market",
+}
+
+
+def plain_read(state: str, direction: str, label: str) -> str:
+    """What a signal said, in plain words. Signals that read alike match."""
+    words = _PLAIN_READS.get(state, {}).get(label) or _SHARED_PLAIN_READS.get(label)
+    if words is None:
+        # A label with no words here yet, or a signal recorded without one.
+        name = f"{state} signal" if label == "UNCLASSIFIED" else label
+        return name[:1].upper() + name[1:].lower()
+    # Now and then the latest alert in a breakout or a moonshot points down.
+    return words.replace("rise", "fall") if direction == "down" else words
+
+
 def enrich_event(
     event: dict[str, Any],
     *,

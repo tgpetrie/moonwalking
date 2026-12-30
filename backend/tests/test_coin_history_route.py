@@ -98,6 +98,7 @@ def test_coin_history_route_no_history(
     assert data["status"] == "live"
     assert data["total_outcomes"] == 0
     assert data["signal_types"] == []
+    assert data["recent_signals"] == []
 
 
 def test_coin_history_route_returns_what_has_been_graded(tmp_path, monkeypatch):
@@ -123,6 +124,15 @@ def test_coin_history_route_returns_what_has_been_graded(tmp_path, monkeypatch):
         for c in data["signal_types"]
     ] == [("Breakout", 1, 0), ("Building", 0, 1)]
     assert all(c["win_rate"] is None for c in data["signal_types"])
+    # The list the Coin Dossier shows: what is still running, then the rest.
+    assert [
+        (line["words"], line["running"], line["count"])
+        for line in data["recent_signals"]
+    ] == [
+        ("Building signal", True, 1),
+        ("Start of a rise, several signs agree", False, 3),
+    ]
+    assert data["older_signals_left_out"] is False
 
 
 def test_scorecard_route_returns_what_has_been_graded(tmp_path, monkeypatch):

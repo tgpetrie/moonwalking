@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
+from heapq import merge
+from itertools import groupby
 from pathlib import Path
 from statistics import median
 from typing import Any, Callable, Iterable
@@ -13,6 +15,7 @@ import sqlite3
 import threading
 import time
 
+from alert_events import plain_read
 from live_ranking import build_feature_snapshot
 from outcome_gaps import HEARTBEAT_TABLE_SQL, INTERRUPTED, GapDetector, open_across_gap
 
@@ -79,6 +82,14 @@ EVIDENCE_GATE_MARKET_PERIODS = max(
     1, int(os.getenv("MW_EVIDENCE_GATE_MARKET_PERIODS", "100"))
 )
 EVIDENCE_GATE_SPAN_DAYS = max(1, int(os.getenv("MW_EVIDENCE_GATE_SPAN_DAYS", "14")))
+
+# How many lines a coin's list of recent signals holds. A busy coin has a
+# thousand or more behind it.
+RECENT_SIGNAL_LINES = 100
+
+# That list always speaks of the hour after a signal, also when
+# MW_OUTCOME_HORIZON_SECONDS has signals graded over a longer window.
+LISTED_SECONDS = 3600
 
 # Shape returned for any category whose track has not cleared the evidence
 # gate.  Every performance field is None by construction, so a learning
@@ -902,12 +913,17 @@ class SignalOutcomeStore:
         )
         return cards
 
+    @property
+    def _longest_window(self) -> int:
+        """A price read longer than this after a signal came too late to use."""
+        return self.horizon_seconds + self._gaps.seconds
+
     def _pending_after(self, now_ts: int | None) -> int:
         """Open windows that started by this time are overdue, not pending.
 
         The grader should have closed them already, so they finish interrupted.
         """
-        return int(now_ts or time.time()) - self.horizon_seconds - self._gaps.seconds
+        return int(now_ts or time.time()) - self._longest_window
 
     def scorecard(
         self, *, min_samples: int = 5, now_ts: int | None = None
@@ -993,11 +1009,88 @@ class SignalOutcomeStore:
             "signal_types": cards,
         }
 
+    def _price_path(self, row: Any, running: bool) -> dict[str, float | None]:
+        """How far the price itself went after a signal, up being positive.
+
+        The stored figures aren't like that. They are positive when the price
+        went the signal's way, so for a down signal, when it fell.
+        """
+        side = -1.0 if row["direction"] == "down" else 1.0
+        watched = row["last_ts"] - row["started_ts"]
+        move = None
+        if running:
+            if watched > 0:  # a price has come in since
+                move = (row["last_price"] / row["start_price"] - 1.0) * 100.0
+        elif row["return_60m"] is not None and watched <= self._longest_window:
+            # Rows from before outcome_gaps can hold a price here that was read
+            # hours or days later, which is why the time is checked too.
+            move = side * row["return_60m"]
+        if move is None:
+            return {"move_pct": None, "high_pct": None, "low_pct": None}
+        if watched > LISTED_SECONDS + self._gaps.seconds:
+            # The extremes were kept past the hour, so they may be from after it.
+            return {"move_pct": round(move, 3), "high_pct": None, "low_pct": None}
+        # That last price can be read just after the extremes stop being kept.
+        reached = (side * row["max_favorable_pct"], side * row["max_adverse_pct"], move)
+        return {
+            "move_pct": round(move, 3),
+            "high_pct": round(max(reached), 3),
+            "low_pct": round(min(reached), 3),
+        }
+
+    def _recent_signals(
+        self, open_rows: list[Any], finished_rows: list[Any], running_after: int
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """What a coin's signals said and what its price did next, newest first.
+
+        Signals that read alike share a line within one market period, which
+        follows the first of them. Those still inside their hour get lines of
+        their own, on top. The flag says whether older signals were left out.
+
+        No line says whether a signal was right. That is a grade, and grades can
+        be counted into the success rate this module withholds.
+        """
+        lines: list[dict[str, Any]] = []
+        left_out = False
+        newest_first = merge(
+            open_rows, finished_rows, key=lambda row: row["started_ts"], reverse=True
+        )
+        for _, period in groupby(
+            newest_first, key=lambda row: row["started_ts"] // MARKET_PERIOD_SECONDS
+        ):
+            if len(lines) >= RECENT_SIGNAL_LINES:
+                left_out = True
+                break
+            alike: dict[tuple[str, bool], list[Any]] = {}
+            for row in period:
+                words = plain_read(
+                    row["primary_state"], row["direction"], row["read_label"]
+                )
+                running = not row["complete"] and row["started_ts"] > running_after
+                alike.setdefault((words, running), []).append(row)
+            for (words, running), rows in alike.items():
+                first = rows[-1]
+                lines.append(
+                    {
+                        "words": words,
+                        "running": running,
+                        "count": len(rows),
+                        "first_ts": first["started_ts"],
+                        "last_ts": rows[0]["started_ts"],
+                        "price": first["start_price"],
+                        **self._price_path(first, running),
+                    }
+                )
+        lines.sort(key=lambda line: (line["running"], line["first_ts"]), reverse=True)
+        left_out = left_out or len(lines) > RECENT_SIGNAL_LINES
+        return lines[:RECENT_SIGNAL_LINES], left_out
+
     def coin_scorecard(
         self, product_id: str, *, min_samples: int = 5, now_ts: int | None = None
     ) -> dict[str, Any]:
-        """One coin's signals: published rates, plus how much has been graded.
+        """One coin's signals: the recent ones, and how much has been graded.
 
+        ``recent_signals`` is what the price did after each one, never a grade.
         ``coin_graded_periods``, ``pending_open_windows`` and
         ``market_wide_graded_periods`` count every graded row, controlled or
         not. They show that collection is working. They are never evidence for
@@ -1008,27 +1101,36 @@ class SignalOutcomeStore:
             # The unary plus keeps both reads on the (product_id, complete)
             # index. Without it SQLite picks (complete, started_ts), and the
             # first one reads every finished row of every coin.
-            rows = conn.execute(
-                """
-                SELECT primary_state, direction, read_label, outcome,
-                       return_5m, return_15m, return_30m, return_60m,
-                       max_favorable_pct, max_adverse_pct, started_ts,
-                       methodology_version
-                FROM signal_outcomes
-                WHERE complete = 1 AND outcome != 'interrupted' AND product_id = ?
-                ORDER BY +started_ts DESC
-                """,
-                (product_id,),
-            ).fetchall()
-            open_rows = conn.execute(
-                "SELECT primary_state, direction, read_label FROM signal_outcomes "
-                "WHERE product_id = ? AND complete = 0 AND +started_ts > ?",
-                (product_id, self._pending_after(now_ts)),
-            ).fetchall()
+            finished_rows, open_rows = (
+                conn.execute(
+                    """
+                    SELECT primary_state, direction, read_label, outcome, complete,
+                           started_ts, start_price, last_ts, last_price,
+                           return_5m, return_15m, return_30m, return_60m,
+                           max_favorable_pct, max_adverse_pct, methodology_version
+                    FROM signal_outcomes
+                    WHERE product_id = ? AND complete = ?
+                    ORDER BY +started_ts DESC
+                    """,
+                    (product_id, complete),
+                ).fetchall()
+                for complete in (1, 0)
+            )
             publishing = self.publication_enabled(conn)
             controls_active = self.controls_active(conn)
         finally:
             conn.close()
+
+        pending_after = self._pending_after(now_ts)
+        past_the_hour = max(0, self.horizon_seconds - LISTED_SECONDS)
+        recent_signals, older_signals_left_out = self._recent_signals(
+            open_rows, finished_rows, pending_after + past_the_hour
+        )
+        # The list also shows signals nobody could grade. Nothing below may.
+        rows = [
+            row for row in finished_rows if row["outcome"] not in (None, INTERRUPTED)
+        ]
+        open_rows = [row for row in open_rows if row["started_ts"] > pending_after]
 
         coin_periods: dict[SignalKey, set[int]] = {}
         for row in rows:
@@ -1099,6 +1201,8 @@ class SignalOutcomeStore:
                 else len(all_coin_periods.union(*market_periods.values()))
             ),
             "signal_types": cards,
+            "recent_signals": recent_signals,
+            "older_signals_left_out": older_signals_left_out,
         }
 
 

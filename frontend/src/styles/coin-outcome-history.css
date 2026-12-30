@@ -1,0 +1,233 @@
+/*
+ * "Track Record" in the Coin Dossier (CoinOutcomeHistory.jsx).
+ *
+ * The time and the next-hour move carry each line. Everything else is quieter.
+ * Amber and violet say which way the price went, as on the board. They don't
+ * say whether the signal was right.
+ */
+
+.coh-section {
+    /* Time, signal, price then, next hour, highest, lowest. The figures move
+       closer together before the signal's words have to wrap. */
+    --coh-columns: 5rem minmax(17rem, 1fr) minmax(5.5rem, 7rem) minmax(6.5rem, 8rem)
+        minmax(4rem, 6rem) minmax(4rem, 6rem);
+
+    margin-top: var(--space-5);
+    padding-top: var(--space-5);
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    color: var(--text-primary);
+    font-variant-numeric: lining-nums tabular-nums;
+}
+
+.coh-section h3 {
+    margin: 0;
+    font-size: var(--text-xl);
+}
+
+.coh-intro,
+.coh-note {
+    margin: var(--space-1) 0 0;
+    font-size: var(--text-sm);
+    line-height: 1.5;
+    color: var(--text-muted);
+}
+
+.coh-note {
+    margin-top: var(--space-4);
+}
+
+/* A day, or the signals still inside their hour */
+
+.coh-group,
+.coh-line {
+    display: grid;
+    grid-template-columns: var(--coh-columns);
+    column-gap: var(--space-4);
+    align-items: baseline;
+}
+
+.coh-group {
+    margin-top: var(--space-6);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.coh-group h4 {
+    grid-column: 1 / 3;
+    margin: 0;
+    font-size: var(--text-base);
+    font-weight: 700;
+}
+
+.coh-group small {
+    margin-left: var(--space-2);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+.coh-group__columns {
+    display: contents;
+}
+
+.coh-group__columns > span {
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    text-align: right;
+}
+
+.coh-lines {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+/* One signal */
+
+.coh-line {
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.coh-line__time {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.coh-line__words {
+    display: block;
+    font-size: var(--text-base);
+    line-height: 1.4;
+}
+
+.coh-line__repeats {
+    display: block;
+    margin-top: 2px;
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+}
+
+.coh-fact {
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.coh-fact--price .coh-fact__value {
+    font-size: var(--text-sm);
+    color: var(--price-current);
+}
+
+.coh-fact--move[data-tone="up"] .coh-fact__value,
+.coh-fact--move[data-tone="down"] .coh-fact__value,
+.coh-fact--move[data-tone="flat"] .coh-fact__value {
+    font-size: var(--text-lg);
+    font-weight: 700;
+}
+
+.coh-fact--move[data-tone="up"] .coh-fact__value {
+    color: var(--signal-positive);
+}
+
+.coh-fact--move[data-tone="down"] .coh-fact__value {
+    color: var(--signal-negative);
+}
+
+/* Below the list */
+
+.coh-more {
+    display: block;
+    margin: var(--space-5) auto 0;
+    min-height: 34px;
+    padding: 0 var(--space-4);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: var(--r-2);
+    background: transparent;
+    color: var(--text-primary);
+    font: 700 var(--text-2xs) / 1 var(--font-sans);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    cursor: pointer;
+}
+
+.coh-more:hover {
+    border-color: var(--accent-primary);
+}
+
+.coh-more:focus-visible,
+.coh-how > summary:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+}
+
+.coh-how {
+    margin-top: var(--space-5);
+    font-size: var(--text-xs);
+    line-height: 1.6;
+    color: var(--text-muted);
+}
+
+.coh-how > summary {
+    width: fit-content;
+    cursor: pointer;
+}
+
+.coh-how > p {
+    max-width: 38rem;
+    margin: var(--space-2) 0 0;
+}
+
+@media (min-width: 901px) {
+    /* The column names are above, so these are for screen readers only. Each is
+       held inside its own figure, or it would stretch the window behind it. */
+    .coh-fact {
+        position: relative;
+    }
+
+    .coh-fact__label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+}
+
+@media (max-width: 900px) {
+    /* Time and move on top, then the signal, then the smaller figures. */
+    .coh-group {
+        display: block;
+    }
+
+    .coh-group__columns {
+        display: none;
+    }
+
+    .coh-line {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-1) var(--space-4);
+    }
+
+    .coh-fact--move {
+        order: 1;
+        margin-left: auto;
+    }
+
+    .coh-line__signal {
+        order: 2;
+        flex-basis: 100%;
+    }
+
+    .coh-fact--price,
+    .coh-fact--edge {
+        order: 3;
+    }
+
+    .coh-more {
+        width: 100%;
+        min-height: 44px;
+    }
+}
