@@ -827,12 +827,21 @@ class HoldingsBriefStore:
             conn.close()
         return dict(row) if row else None
 
-    def alerts_sent_since(self, since_ts: float, *, urgent: bool) -> int:
+    def alerts_sent_since(
+        self, since_ts: float, *, urgent: bool, rises: bool | None = None
+    ) -> int:
+        """Messages delivered since then. ``rises`` narrows the count to sharp
+        rises (True) or to everything else (False): each has its own limit."""
+        only = {
+            None: "",
+            True: " AND kind = 'sharp_rise'",
+            False: " AND kind != 'sharp_rise'",
+        }[rises]
         conn = self._connect()
         try:
             row = conn.execute(
                 "SELECT COUNT(*) FROM holdings_watch_alerts "
-                "WHERE delivered = 1 AND urgent = ? AND ts >= ?",
+                "WHERE delivered = 1 AND urgent = ? AND ts >= ?" + only,
                 (1 if urgent else 0, int(since_ts)),
             ).fetchone()
         finally:

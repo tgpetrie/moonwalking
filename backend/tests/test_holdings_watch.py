@@ -48,6 +48,7 @@ def _clean_env(monkeypatch):
         "MW_WATCH_SENSITIVITY",
         "MW_WATCH_COOLDOWN_SECONDS",
         "MW_WATCH_MAX_MINOR_PER_DAY",
+        "MW_WATCH_MAX_RISE_PER_DAY",
         "MW_WATCH_MAX_URGENT_PER_HOUR",
         "MW_WATCH_LARGE_USD",
         "MW_WATCH_MEDIUM_USD",
@@ -293,6 +294,66 @@ def test_minor_alerts_respect_daily_cap_but_urgent_do_not(store, monkeypatch):
     assert (
         hw.deliver(urgent, store=store, sender=sender, now=30)[0]["delivery"] == "sent"
     )
+
+
+def test_sharp_rises_have_a_daily_limit_of_their_own(tmp_path, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_MAX_MINOR_PER_DAY", "1")
+    monkeypatch.setenv("MW_WATCH_MAX_RISE_PER_DAY", "2")
+    path = tmp_path / "watch.sqlite"
+    sender = FakeSender()
+
+    def send(store, events, now):
+        return hw.deliver(events, store=store, sender=sender, now=now)[0]["delivery"]
+
+    def near_trim(symbol):
+        return hw.evaluate(
+            [_entry(symbol, trim=101)],
+            {symbol: 100.5},
+            tape=hw.PriceTape(),
+            now=1,
+            total_usd=50_000,
+        )
+
+    def rise(symbol):
+        tape = hw.PriceTape()
+        tape.add(symbol, 0, 100.0)
+        tape.add(symbol, 300, 104.0)
+        events = hw.evaluate(
+            [_entry(symbol, trim=200)],
+            {symbol: 104.0},
+            tape=tape,
+            now=300,
+            total_usd=50_000,
+        )
+        assert _kinds(events) == ["sharp_rise"]
+        return events
+
+    store = hb.HoldingsBriefStore(path)
+    assert send(store, rise("AAA"), 10) == "sent"
+    assert send(store, rise("BBB"), 20) == "sent"
+    # Two rises took nothing from the other messages' limit of one.
+    assert send(store, near_trim("CCC"), 30) == "sent"
+    assert send(store, near_trim("DDD"), 40) == "skipped:daily_cap"
+    assert send(store, rise("EEE"), 50) == "skipped:daily_cap"
+
+    restarted = hb.HoldingsBriefStore(path)  # both limits survive a restart
+    assert send(restarted, rise("FFF"), 60) == "skipped:daily_cap"
+    assert send(restarted, near_trim("GGG"), 70) == "skipped:daily_cap"
+    assert restarted.alerts_sent_since(0, urgent=False, rises=True) == 2
+    assert restarted.alerts_sent_since(0, urgent=False, rises=False) == 1
+
+
+def test_a_sharp_rise_goes_out_when_the_other_limit_is_used_up(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_MAX_MINOR_PER_DAY", "0")
+    tape = hw.PriceTape()
+    tape.add("SOL", 0, 100.0)
+    tape.add("SOL", 300, 104.0)
+    events = hw.evaluate(
+        [_entry(trim=200)], {"SOL": 104.0}, tape=tape, now=300, total_usd=50_000
+    )
+    sender = FakeSender()
+    result = hw.deliver(events, store=store, sender=sender, now=300)
+    assert result[0]["delivery"] == "sent" and len(sender.sent) == 1
 
 
 def test_urgent_alerts_have_an_hourly_ceiling(store, monkeypatch):

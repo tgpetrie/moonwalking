@@ -267,8 +267,11 @@ alerts on half the move, 0.5 needs twice the move.
   the stop, a bigger move, more volume, or about a third closer to the stop).
   It is marked "worse than the last alert".
 - **Caps**: minor alerts stop after 10 a day (`MW_WATCH_MAX_MINOR_PER_DAY`;
-  the Send test message button counts here). Urgent alerts ignore that cap
-  but stop after 12 an hour as a safety net (`MW_WATCH_MAX_URGENT_PER_HOUR`).
+  the Send test message button counts here). Sharp rises have their own limit
+  of 8 a day (`MW_WATCH_MAX_RISE_PER_DAY`) and do not count toward the 10:
+  sharing that limit, they nearly always came after it was used up. Urgent
+  alerts ignore both limits but stop after 12 an hour as a safety net
+  (`MW_WATCH_MAX_URGENT_PER_HOUR`).
   The brief's own level-move messages stop after 6 a day
   (`MW_HOLDINGS_BRIEF_MAX_PER_DAY`).
 - Every alert, sent or not, is listed on the page under **Live alerts** with
@@ -349,7 +352,8 @@ in the same chat.
 | `MW_WATCH_DIGEST_WINDOW_SECONDS` | `900` | Rolling window for counting dips; the digest closes after this much quiet |
 | `MW_WATCH_COOLDOWN_SECONDS` | `1800` | Quiet time per coin and event, except stop hits |
 | `MW_WATCH_STOP_COOLDOWN_SECONDS` | `2700` | Quiet time after a stop hit, between `1800` and `3600` |
-| `MW_WATCH_MAX_MINOR_PER_DAY` | `10` | Daily cap for minor alerts |
+| `MW_WATCH_MAX_MINOR_PER_DAY` | `10` | Daily cap for minor alerts other than sharp rises |
+| `MW_WATCH_MAX_RISE_PER_DAY` | `8` | Daily cap for sharp-rise alerts; `0` keeps them off Telegram |
 | `MW_WATCH_MAX_URGENT_PER_HOUR` | `12` | Hourly ceiling for urgent alerts |
 | `MW_HOLDINGS_BRIEF_NOTIFY_KINDS` | `stop_moved` | Brief changes that message you |
 | `MW_HOLDINGS_BRIEF_MAX_PER_DAY` | `6` | Daily cap for brief messages |

@@ -14511,7 +14511,7 @@ def get_holdings_brief():
                 **telegram_sender.status(),
                 "max_minor_per_day": holdings_watch.max_minor_per_day(),
                 "minor_sent_last_24h": store.alerts_sent_since(
-                    now - 86_400, urgent=False
+                    now - 86_400, urgent=False, rises=False
                 ),
                 "urgent_sent_last_hour": store.alerts_sent_since(
                     now - 3600, urgent=True
@@ -14545,7 +14545,7 @@ def post_holdings_brief_test():
     store = holdings_brief.get_store()
     now = time.time()
     if (
-        store.alerts_sent_since(now - 86_400, urgent=False)
+        store.alerts_sent_since(now - 86_400, urgent=False, rises=False)
         >= holdings_watch.max_minor_per_day()
     ):
         return jsonify({"ok": False, "detail": "daily_cap"}), 429
