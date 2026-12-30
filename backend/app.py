@@ -14338,6 +14338,24 @@ def get_clean_zone_springs():
     return response
 
 
+_usual_hours_cache = None
+
+
+def _usual_hours():
+    """Each coin's ordinary hour, for the Scorecard's comparison."""
+    global _usual_hours_cache
+    if _usual_hours_cache is None:
+        import alert_scorecard
+
+        _usual_hours_cache = alert_scorecard.UsualHours(
+            lambda symbol: _fetch_coinbase_candles(
+                f"{symbol}-USD", granularity=3600, count=300
+            ),
+            pace=_levels_fetch_pace,
+        )
+    return _usual_hours_cache
+
+
 @app.get("/api/holdings-brief/alerts")
 def get_holdings_past_alerts():
     """Past alerts on the owner's coins and where the price was an hour later."""
@@ -14349,13 +14367,15 @@ def get_holdings_past_alerts():
         return error
     days = min(max(request.args.get("days", 7, type=int), 1), 14)
     now = time.time()
-    response = jsonify(
-        {
-            "days": days,
-            "server_now": int(now),
-            "alerts": holding_levels.past_alerts(holdings_brief.get_store(), now, days),
-        }
-    )
+    alerts = holding_levels.past_alerts(holdings_brief.get_store(), now, days)
+    body = {"days": days, "server_now": int(now), "alerts": alerts}
+    if request.args.get("usual") == "1":
+        # The Scorecard sets each coin's ordinary hour beside its alerts. It
+        # leaves out very small positions, so their candles are not asked for.
+        body["usual"], body["waiting"] = _usual_hours().lookup(
+            sorted({line["symbol"] for line in alerts if not line["small"]})
+        )
+    response = jsonify(body)
     response.headers["Cache-Control"] = "no-store"
     return response
 

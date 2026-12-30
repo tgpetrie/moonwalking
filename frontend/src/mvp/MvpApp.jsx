@@ -11,14 +11,14 @@ import { useCoinIconMap } from "../utils/coinIcons.js";
 import { DeskProvider, StatusChip, feedStatus } from "./Desk.jsx";
 import PortfolioModePage from "./PortfolioModePage.jsx";
 import PortfolioRiskBoard, { clearRiskBoardSnapshots } from "../components/PortfolioRiskBoard.jsx";
-import AgentsPage from "./AgentsPage.jsx";
+import ScorecardPage from "./ScorecardPage.jsx";
 import AlertsPage from "./AlertsPage.jsx";
 import ScorecardRedesignPage from "../components/ScorecardRedesignPage.jsx";
 import bhabitWordmark from "../assets/brand/bhabit-wordmark.svg";
 import moonRabbitMark from "../assets/brand/moon-rabbit-mark.svg";
 import bhabitRabbitStencil from "../assets/brand/moon-rabbit-silhouette.svg";
 import PasswordField from "./PasswordField.jsx";
-import { Activity, Bell, Bot, ClipboardCheck, LayoutDashboard, ListChecks, LogOut, Pin, PinOff, Settings, ShieldAlert, UserRound, Wallet } from "lucide-react";
+import { Activity, Bell, ClipboardCheck, LayoutDashboard, ListChecks, LogOut, Pin, PinOff, Settings, ShieldAlert, UserRound, Wallet } from "lucide-react";
 import { CoinDetailProvider, CoinOpen } from "./CoinDetail.jsx";
 import "../styles/mvp-shell.css";
 // Cockpit design layer for every member route; last so it wins the cascade.
@@ -63,6 +63,8 @@ const legacyMemberRouteMap = {
   "/watchlists": APP_WATCHLISTS_PATH,
   "/portfolio": APP_PORTFOLIO_PATH,
   "/settings": APP_SETTINGS_PATH,
+  // The Agents page was removed; old links land on the dashboard.
+  [APP_AGENTS_PATH]: APP_DASHBOARD_PATH,
   // The redesign is now the only scorecard (original and side-by-side
   // compare retired 2026-09-23). Old variant links land on it.
   [APP_SCORECARD_REDESIGN_PATH]: APP_SCORECARD_PATH,
@@ -1132,7 +1134,6 @@ function MemberShell({
     { label: "Alerts", to: APP_ALERTS_PATH, Icon: Bell },
     { label: "Risk Board", to: APP_RISK_PATH, Icon: ShieldAlert },
     { label: "Scorecard", to: APP_SCORECARD_PATH, Icon: ClipboardCheck },
-    { label: "Agents", to: APP_AGENTS_PATH, Icon: Bot },
     { label: "Settings", to: APP_SETTINGS_PATH, Icon: Settings },
   ];
   // The sidebar is a slim icon rail that opens over the page on hover or
@@ -1210,7 +1211,7 @@ function MemberShell({
       </aside>
 
       <main className="mw-workspace" key={session.id || session.email || session.username}>
-        {![APP_PORTFOLIO_PATH, APP_AGENTS_PATH, APP_ALERTS_PATH].includes(currentPath) && <header className="mw-member-header">
+        {![APP_PORTFOLIO_PATH, APP_ALERTS_PATH, APP_SCORECARD_PATH].includes(currentPath) && <header className="mw-member-header">
           <div>
             <p className="mw-eyebrow">Member workspace</p>
             <h1>
@@ -2392,6 +2393,7 @@ export default function MvpApp() {
         return <ForgotPasswordPage navigate={navigate} />;
       case "/reset-password":
         return <ResetPasswordPage navigate={navigate} />;
+      case APP_AGENTS_PATH:
       case APP_DASHBOARD_PATH:
         return (
           <DashboardPage
@@ -2421,8 +2423,6 @@ export default function MvpApp() {
         );
       case APP_PORTFOLIO_PATH:
         return <PortfolioModePage owner={session.id || session.email || session.username} />;
-      case APP_AGENTS_PATH:
-        return <AgentsPage />;
       case APP_ALERTS_PATH:
         return <AlertsPage />;
       case APP_RISK_PATH:
@@ -2437,7 +2437,7 @@ export default function MvpApp() {
       case APP_SCORECARD_PATH:
       case APP_SCORECARD_REDESIGN_PATH:
       case APP_SCORECARD_COMPARE_PATH:
-        return <ScorecardRedesignPage />;
+        return <ScorecardPage />;
       case APP_SETTINGS_PATH:
         return (
           <SettingsPage

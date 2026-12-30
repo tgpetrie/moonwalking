@@ -70,7 +70,6 @@ vi.mock("./LosersTable3Min.jsx", () => ({
 }));
 vi.mock("./WatchlistPanel.jsx", () => ({ default: () => null }));
 vi.mock("./LiveLeaderboard.jsx", () => ({ default: () => null }));
-vi.mock("../mvp/AgentsPage.jsx", () => ({ default: () => <div>Mission Control deck</div> }));
 vi.mock("./MarketSignalCard.jsx", () => ({
   default: () => <div>Unsupported market verdict</div>,
 }));
@@ -121,7 +120,6 @@ describe("DashboardShell brand alignment", () => {
     expect(Array.from(views.querySelectorAll("button"), (b) => b.textContent)).toEqual([
       "Live Tape",
       "Cycle Atlas & Pulse",
-      "Mission Control",
     ]);
     expect(screen.getByRole("button", { name: "Live Tape" })).toHaveAttribute("aria-pressed", "true");
     expect(Array.from(desk.querySelectorAll("a"), (a) => [a.textContent, a.getAttribute("href")])).toEqual([
@@ -155,9 +153,6 @@ describe("DashboardShell industry pulse", () => {
     expect(pulse).toHaveAttribute("data-clickable", "yes");
     expect(pulse.closest(".bh-rail-stack")).not.toBeNull();
     expect(screen.queryByText("IGNITION (1M)")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Mission Control" }));
-    expect(screen.getByText("Mission Control deck")).toBeInTheDocument();
-    expect(screen.queryByTestId("industry-pulse-mount")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Live Tape" }));
     expect(screen.getByText("IGNITION (1M)")).toBeInTheDocument();
   });

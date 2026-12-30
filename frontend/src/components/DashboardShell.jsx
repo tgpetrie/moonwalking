@@ -19,7 +19,6 @@ import WatchlistPanel from "./WatchlistPanel.jsx";
 import { ROW_CUE_LEGEND } from "../utils/rowCue.js";
 import LiveLeaderboard from "./LiveLeaderboard.jsx";
 import IndustryPulse from "./IndustryPulse.jsx";
-import AgentsPage from "../mvp/AgentsPage.jsx";
 import { useMacroCycleScan } from "../hooks/useMacroCycleScan.js";
 import useHoldingSymbols from "./alerts/useHoldingSymbols.js";
 import bhabitWordmark from "../assets/brand/bhabit-wordmark.svg";
@@ -29,7 +28,6 @@ import moonRabbitMark from "../assets/brand/moon-rabbit-mark.svg";
 const WORKSPACE_VIEWS = [
   ["live", "Live Tape"],
   ["atlas", "Cycle Atlas & Pulse"],
-  ["agents", "Mission Control"],
 ];
 const DESK_PAGES = [
   ["/app/watchlists", "Watchlists"],
@@ -535,8 +533,6 @@ export default function DashboardShell({ onInfo }) {
       </header>
 
       <div ref={boardRef} className="board-core mw-board" data-board="1">
-        {workspaceView === "agents" ? <div className="mw-app"><AgentsPage /></div> : null}
-        {workspaceView !== "agents" ? <>
         {/* 1 Hour Price Change Banner - Full Width */}
         {workspaceView === "live" ? <div className="bh-banner-block">
           <div className="bh-banner-label">1H PRICE</div>
@@ -673,7 +669,6 @@ export default function DashboardShell({ onInfo }) {
           <div className="bh-banner-label">1H VOLUME</div>
           <VolumeBannerScroll tokens={bannerVolume1h} loading={uiLoading} speed={BANNER_SPEED} />
         </div> : null}
-        </> : null}
       </div>
 
       {/* Insights floating card aligned to board rails */}

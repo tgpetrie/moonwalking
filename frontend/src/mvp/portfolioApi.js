@@ -42,6 +42,11 @@ export function fetchPastAlerts(days = 7) {
   return jsonRequest(`/api/holdings-brief/alerts?days=${days}`);
 }
 
+// The same alerts, with each coin's ordinary hour to compare them against.
+export function fetchScorecardAlerts(days = 14) {
+  return jsonRequest(`/api/holdings-brief/alerts?days=${days}&usual=1`);
+}
+
 export async function sendHoldingsBriefTest() {
   const response = await fetch(apiUrl("/api/holdings-brief/test"), {
     method: "POST",
