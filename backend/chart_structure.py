@@ -448,7 +448,7 @@ def multiyear_cycle_anatomy(
         },
         {
             "step": "current_stage",
-            "text": f"Now {_money(price)} · {stage_label}"
+            "text": f"Last daily close {_money(price)} · {stage_label}"
             + (
                 f" · {percentile:.0f}% of the base range"
                 if percentile is not None

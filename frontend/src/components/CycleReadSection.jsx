@@ -187,9 +187,10 @@ function PivotAndStop({ top, context }) {
           {pivot && finite(pivot.price) ? (
             <>
               <span className="cycle-read__price">{price(pivot.price)}</span>
-              <span className="cycle-read__faint">{signedPct(pivot.distance_pct) ? `${signedPct(pivot.distance_pct)} from price` : ''}</span>
+              <span className="cycle-read__faint">{signedPct(pivot.distance_pct) ? `${signedPct(pivot.distance_pct)} from the last close` : ''}</span>
               <span className="cycle-read__text">
-                {atSupport && pivot.message ? pivot.message
+                {/* Written here so the price reads the same as the one beside it. */}
+                {atSupport && pivot.message ? `Break above ${price(pivot.price)} signals cycle low is in`
                   : top ? 'The last swing high above price. Price is not at multi-year support, so a break is not read as a cycle low.'
                     : 'The last swing high above price.'}
               </span>
@@ -245,7 +246,7 @@ function Clusters({ clusters }) {
                 {cluster.retracement_ratio} retracement meets {cluster.extension_ratio} extension
               </span>
               <span className="cycle-read__faint">
-                {[signedPct(cluster.distance_pct) ? `${signedPct(cluster.distance_pct)} from price` : null,
+                {[signedPct(cluster.distance_pct) ? `${signedPct(cluster.distance_pct)} from the last close` : null,
                   finite(cluster.spread_pct) ? `${cluster.spread_pct}% apart` : null].filter(Boolean).join(' · ')}
               </span>
             </li>

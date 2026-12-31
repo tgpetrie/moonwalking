@@ -4,7 +4,6 @@
    BHABIT Integration
    ============================================================ */
 
-.cp-dossier-score,
 .cp-cycle-story {
     padding: 16px;
     margin-bottom: 16px;
@@ -12,24 +11,9 @@
     border-radius: var(--r-3);
     background: var(--sentiment-card-bg);
 }
-.cp-dossier-score p,
 .cp-cycle-story p {
     color: var(--sentiment-subtext);
     font-size: 0.8rem;
-}
-.cp-dossier-gauges {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 12px;
-}
-.cp-dossier-gauges article {
-    padding: 10px;
-    background: var(--sentiment-glass);
-}
-.cp-dossier-gauges meter {
-    display: block;
-    width: 100%;
-    margin: 8px 0;
 }
 .cp-dossier-section {
     border-top: 1px solid var(--sentiment-border);
@@ -3824,57 +3808,55 @@ a.news-item-title:hover {
 .cp-strip--positive { --cp-strip-accent: var(--sentiment-pos); }
 .cp-strip--negative { --cp-strip-accent: var(--sentiment-neg); }
 
-.cp-strip__top {
+.cp-strip__read {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.8rem;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.2rem 0.8rem;
     min-width: 0;
 }
 
+.cp-strip__verdict {
+    color: var(--sentiment-neu);
+    font-size: 1.55rem;
+    font-weight: 800;
+    line-height: 1.1;
+}
+
+.cp-strip--positive .cp-strip__verdict { color: var(--sentiment-pos); }
+.cp-strip--negative .cp-strip__verdict { color: var(--sentiment-neg); }
+
 .cp-strip__headline {
-    flex: 1 1 auto;
+    flex: 1 1 16rem;
     min-width: 0;
     margin: 0;
     color: var(--sentiment-text);
-    font-size: 0.98rem;
-    font-weight: 700;
-    line-height: 1.25;
+    font-size: 0.95rem;
+    font-weight: 600;
+    line-height: 1.35;
 }
 
-.cp-strip__tape {
-    display: inline-flex;
-    flex: 0 0 auto;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.15rem 0.5rem;
-    max-width: 52%;
-    padding: 0.28rem 0.55rem;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: rgba(0, 0, 0, 0.28);
-    color: rgba(255, 255, 255, 0.62);
-    font: 400 0.64rem/1.3 'Fragment Mono', 'JetBrains Mono', monospace;
-    letter-spacing: 0.02em;
+.cp-strip__line {
+    margin: 0;
+    color: var(--sentiment-text);
+    font-size: 0.82rem;
+    line-height: 1.4;
 }
 
-.cp-strip__tape > * + *::before {
-    content: "·";
-    margin-right: 0.5rem;
-    color: rgba(255, 255, 255, 0.3);
-}
-
-.cp-strip__tape--positive { border-color: rgba(69, 255, 179, 0.3); }
-.cp-strip__tape--negative { border-color: rgba(174, 75, 245, 0.4); }
-
-.cp-strip__posture {
+.cp-strip__line > span {
+    display: block;
+    color: rgba(255, 255, 255, 0.45);
+    font-size: 0.6rem;
     font-weight: 700;
     letter-spacing: 0.06em;
-    color: var(--sentiment-text);
+    text-transform: uppercase;
 }
 
-.cp-strip__tape--positive .cp-strip__posture { color: var(--sentiment-pos); }
-.cp-strip__tape--negative .cp-strip__posture { color: var(--sentiment-neg); }
+.cp-strip__facts {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.62);
+    font: 400 0.7rem/1.4 'Fragment Mono', 'JetBrains Mono', monospace;
+}
 
 .cp-strip__levels {
     display: grid;
@@ -3913,13 +3895,6 @@ a.news-item-title:hover {
     color: rgba(255, 255, 255, 0.9);
     font: 600 0.8rem/1.2 'JetBrains Mono', 'Fira Code', monospace;
     white-space: nowrap;
-}
-
-.cp-strip__risk {
-    margin: 0;
-    color: var(--sentiment-neg);
-    font-size: 0.74rem;
-    line-height: 1.35;
 }
 
 .cp-chart-hero > div:first-child {
@@ -4029,7 +4004,6 @@ a.news-item-title:hover {
 .cp-tape-posture--positive { border-left-color: var(--sentiment-pos); }
 .cp-tape-posture--negative { border-left-color: var(--sentiment-neg); }
 
-.cp-tape-posture__early,
 .cp-tape-posture__line {
     margin: 0.4rem 0 0;
     color: var(--sentiment-subtext);
@@ -4075,16 +4049,6 @@ a.news-item-title:hover {
 }
 
 @media (max-width: 720px) {
-    .cp-strip__top {
-        flex-direction: column;
-        align-items: flex-start;
-    }
-
-    .cp-strip__tape {
-        max-width: 100%;
-        justify-content: flex-start;
-    }
-
     .cp-strip__levels {
         grid-template-columns: 1fr;
     }
@@ -4122,7 +4086,6 @@ a.news-item-title:hover {
   .sentiment-popup[data-sentiment-symbol] .popup-header .header-text p { display: none; }
   .sentiment-popup[data-sentiment-symbol] .popup-header .header-right { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; width: 100%; }
   .sentiment-popup[data-sentiment-symbol] .popup-header .header-right > .data-link-state { display: none; }
-  .sentiment-popup[data-sentiment-symbol] .popup-header .cp-identity__score { flex: 0 0 auto; min-width: 0; margin: 0; padding-inline: 8px; }
   .sentiment-popup[data-sentiment-symbol] .popup-header .coinbase-trade-cta { flex: 1 1 0; width: auto; min-width: 0; min-height: 44px; padding: 6px; gap: 5px; font-size: 0.68rem; letter-spacing: 0; }
   .sentiment-popup[data-sentiment-symbol] .coinbase-trade-cta > :first-child { flex: none; }
   .sentiment-popup[data-sentiment-symbol] .coinbase-trade-cta > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

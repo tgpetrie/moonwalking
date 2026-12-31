@@ -7,21 +7,20 @@ import { getCoinEvents, isCoinEventActive } from '../utils/coinHistoryCache';
 import { getMarketPressure } from '../utils/marketPressure';
 import {
   PRIORITY_FADING_MS,
-  PRIORITY_FRESH_MS,
   buildPriorityEvidence,
   buildPriorityItems,
-  priorityBucketForAlert,
 } from '../utils/priorityEngine.js';
 import CoinPositioning from './CoinPositioning.jsx';
 import { coinbaseBookUrl, coinbaseSpotUrl } from '../utils/coinbaseUrl';
 import { tokenIconUrl } from '../utils/tokenIcon.js';
 import AlertsTab from './AlertsTab';
 import ChartReadPanel from './ChartReadPanel.jsx';
-import CoinHeaderStrip from './CoinHeaderStrip.jsx';
+import CoinHeaderStrip, { VERDICT_WORDS } from './CoinHeaderStrip.jsx';
 import CoinOutcomeHistory from './CoinOutcomeHistory.jsx';
 import PaperExecutionControls from './PaperExecutionControls.jsx';
 import RiskLevelsChart from './RiskLevelsChart.jsx';
-import { riskLevelsForPosition } from '../mvp/positionLevels.js';
+import { positionWithPlan, riskLevelsForPosition } from '../mvp/positionLevels.js';
+import { resolvePosture } from '../mvp/postureResolver.js';
 import '../styles/sentiment-popup-advanced.css';
 
 // Only a held coin needs it, so the live board never downloads it.
@@ -39,7 +38,6 @@ const TAPE_MIN = 12;
 const normalizeTab = (value) => {
   const raw = String(value || '').trim().toLowerCase();
   if (raw === 'alerts' || raw === 'feed' || raw === 'global') return 'coin';
-  if (raw === 'pulse' || raw === 'market') return 'pulse';
   if (raw === 'levels' || raw === 'risk' || raw === 'sell') return 'levels';
   if (raw === 'intel' || raw === 'sources') return 'intel';
   if (raw === 'playbook' || raw === 'position') return 'playbook';
@@ -325,139 +323,12 @@ const parseIntel = (payload) => {
   };
 };
 
-const rawTypeKey = (alert) => String(alert?.type_key || alert?.type || '').toLowerCase();
-
-const alertTradeSemantics = (alert) => {
-  const raw = rawTypeKey(alert);
-  if (!raw) {
-    return {
-      label: 'NO SIGNAL',
-      tone: 'neutral',
-      intent: 'No alert family is driving this coin yet.',
-      reason: 'Wait for tape, volume, or sentiment context to confirm.',
-    };
-  }
-
-  if (raw.includes('fakeout')) {
-    return {
-      label: 'NO CHASE',
-      tone: 'negative',
-      intent: 'Breakout rejected. Do not buy extension.',
-      reason: 'Needs reclaim plus fresh tape confirmation.',
-    };
-  }
-  if (raw.includes('exhaustion_top') || raw.includes('exhaustion')) {
-    return {
-      label: 'PROTECT',
-      tone: 'negative',
-      intent: 'Late momentum is losing energy.',
-      reason: 'Tighten risk; avoid new late entries until reset.',
-    };
-  }
-  if (raw.includes('crater') || raw.includes('dump') || raw.includes('breadth_failure') || raw.includes('persistent_loser') || raw.includes('trend_break_down') || raw.includes('reversal_down')) {
-    return {
-      label: 'AVOID LONG',
-      tone: 'negative',
-      intent: 'Downside pressure is active.',
-      reason: 'Wait for reclaim/base formation before buying.',
-    };
-  }
-  if (raw.includes('divergence')) {
-    return {
-      label: 'TRAP RISK',
-      tone: 'negative',
-      intent: 'Price, volume, or timeframes disagree.',
-      reason: 'Require confirmation before acting on the move.',
-    };
-  }
-  if (raw.includes('liquidity_shock') || raw.includes('stealth') || raw.includes('whale')) {
-    return {
-      label: 'WATCH',
-      tone: 'neutral',
-      intent: 'Participation is showing before clean direction.',
-      reason: 'Useful early smoke, not a buy by itself.',
-    };
-  }
-  if (raw.includes('breadth_thrust') || raw.includes('trend_break_up')) {
-    return {
-      label: 'BUY WATCH',
-      tone: 'positive',
-      intent: 'Upside pressure has broader support.',
-      reason: 'Favor pullbacks or clean retests over chasing.',
-    };
-  }
-  if (raw.includes('moonshot') || raw.includes('breakout') || raw.includes('squeeze_break') || raw.includes('persistent_gainer')) {
-    return {
-      label: 'RECONFIRM',
-      tone: 'positive',
-      intent: 'Momentum is active, but extension risk is real.',
-      reason: 'Buy quality improves after a hold/retest, not at max stretch.',
-    };
-  }
-  if (raw.includes('fomo')) {
-    return {
-      label: 'HIGH HEAT',
-      tone: 'neutral',
-      intent: 'Coin is accelerating in hot tape.',
-      reason: 'High opportunity and high chase risk; demand a fresh push.',
-    };
-  }
-  if (raw.includes('reversal_up')) {
-    return {
-      label: 'RECLAIM WATCH',
-      tone: 'neutral',
-      intent: 'A bullish flip is starting.',
-      reason: 'Better after retest holds above the reclaim.',
-    };
-  }
-
-  const bucket = priorityBucketForAlert(alert);
-  if (bucket === 'bullish') {
-    return {
-      label: 'BUY WATCH',
-      tone: 'positive',
-      intent: 'Upside tape is present.',
-      reason: 'Confirm with volume, breadth, and freshness.',
-    };
-  }
-  if (bucket === 'bearish') {
-    return {
-      label: 'AVOID LONG',
-      tone: 'negative',
-      intent: 'Bearish tape is present.',
-      reason: 'Wait for a reclaim before buying.',
-    };
-  }
-  return {
-    label: 'WATCH',
-    tone: 'neutral',
-    intent: 'Signal needs context.',
-    reason: 'Use this as attention, not as a standalone entry.',
-  };
-};
-
-const ageLabel = (ms) => {
-  if (!Number.isFinite(ms) || ms < 0) return 'n/a';
-  const seconds = Math.floor(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
-  return `${Math.floor(minutes / 60)}h`;
-};
 const horizonTone = (value) => {
   const n = toNumber(value);
   if (n === null) return 'neutral';
   if (n > 0) return 'positive';
   if (n < 0) return 'negative';
   return 'neutral';
-};
-
-const horizonWord = (value, label) => {
-  const n = toNumber(value);
-  if (n === null) return `${label} quiet`;
-  if (n > 0) return `${label} up`;
-  if (n < 0) return `${label} down`;
-  return `${label} flat`;
 };
 
 const SupportRail = ({ items = [] }) => {
@@ -569,7 +440,8 @@ export const buildWarmingSupports = (coinLiveRanking) => {
 // Headline for the WAIT posture. At score >= 65 the board badges the same coin
 // "Tape confirmed", so "no clean setup is active" would read as a flat
 // contradiction; name the narrower thing that is actually true instead.
-export const resolveWaitHeadline = ({ breakoutUp, score }) => {
+export const resolveWaitHeadline = ({ breakoutUp, score, fading = false }) => {
+  if (fading) return 'The earlier push has lost steam.';
   if (breakoutUp) return 'Breakout detected, but confirmation is incomplete.';
   if (Number(score) >= 65)
     return 'Tape strength is notable, but the multi-factor setup is not aligned yet.';
@@ -599,6 +471,162 @@ export const computePostureLabel = ({
   if (score >= 55 && shortTermUp && volumeConfirms && breakoutUp)
     return 'EARLY SETUP';
   return 'WAIT';
+};
+
+const POSITIVE_READS = ['STRONG SETUP', 'WATCH CLOSE', 'EARLY SETUP'];
+
+const sentences = (parts) => parts.filter(Boolean)
+  .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}.`).join(' ');
+
+// The one read of a coin: whether this is a place to buy it now. Everything the
+// window says about that comes from here, so no two parts can disagree.
+export const buildCoinRead = ({
+  ready, loading = false, ranking = null, change1m = null, change3m = null, volumeChange1h = null,
+  alignmentLabel, volumeConfirms = false, persistenceStreak = null, priorityState = null,
+  reversalRiskCurrent = false, signalFlags = {}, breakoutState = 'No breakout', breadthRead = null,
+  historyLabel = null, planSignal = null,
+}) => {
+  if (!ready) {
+    return {
+      label: loading ? 'CHECKING' : 'WAIT',
+      tone: 'neutral',
+      headline: loading ? 'Reading the live prices.' : 'Not enough live price history yet.',
+      supports: buildWarmingSupports(ranking),
+      blockers: ['The short-term windows are still filling.'],
+      nextLabel: 'What would change it',
+      upgrade: loading ? null : 'Check again after the next few live updates.',
+      invalidation: null,
+      history: null,
+    };
+  }
+
+  const score = Number(ranking?.live_score ?? 50);
+  const evidence = Number(ranking?.data_quality ?? 0);
+  const observedInputs = Number(ranking?.observed_inputs ?? Math.round(evidence * 6 / 100));
+  const expectedInputs = Number(ranking?.expected_inputs || 6);
+  const breadthUp = breadthRead?.value ?? null;
+  const alignedUp = alignmentLabel === 'Aligned Up';
+  const alignedDown = alignmentLabel === 'Aligned Down';
+  const weakening = ['Fragile', 'Fading'].includes(priorityState);
+  const fading = weakening || priorityState === 'Reversal Risk';
+  const persistenceGood = ['Dominant', 'Persistent'].includes(priorityState) || persistenceStreak >= 3;
+  const persistenceWeak = weakening || !persistenceGood;
+  const breakoutUp = breakoutState === 'Breakout Up' || Boolean(signalFlags.hasMomentum);
+  const hardRisk = Boolean(signalFlags.hasFakeout || signalFlags.hasReversal || reversalRiskCurrent);
+  const turnedDown = (change3m ?? 0) < 0;
+  const buyingVolume = volumeConfirms && (change3m ?? 0) > 0;
+  const liveReasons = Array.isArray(ranking?.live_reasons) ? ranking.live_reasons : [];
+  const says = (pattern) => liveReasons.some((reason) => pattern.test(reason));
+  // The feed flags a coin leaving the market in either direction (live_ranking.py).
+  const apart = says(/breaking away/i) ? Math.sign(change3m || change1m || 0) : 0;
+  const planSaysProtect = planSignal?.tone === 'negative';
+  const historyPct = Number(String(historyLabel || '').match(/(\d+(?:\.\d+)?)%/)?.[1] ?? NaN);
+  const historyWeak = Number.isFinite(historyPct) && historyPct < 35;
+
+  const called = computePostureLabel({
+    score, alignmentLabel, volumeConfirms, persistenceGood, breadthUp,
+    historyWeak, hardRisk, breakoutUp, change1m, change3m, canonicalState: priorityState,
+  });
+  // The levels under the chart can say "Protect now"; the read must not say buy beside it.
+  const vetoed = planSaysProtect && POSITIVE_READS.includes(called);
+  const label = vetoed ? 'WAIT' : called;
+  const positive = POSITIVE_READS.includes(label);
+
+  const tapeIsUp = (change3m ?? 0) * 0.6 + (change1m ?? 0) * 0.4 >= 0.15;
+  let headline;
+  if (label === 'STAY CLEAR') {
+    const warning = signalFlags.hasFakeout ? 'A fakeout warning is on' : 'A reversal warning is on';
+    headline = hardRisk ? `${warning}${tapeIsUp ? ', even though the price is ticking up' : ''}.`
+      : alignedDown ? 'The price is falling on every live timeframe.'
+      : `Strength is weak: ${score} out of 100.`;
+  } else if (planSaysProtect) {
+    headline = `${vetoed ? 'It was lining up, but the' : 'The'} risk plan says “${planSignal.label}”.`;
+  } else if (positive && signalFlags.hasExhaustion) {
+    headline = 'It is moving up, but an exhaustion warning is on.';
+  } else if (label === 'STRONG SETUP') {
+    headline = 'Price, volume and follow-through agree.';
+  } else if (label === 'WATCH CLOSE') {
+    headline = 'The setup is improving, but still needs a clean hold.';
+  } else if (label === 'EARLY SETUP') {
+    headline = alignedUp
+      ? 'A breakout is starting. It needs more confirmation.'
+      : 'A breakout is starting before the 1h view has turned up.';
+  } else {
+    headline = resolveWaitHeadline({ breakoutUp, score, fading: fading || (breakoutUp && turnedDown) });
+  }
+
+  const supports = [];
+  if (breakoutUp && !fading && !turnedDown) supports.push('A breakout signal is active.');
+  if (buyingVolume) supports.push('Volume is supporting the move.');
+  if (alignedUp) supports.push('The short timeframes agree upward.');
+  if (score >= 65) supports.push(`Live strength is ${score}/100.`);
+  if (says(/spot buying/i) && !turnedDown) supports.push('Real spot buying is present.');
+  if (apart > 0) supports.push('It is outperforming the wider market.');
+
+  // Warnings lead, so the four-line limit never drops one.
+  const blockers = [];
+  const riskBlocker = computeRiskBlocker(signalFlags, reversalRiskCurrent);
+  if (riskBlocker) blockers.push(riskBlocker);
+  if (planSaysProtect) blockers.push(`The risk plan says “${planSignal.label}”.`);
+  if (alignedDown) blockers.push('Short-term direction is still down.');
+  if (alignmentLabel === 'Mixed') blockers.push('The 1m, 3m, and 1h views do not agree.');
+  if (apart < 0) blockers.push('It is falling on its own, apart from the wider market.');
+  if (breakoutUp && (weakening || turnedDown)) blockers.push('An earlier breakout is losing steam.');
+  if (turnedDown && volumeChange1h >= 10) blockers.push('Volume is rising while it falls.');
+  else if (!buyingVolume) blockers.push('Volume has not confirmed a move up.');
+  if (persistenceWeak && label !== 'STAY CLEAR') blockers.push('The move has not held its rank yet.');
+  if (breadthRead?.blocker) blockers.push(breadthRead.blocker);
+  if (historyWeak) blockers.push(`Comparable signals only worked ${historyPct}% of the time.`);
+  if (evidence > 0 && evidence < 50) blockers.push(`Only ${observedInputs}/${expectedInputs} live inputs are available.`);
+
+  // What is still missing for a better read, matching the rules above.
+  let nextLabel = 'What would change it';
+  let needs;
+  if (label === 'STAY CLEAR') {
+    needs = [
+      hardRisk && 'the warning has to clear',
+      alignedDown && 'the price has to stop falling',
+      score < 42 && `strength has to reach 42 (now ${score})`,
+    ];
+  } else if (label === 'WAIT') {
+    needs = [
+      planSaysProtect && `the “${planSignal.label}” warning has to clear`,
+      fading && 'the move has to pick up again',
+      !alignedUp && '1m, 3m and 1h have to be up together',
+      !buyingVolume && 'volume has to rise with the price',
+      score < 60 && `strength has to reach 60 (now ${score})`,
+    ];
+  } else if (label === 'EARLY SETUP') {
+    nextLabel = 'What would make it stronger';
+    needs = [
+      !alignedUp && 'the 1h view has to turn up and hold',
+      score < 60 && `strength has to reach 60 (now ${score})`,
+    ];
+  } else if (label === 'WATCH CLOSE') {
+    nextLabel = 'What would make it stronger';
+    needs = [
+      score < 70 && `strength has to reach 70 (now ${score})`,
+      !persistenceGood && 'it has to hold its rank',
+      !(breadthUp >= 0.45) && 'the wider market has to help',
+    ];
+  } else {
+    nextLabel = 'How to act';
+    needs = ['buy a pullback or a fresh hold, not a sudden jump'];
+  }
+
+  return {
+    label,
+    tone: label === 'STAY CLEAR' ? 'negative' : positive ? 'positive' : 'neutral',
+    headline,
+    supports: supports.slice(0, 3),
+    blockers: blockers.slice(0, 4),
+    nextLabel,
+    upgrade: sentences(needs) || 'It has to hold through the next updates.',
+    invalidation: !positive ? null
+      : breakoutUp ? 'Stop trusting it if the breakout fails, volume fades, or the rank drops sharply.'
+      : 'Stop trusting it if the 1m and 3m moves turn down.',
+    history: historyLabel,
+  };
 };
 
 export const computeBreadthRead = (marketPressure) => {
@@ -664,144 +692,6 @@ export const computeFeedStatus = (coinIntel, coinIntelError) => {
   if (coinIntelError) return { value: 'Degraded', tone: 'negative' };
   if (coinIntel?.status === 'live') return { value: 'Live', tone: 'positive' };
   return { value: 'Cached', tone: 'neutral' };
-};
-
-// This rail was labeled "Persistence" while its value was the canonical
-// priority state, so it rendered "Persistence: Reversal Risk" — a category
-// error, since a risk state is not a measure of how persistent a move is.
-// Name the rail for what it actually carries. The genuine rank-hold read was
-// already in the sub-line (`rankSummary`) and stays there, joined with the
-// hold streak, so no new badge is needed to carry it.
-export const buildPriorityRailItem = (coinPriorityEntry, persistenceStreak, fallbackSub) => {
-  const stateLabel = coinPriorityEntry?.stateLabel || null;
-  const tone =
-    stateLabel === 'Dominant' || stateLabel === 'Persistent'
-      ? 'positive'
-      : stateLabel === 'Reversal Risk'
-        ? 'negative'
-        : 'neutral';
-  const holdNote = persistenceStreak ? `${persistenceStreak}x hold` : null;
-  return {
-    label: 'Priority',
-    // With no priority entry there is no priority state to report. A hold count
-    // ("3x hold") or a bare "Low" is not one, so say the coin is unranked.
-    value: stateLabel || 'Not ranked',
-    tone,
-    sub: coinPriorityEntry?.rankSummary || [holdNote, fallbackSub].filter(Boolean).join(' · '),
-  };
-};
-
-// Canonical priority state -> popup hero state. Exhaustive over every state
-// `priorityStateForEntry` can return, so the popup can never silently drop one:
-// 'Persistent' and 'Fragile' previously had no branch at all, which sent a
-// Persistent coin to the 'Range-hold' fallback ("rotating inside range").
-export const PRIORITY_STATE_TO_HERO = Object.freeze({
-  Dominant: 'Dominant',
-  Persistent: 'Persistent',
-  Building: 'Building',
-  'Reversal Risk': 'Fragile',
-  Fading: 'Fading',
-  Fragile: 'Fragile',
-});
-
-export const mapPriorityStateToHero = (stateLabel) =>
-  PRIORITY_STATE_TO_HERO[stateLabel] || null;
-
-// Presentation for a hero state. Split out so the state decision and its copy
-// stay separable, and so both can be asserted without rendering the popup.
-export const describeHeroState = (state, { freshAgeMs = null, volumeConfirms = false } = {}) => {
-  switch (state) {
-    case 'Dominant':
-      return {
-        state: 'Dominant',
-        tone: 'positive',
-        sub:
-          freshAgeMs !== null && freshAgeMs <= PRIORITY_FRESH_MS
-            ? `Fresh 3m confirmation ${ageLabel(freshAgeMs)} ago. Alignment and participation are supporting the move.`
-            : 'Strength is still holding, but the next reconfirm matters.',
-      };
-    case 'Persistent':
-      return {
-        state: 'Persistent',
-        tone: 'positive',
-        sub: 'The move keeps holding its rank across refreshes, even without a fresh push.',
-      };
-    case 'Building':
-      return {
-        state: 'Building',
-        tone: 'positive',
-        sub: volumeConfirms
-          ? 'Early upside pressure is present and volume is confirming it, but the setup is not fully settled yet.'
-          : 'Early upside pressure is present, but confirmation and participation are still uneven.',
-      };
-    case 'Fragile':
-      return {
-        state: 'Fragile',
-        tone: 'negative',
-        sub: 'Structure is unstable. Recent strength looks vulnerable until the coin reclaims and reconfirms.',
-      };
-    case 'Fading':
-      return {
-        state: 'Fading',
-        tone: 'negative',
-        sub:
-          freshAgeMs !== null && freshAgeMs > PRIORITY_FADING_MS
-            ? `No reconfirm in ${(freshAgeMs / 60000).toFixed(1)}m. Support is thinning and follow-through is fading.`
-            : 'Pressure is slipping and follow-through is weakening.',
-      };
-    case 'Range-hold':
-      return {
-        state: 'Range-hold',
-        tone: 'neutral',
-        sub: 'The coin is rotating inside range. Direction is mixed and there is no clean breakout edge yet.',
-      };
-    default:
-      return {
-        state: 'Mixed',
-        tone: 'neutral',
-        sub: 'Tape is active, but direction and conviction are still mixed. No clean edge yet.',
-      };
-  }
-};
-
-// Hero state for a coin the priority engine has not ranked. These fallbacks are
-// the only place local evidence decides the state, and they run only when there
-// is no canonical state to contradict. Risk flags are tested before the bullish
-// cases so an active fakeout/exhaustion cannot be reported as 'Building'.
-export const resolveUnrankedHeroState = ({
-  breakoutState, alignmentScore, volumeConfirms, signalFlags, change3m,
-}) => {
-  const flags = signalFlags || {};
-  if (flags.hasFakeout || flags.hasReversal || flags.hasExhaustion) return 'Fragile';
-  if (breakoutState === 'Breakout Up' && alignmentScore >= 3 && volumeConfirms) return 'Dominant';
-  if (flags.hasMomentum || (change3m !== null && change3m > 0)) return 'Building';
-  if (breakoutState === 'Breakout Down' || (change3m !== null && change3m < 0 && alignmentScore <= -2)) {
-    return 'Fading';
-  }
-  if (!flags.hasMomentum) return 'Range-hold';
-  return 'Mixed';
-};
-
-export const resolveCoinHeroState = ({
-  coinPriorityEntry,
-  metricsReady,
-  breakoutState,
-  alignmentScore,
-  volumeConfirms,
-  signalFlags,
-  change3m,
-}) => {
-  if (coinPriorityEntry) {
-    return mapPriorityStateToHero(coinPriorityEntry.stateLabel) || 'Mixed';
-  }
-  if (!metricsReady) return 'Warming';
-  return resolveUnrankedHeroState({
-    breakoutState,
-    alignmentScore,
-    volumeConfirms,
-    signalFlags,
-    change3m,
-  });
 };
 
 const parseEventNumber = (value) => {
@@ -1036,56 +926,6 @@ export function RiskLevelsPanel({ data, loading, error, compact = false, onOpen,
 }
 
 // ---------------------------------------------------------------------------
-
-export function computeCoinDossierScore({ change1m, change3m, ranking, cycle, volumeChange, persistence, exhausted }) {
-  const mean = (values) => {
-    const known = values.filter(Number.isFinite);
-    return known.length ? known.reduce((sum, value) => sum + value, 0) / known.length : null;
-  };
-  const scoreMean = (values) => {
-    const value = mean(values);
-    return value === null ? null : Math.round(value);
-  };
-  const velocity = mean([change1m, change3m]);
-  const rankScore = Number.isFinite(ranking?.live_rank) && ranking?.universe_size > 1
-    ? clamp(100 * (1 - (ranking.live_rank - 1) / (ranking.universe_size - 1)), 0, 100) : null;
-  const tape = scoreMean([velocity === null ? null : clamp(50 + velocity * 12, 0, 100), rankScore]);
-  const base = cycle?.multiyear_cycle_anatomy?.accumulation_base;
-  const position = cycle?.cycle_range_position_pct;
-  const cycleScore = Number.isFinite(position) ? Math.round(clamp(100 - position, 0, 100)) : null;
-  const rsi = cycle?.rsi_regimes?.['1w']?.value;
-  const confirmation = scoreMean([
-    Number.isFinite(volumeChange) ? clamp(50 + volumeChange / 2, 0, 100) : null,
-    Number.isFinite(persistence) ? clamp(persistence * 25, 0, 100) : null,
-    Number.isFinite(rsi) ? clamp(100 - Math.abs(rsi - 50) * 2, 0, 100) : null,
-  ]);
-  const gauges = [
-    { label: 'Tape Momentum', score: tape, detail: `${Number.isFinite(change1m) ? `${change1m.toFixed(2)}% 1M` : '1M unavailable'} / ${Number.isFinite(change3m) ? `${change3m.toFixed(2)}% 3M` : '3M unavailable'}${rankScore !== null ? ` · RS #${ranking.live_rank}/${ranking.universe_size}` : ''}` },
-    { label: 'Cycle Position', score: cycleScore, detail: base?.stage_label || (Number.isFinite(position) ? `${Math.round(position)}% of multi-year range` : 'Multi-year history unavailable') },
-    { label: 'Volume & Sentiment Confirmation', score: exhausted && confirmation !== null ? Math.min(confirmation, 35) : confirmation, detail: `${persistence ? `${persistence}-update persistence` : 'Persistence unconfirmed'} · ${exhausted ? 'Exhaustion / reversal warning' : Number.isFinite(rsi) ? `Weekly RSI ${Math.round(rsi)}` : 'RSI unavailable'}` },
-  ];
-  const complete = gauges.every((gauge) => gauge.score !== null);
-  return { gauges, complete, composite: complete ? scoreMean(gauges.map((gauge) => gauge.score)) : null };
-}
-
-export function CoinDossierScore({ trigger, sentiment, ...inputs }) {
-  const { gauges, complete, composite } = computeCoinDossierScore(inputs);
-  return (
-    <section className="cp-dossier-score" aria-label="Composite Conviction Score">
-      <h3>Coin Dossier · Composite Conviction Score <strong>{complete ? `${composite}/100` : 'Pending evidence'}</strong></h3>
-      <p>Equal-weight evidence summary, not a probability or an entry instruction. Missing inputs are excluded; all three gauges are required for a composite.</p>
-      <div className="cp-dossier-gauges">
-        {gauges.map(({ label, score, detail }) => <article key={label}>
-          <strong>{label} · {score === null ? 'Unavailable' : `${score}/100`}</strong>
-          {score !== null ? <meter aria-label={label} min="0" max="100" value={score} /> : null}
-          <p>{detail}</p>
-        </article>)}
-      </div>
-      <p>{trigger}</p>
-      <p>{sentiment}</p>
-    </section>
-  );
-}
 
 const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', launchContext = null, position = null }) => {
   const {
@@ -1461,21 +1301,6 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
     return priceSign !== 0 && priceSign === volSign;
   }, [change3m, volumeChange1h]);
 
-  const confidencePct = useMemo(() => {
-    if (!hasCoinTape) return null;
-    const alignment = Math.min(1, Math.abs(alignmentScore) / 6);
-    let streakRaw = 0;
-    for (const alert of activeCoinAlerts) {
-      const streak = toNumber(alert?.evidence?.streak ?? alert?.extra?.streak);
-      if (streak !== null && streak > 0) {
-        streakRaw = Math.max(streakRaw, streak);
-      }
-    }
-    const streak = Math.min(1, Math.max(0, streakRaw) / 4);
-    const volumeConfirm = volumeConfirms ? 1 : 0;
-    return Math.round(((0.45 * alignment) + (0.35 * volumeConfirm) + (0.2 * streak)) * 100);
-  }, [hasCoinTape, alignmentScore, activeCoinAlerts, volumeConfirms]);
-
   const signalFlags = useMemo(
     () => computeSignalFlags(coinAlerts, nowMs),
     [coinAlerts, nowMs],
@@ -1759,7 +1584,6 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
     () => priorityEntries.find((entry) => entry.symbol === coinSymbol) || null,
     [priorityEntries, coinSymbol]
   );
-  const hasCanonicalNegativeState = ['Reversal Risk', 'Fragile', 'Fading'].includes(coinPriorityEntry?.stateLabel);
   const coinEvidenceEmptyCopy = useMemo(() => {
     if (!coinSymbol) return 'No live coin signal right now.';
     if (!fallbackCoinAlerts.length && cachedCoinHistory.length) {
@@ -1789,422 +1613,41 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
     return 'Mixed';
   }, [change1m, change3m, change1h]);
 
-  const alignmentDetail = useMemo(
-    () => [horizonWord(change1m, '1m'), horizonWord(change3m, '3m'), horizonWord(change1h, '1h')].join(' · '),
-    [change1m, change3m, change1h]
-  );
-
-  const setupQuality = useMemo(() => {
-    if (confidencePct === null) return { label: 'Forming', detail: 'Need more tape to score setup quality.', tone: 'neutral' };
-    if (hasCanonicalNegativeState) {
-      return {
-        label: 'Fragile',
-        detail: 'Positive confirmation cannot override the canonical risk state.',
-        tone: 'negative',
-      };
-    }
-    if (confidencePct >= 75) return { label: 'Strong', detail: 'Driven by confirmation, persistence, and volume support.', tone: 'positive' };
-    if (confidencePct >= 55) return { label: 'Mixed', detail: 'Some confirmation is present, but conviction is not clean yet.', tone: 'neutral' };
-    return { label: 'Fragile', detail: 'Mixed alignment or weak confirmation reduces trust.', tone: 'negative' };
-  }, [confidencePct, hasCanonicalNegativeState]);
-
-  const freshAgeMs = useMemo(() => {
-    const ts = coinPriorityEntry?.lastTsMs ?? normalizeTsMs(lastCoinUpdateTs);
-    return Number.isFinite(ts) ? Math.max(0, nowMs - ts) : null;
-  }, [coinPriorityEntry, lastCoinUpdateTs, nowMs]);
-
-  // Canonical priority is the sole authority on this coin's state.
-  //
-  // This block used to reach 'Dominant'/'Building' from its own fallback
-  // evidence (breakoutState, signalFlags, a bare `change3m > 0`) *even when the
-  // priority engine said otherwise*, and because the Building test ran before
-  // the Reversal Risk test, a coin the engine classed 'Reversal Risk' with a
-  // positive 3m surfaced here as 'Building'. The Coin tab reads posture
-  // straight from the priority entry, so one popup could show STAY CLEAR on
-  // Coin and BUY WATCH on Pulse at the same instant — the same contradiction
-  // 2ea35e71 removed between the board and this popup, and a second semantic
-  // authority after 927a5d6c centralized priority.
-  //
-  // The local fallbacks still run, but only for a coin the engine has not
-  // ranked, where there is no canonical state for them to contradict.
-  const coinHero = useMemo(() => {
-    if (!coinSymbol) {
-      return {
-        eyebrow: 'Coin State',
-        state: 'No coin selected',
-        sub: 'Pick a coin from the board to load local state.',
-        tone: 'neutral',
-      };
-    }
-    const eyebrow = `${coinSymbol} Right Now`;
-    const state = resolveCoinHeroState({
-      coinPriorityEntry,
-      metricsReady,
-      breakoutState,
-      alignmentScore,
-      volumeConfirms,
-      signalFlags,
-      change3m,
-    });
-    if (state === 'Warming') {
-      return {
-        eyebrow,
-        state: 'Warming',
-        sub: 'Advanced insights warming up. Waiting for enough tape to trust the local read.',
-        tone: 'neutral',
-      };
-    }
-
-    return { eyebrow, ...describeHeroState(state, { freshAgeMs, volumeConfirms }) };
-  }, [coinSymbol, metricsReady, coinPriorityEntry, breakoutState, alignmentScore, volumeConfirms, freshAgeMs, signalFlags, change3m]);
-
-  const actionBias = useMemo(() => {
-    if (!metricsReady) return { label: 'Wait', detail: 'Need more tape before trusting a local read.', tone: 'neutral' };
-    if (coinHero.state === 'Dominant' || coinHero.state === 'Persistent') return { label: 'Press strength', detail: 'Momentum is confirmed. Favor pullbacks over chasing extension.', tone: 'positive' };
-    if (coinHero.state === 'Building') return { label: 'Only act on reconfirm', detail: 'Setup is constructive, but you want another fresh push inside the 7m window.', tone: 'neutral' };
-    if (coinHero.state === 'Fragile') return { label: 'Stand aside', detail: 'This setup can break either way. Wait for reclaim or cleaner failure.', tone: 'negative' };
-    if (coinHero.state === 'Fading') return { label: 'Watch for reclaim', detail: 'Do not press weakness blindly. Require a reclaim before re-engaging.', tone: 'negative' };
-    if (coinHero.state === 'Range-hold' || coinHero.state === 'Mixed') return { label: 'Stand aside', detail: 'Tape is mixed. Wait for a reclaim, breakdown, or fresh reconfirm.', tone: 'neutral' };
-    return { label: 'Wait', detail: 'Nothing here deserves urgency yet.', tone: 'neutral' };
-  }, [metricsReady, coinHero]);
-
-  const quickBuyRead = useMemo(() => {
-    if (!metricsReady) {
-      return {
-        label: 'WAIT',
-        tone: 'neutral',
-        intent: 'Tape is still warming.',
-        reason: 'Do not use the coin read until the 1m/3m windows and baselines are populated.',
-        sentiment: 'No reliable sentiment context yet.',
-        confirmation: 'Need live tape first.',
-      };
-    }
-
-    const topAlert = activeCoinAlerts[0] || null;
-    const semantic = alertTradeSemantics(topAlert);
-    const hasFreshConfirm = freshAgeMs !== null && freshAgeMs <= PRIORITY_FRESH_MS;
-    const breadthUp = breadthRead.value;
-    const breadthDown = Number(marketPressureSummary?.breadth_down ?? 0) || 0;
-    const breadthText = breadthRead.available || breadthDown < 0.56
-      ? breadthRead.inline
-      : 'breadth supports downside';
-    const attentionParts = [];
-    if (socialTrendingRank !== null && socialTrendingRank > 0) {
-      attentionParts.push(`trending #${socialTrendingRank}${socialTrendingSource ? ` via ${socialTrendingSource}` : ''}`);
-    }
-    if (socialVolume24h !== null && socialVolume24h > 0) {
-      attentionParts.push(`${formatCompactNumber(socialVolume24h)} 24h social mentions`);
-    }
-    if (socialActionLine) {
-      attentionParts.push(socialActionLine);
-    } else if (socialIsProxy && hasMeaningfulSocialMetrics) {
-      attentionParts.push('attention proxy only; no true social sentiment score');
-    } else if (!hasMeaningfulSocialMetrics) {
-      attentionParts.push('no meaningful external sentiment driver');
-    }
-
-    let label = semantic.label;
-    let tone = semantic.tone;
-    let intent = semantic.intent;
-    let reason = semantic.reason;
-    let confirmation = `${volumeConfirms ? 'volume confirms' : 'volume missing'} · ${breadthText}`;
-
-    if (semantic.tone === 'positive') {
-      if (!volumeConfirms || !hasFreshConfirm || breadthUp === null || breadthUp < 0.45 || signalFlags.hasFakeout || signalFlags.hasExhaustion) {
-        label = 'RECONFIRM';
-        tone = 'neutral';
-        intent = 'Upside exists, but it is not clean enough for a blind quick buy.';
-        confirmation = `${hasFreshConfirm ? 'fresh' : 'needs fresh push'} · ${confirmation}`;
-      } else if (coinHero.state === 'Dominant' || coinHero.state === 'Persistent' || coinHero.state === 'Building') {
-        label = 'BUY WATCH';
-        tone = 'positive';
-        intent = 'Fast tape, participation, and context are aligned enough to watch for an entry.';
-      }
-    }
-
-    if (semantic.tone === 'negative') {
-      label = semantic.label === 'NO SIGNAL' ? 'WAIT' : semantic.label;
-      tone = 'negative';
-      intent = semantic.intent;
-    } else if (coinHero.state === 'Fragile' || coinHero.state === 'Fading') {
-      label = 'WAIT';
-      tone = 'negative';
-      intent = actionBias.detail;
-      reason = coinPriorityEntry?.stateLabel === 'Reversal Risk'
-        ? 'Wait for the active risk warning to clear before treating this as a clean setup.'
-        : 'Nothing here deserves urgency yet.';
-    }
-
-    return {
-      label,
-      tone,
-      intent,
-      reason,
-      sentiment: attentionParts.filter(Boolean).slice(0, 2).join(' · '),
-      confirmation,
-    };
-  }, [
-    metricsReady,
-    activeCoinAlerts,
-    freshAgeMs,
-    marketPressureSummary,
-    breadthRead,
-    socialTrendingRank,
-    socialTrendingSource,
-    socialVolume24h,
-    socialActionLine,
-    socialIsProxy,
-    hasMeaningfulSocialMetrics,
-    volumeConfirms,
-    signalFlags,
-    coinHero,
-    actionBias,
-    coinPriorityEntry,
-  ]);
-
-  const pulseTrigger = useMemo(() => {
-    if (!metricsReady) return 'Need more tape';
-    if (freshAgeMs !== null && freshAgeMs <= PRIORITY_FRESH_MS) return `Fresh ${ageLabel(freshAgeMs)}`;
-    if (signalFlags.hasFakeout) return 'Reclaim needed';
-    if (volumeConfirms && alignmentLabel !== 'Mixed') return 'Hold top cohort';
-    return 'Reconfirm inside 2m';
-  }, [metricsReady, freshAgeMs, signalFlags, volumeConfirms, alignmentLabel]);
-
-  const coinBadges = useMemo(() => {
-    const badges = [];
-    if (breakoutState === 'Breakout Up') badges.push({ label: 'BREAKOUT ACTIVE', tone: 'positive' });
-    if (signalFlags.hasFakeout) badges.push({ label: 'FAILED BREAKOUT', tone: 'negative' });
-    if (!signalFlags.hasFakeout && !signalFlags.hasMomentum && !signalFlags.hasReversal && metricsReady) badges.push({ label: 'RANGE-HOLD', tone: 'neutral' });
-    if (volumeConfirms) badges.push({ label: 'VOLUME CONFIRMED', tone: 'positive' });
-    if (breadthRead.badge) badges.push({ label: breadthRead.badge, tone: breadthRead.tone });
-    if (coinPriorityEntry?.stateLabel === 'Reversal Risk' || signalFlags.hasReversal || signalFlags.hasExhaustion) badges.push({ label: 'REVERSAL RISK', tone: 'negative' });
-    return badges;
-  }, [breakoutState, signalFlags, metricsReady, volumeConfirms, breadthRead, coinPriorityEntry]);
-
-  const earlyRead = useMemo(() => {
-    // Fast, deliberately-unconfirmed directional lean from 1m+3m momentum plus
-    // funding bias. This commits sooner than the confirmed verdict below (it
-    // accepts noise for immediacy) so the panel always shows a direction.
-    const m1 = Number.isFinite(change1m) ? change1m : null;
-    const m3 = Number.isFinite(change3m) ? change3m : null;
-    if (m1 === null && m3 === null) {
-      return { label: 'NEUTRAL', tone: 'neutral', note: 'No fast momentum yet.' };
-    }
-    const mom = (m3 ?? 0) * 0.6 + (m1 ?? 0) * 0.4; // weight 3m over noisier 1m
-    const THRESH = 0.15; // percent — below this is baseline alt wiggle
-    const bias = coinPositioning?.available ? coinPositioning.funding_bias : null;
-    if (mom >= THRESH) {
-      if (hasCanonicalNegativeState) {
-        return {
-          label: 'TAPE UP',
-          tone: 'caution',
-          note: 'Short-term tape is pushing up, but the risk warning overrides entry quality.',
-        };
-      }
-      if (bias === 'crowded_long') return { label: 'TAPE UP', tone: 'caution', note: 'Up, but longs are crowded — squeeze risk.' };
-      if (bias === 'short' || bias === 'crowded_short') return { label: 'TAPE UP', tone: 'positive', note: 'Up with shorts paying — clean push.' };
-      return { label: 'TAPE UP', tone: 'positive', note: 'Short-term tape is pushing up.' };
-    }
-    if (mom <= -THRESH) {
-      if (bias === 'crowded_short') return { label: 'TAPE DOWN', tone: 'caution', note: 'Down, but shorts are crowded — bounce risk.' };
-      if (bias === 'long' || bias === 'crowded_long') return { label: 'TAPE DOWN', tone: 'negative', note: 'Down with longs still paying — heavy.' };
-      return { label: 'TAPE DOWN', tone: 'negative', note: 'Short-term tape is pushing down.' };
-    }
-    return { label: 'NEUTRAL', tone: 'neutral', note: 'No clear fast lean right now.' };
-  }, [change1m, change3m, coinPositioning, hasCanonicalNegativeState]);
-
-  const simpleCoinRead = useMemo(() => {
-    if (!metricsReady) {
-      return {
-        label: 'WAIT',
-        tone: 'neutral',
-        headline: 'Not enough live tape yet.',
-        supports: buildWarmingSupports(coinLiveRanking),
-        blockers: ['The short-term windows are still filling.'],
-        upgrade: 'Check again after the next few live updates.',
-        invalidation: 'No setup is valid until the data is ready.',
-        history: null,
-      };
-    }
-
-    const score = Number(coinLiveRanking?.live_score ?? 50);
-    const evidence = Number(coinLiveRanking?.data_quality ?? 0);
-    const observedInputs = Number(coinLiveRanking?.observed_inputs ?? Math.round(evidence * 6 / 100));
-    const expectedInputs = Number(coinLiveRanking?.expected_inputs || 6);
-    const breadthUp = breadthRead.value;
-    const alignedUp = alignmentLabel === 'Aligned Up';
-    const alignedDown = alignmentLabel === 'Aligned Down';
-    const persistenceGood = ['Dominant', 'Persistent'].includes(coinPriorityEntry?.stateLabel) || persistenceStreak >= 3;
-    const persistenceWeak = ['Fading', 'Fragile'].includes(coinPriorityEntry?.stateLabel) || !persistenceGood;
-    const breakoutUp = breakoutState === 'Breakout Up' || signalFlags.hasMomentum;
-    const reversalRiskCurrent = isReversalRiskCurrent(coinPriorityEntry);
-    const hardRisk = signalFlags.hasFakeout || signalFlags.hasReversal || reversalRiskCurrent;
-    const historyLabel = coinAlerts.find((alert) => alert?.the_read?.history?.label)?.the_read?.history?.label || null;
-    const historyPctMatch = String(historyLabel || '').match(/(\d+(?:\.\d+)?)%/);
-    const historyPct = historyPctMatch ? Number(historyPctMatch[1]) : null;
-    const historyWeak = Number.isFinite(historyPct) && historyPct < 35;
-
-    const supports = [];
-    if (breakoutUp) supports.push('A breakout signal is active.');
-    if (volumeConfirms) supports.push('Volume is supporting the move.');
-    if (alignedUp) supports.push('The short timeframes agree upward.');
-    if (score >= 65) supports.push(`Live strength is ${score}/100.`);
-    const liveReasons = Array.isArray(coinLiveRanking?.live_reasons) ? coinLiveRanking.live_reasons : [];
-    if (liveReasons.some((reason) => /spot buying/i.test(reason))) supports.push('Real spot buying is present.');
-    if (liveReasons.some((reason) => /breaking away/i.test(reason))) supports.push('It is outperforming the wider market.');
-
-    const blockers = [];
-    if (alignmentLabel === 'Mixed') blockers.push('The 1m, 3m, and 1h views do not agree.');
-    if (alignedDown) blockers.push('Short-term direction is still down.');
-    if (persistenceWeak) blockers.push('The move has not held its rank yet.');
-    if (!volumeConfirms) blockers.push('Volume has not confirmed the move.');
-    if (breadthRead.blocker) blockers.push(breadthRead.blocker);
-    if (historyWeak) blockers.push(`Comparable signals only worked ${historyPct}% of the time.`);
-    if (evidence > 0 && evidence < 50) blockers.push(`Only ${observedInputs}/${expectedInputs} live inputs are available.`);
-    const riskBlocker = computeRiskBlocker(signalFlags, reversalRiskCurrent);
-    if (riskBlocker) blockers.push(riskBlocker);
-
-    const shortTermUp = (change1m != null && change1m > 0) && (change3m != null && change3m > 0);
-    const label = computePostureLabel({
-      score, alignmentLabel, volumeConfirms, persistenceGood, breadthUp,
-      historyWeak, hardRisk, breakoutUp, change1m, change3m,
-      canonicalState: coinPriorityEntry?.stateLabel,
-    });
-    const tone = label === 'STAY CLEAR' ? 'negative'
-               : label === 'WAIT'       ? 'neutral'
-               : 'positive';
-
-    let headline;
-    if (label === 'STAY CLEAR') {
-      const tapeIsUp = (change3m ?? 0) * 0.6 + (change1m ?? 0) * 0.4 >= 0.15;
-      headline = hardRisk && tapeIsUp
-        ? 'Short-term tape is moving up, but an active risk warning is overriding the setup.'
-        : alignedDown
-        ? 'Price is moving down across multiple timeframes.'
-        : score < 42
-        ? 'Momentum is too weak for a clean setup right now.'
-        : 'Risk is stronger than the opportunity right now.';
-    } else if (label === 'STRONG SETUP') {
-      headline = 'Price, volume, and follow-through are aligned.';
-    } else if (label === 'WATCH CLOSE') {
-      headline = 'The setup is improving, but still needs a clean hold.';
-    } else if (label === 'EARLY SETUP') {
-      headline = alignedUp
-        ? 'Short-term momentum and breakout evidence are active but still need more confirmation.'
-        : 'Short-term momentum, volume, and breakout evidence are aligning before the 1h view has caught up.';
-    } else {
-      headline = resolveWaitHeadline({ breakoutUp, score });
-    }
-
-    let upgrade = 'Wait for the 1m and 3m directions to agree and for the coin to hold its rank on the next updates.';
-    if (hardRisk) upgrade = 'Wait for the active risk warning to clear before treating this as a clean setup.';
-    else if (!volumeConfirms) upgrade = 'Wait for volume to turn positive and confirm the price move.';
-    else if (alignmentLabel === 'Mixed') upgrade = 'Wait for 1m and 3m to point the same way, then hold for at least two updates.';
-    else if (!persistenceGood) upgrade = 'Wait for the coin to hold or improve its live rank on the next two updates.';
-    else if (breadthUp === null) upgrade = 'Wait for market breadth to become available before treating broad participation as confirmation.';
-    else if (breadthUp < 0.45) upgrade = 'Wait for broader market support or unusually strong independent spot buying.';
-    else if (label === 'EARLY SETUP') upgrade = 'Watch for the 1h view to turn positive and hold for at least two updates to confirm.';
-    else if (label === 'STRONG SETUP') upgrade = 'Favor a controlled pullback or fresh hold; do not chase a sudden extension.';
-
-    return {
-      label,
-      tone,
-      headline,
-      supports: supports.slice(0, 3),
-      blockers: blockers.slice(0, 4),
-      upgrade,
-      invalidation: breakoutUp
-        ? 'Stop trusting it if the breakout fails, volume fades, or the rank drops sharply.'
-        : 'There is no active edge to invalidate yet.',
-      history: historyLabel,
-    };
-  }, [
-    metricsReady,
-    coinLiveRanking,
-    marketPressureSummary,
-    breadthRead,
-    alignmentLabel,
-    coinPriorityEntry,
-    persistenceStreak,
-    breakoutState,
-    signalFlags,
-    coinAlerts,
-    volumeConfirms,
+  const simpleCoinRead = useMemo(() => buildCoinRead({
+    ready: metricsReady,
+    loading: !coinInsights && !coinInsightsError,
+    ranking: coinLiveRanking,
     change1m,
     change3m,
+    volumeChange1h,
+    alignmentLabel,
+    volumeConfirms,
+    persistenceStreak,
+    priorityState: coinPriorityEntry?.stateLabel ?? null,
+    reversalRiskCurrent: isReversalRiskCurrent(coinPriorityEntry),
+    signalFlags,
+    breakoutState,
+    breadthRead,
+    historyLabel: coinAlerts.find((alert) => alert?.the_read?.history?.label)?.the_read?.history?.label || null,
+    planSignal: riskLevels?.plan?.available ? riskLevels.plan.top_signal : null,
+  }), [
+    metricsReady, coinInsights, coinInsightsError, coinLiveRanking, change1m, change3m, volumeChange1h,
+    alignmentLabel, volumeConfirms, persistenceStreak, coinPriorityEntry, signalFlags, breakoutState,
+    breadthRead, coinAlerts, riskLevels,
   ]);
 
-  const coinSupportRail = useMemo(() => ([
-    {
-      label: 'Alignment',
-      value: alignmentLabel,
-      tone: alignmentLabel === 'Aligned Up' ? 'positive' : alignmentLabel === 'Aligned Down' ? 'negative' : 'neutral',
-      sub: alignmentDetail,
-    },
-    {
-      label: 'Setup',
-      value: setupQuality.label,
-      tone: setupQuality.tone,
-      sub: setupQuality.detail,
-    },
-    buildPriorityRailItem(coinPriorityEntry, persistenceStreak, 'Rank hold not established yet.'),
-    {
-      label: 'Updated',
-      value: humanTime(lastCoinUpdateTs),
-      tone: 'neutral',
-      sub: [
-        freshAgeMs !== null ? `fresh ${ageLabel(freshAgeMs)}` : 'waiting for next tape sample',
-        storedTapeSamples ? `${storedTapeSamples} recent samples shown` : null,
-      ].filter(Boolean).join(' · '),
-    },
-  ]), [alignmentLabel, alignmentDetail, setupQuality, coinPriorityEntry, persistenceStreak, lastCoinUpdateTs, freshAgeMs, storedTapeSamples]);
-
-  const pulseWhy = useMemo(() => {
-    const reasons = [];
-    if (coinPriorityEntry?.freshConfirms) reasons.push(`${coinPriorityEntry.freshConfirms} fresh confirms inside 2m`);
-    if (volumeConfirms) reasons.push('volume is confirming the move');
-    if (alignmentLabel !== 'Warming') reasons.push(`alignment is ${alignmentLabel.toLowerCase()}`);
-    if (coinPriorityEntry?.rankSummary) reasons.push(coinPriorityEntry.rankSummary);
-    if (!reasons.length) reasons.push('local tape is still building a reliable read');
-    return reasons.slice(0, 4);
-  }, [coinPriorityEntry, volumeConfirms, alignmentLabel]);
-
-  const pulseRisks = useMemo(() => {
-    const risks = [];
-    if (freshAgeMs !== null && freshAgeMs > PRIORITY_FADING_MS) risks.push(`fading after ${(freshAgeMs / 60000).toFixed(1)}m without reconfirm`);
-    if (!volumeConfirms && metricsReady) risks.push('volume support is missing');
-    if (alignmentLabel === 'Mixed') risks.push('timeframes are mixed');
-    if (breadthRead.risk) risks.push(breadthRead.risk);
-    if (signalFlags.hasFakeout) risks.push('recent fakeout risk is still active');
-    if (!risks.length) risks.push('invalidates if the next push fails to hold top cohort rank');
-    return risks.slice(0, 4);
-  }, [freshAgeMs, volumeConfirms, metricsReady, alignmentLabel, breadthRead, signalFlags]);
-
-  const pulseSupportRail = useMemo(() => ([
-    {
-      label: 'Setup',
-      value: setupQuality.label,
-      tone: setupQuality.tone,
-      sub: setupQuality.detail,
-    },
-    buildPriorityRailItem(
-      coinPriorityEntry,
-      persistenceStreak,
-      'This coin has not repeated enough to confirm a rank hold.',
-    ),
-    {
-      label: 'Breadth',
-      value: breadthRead.status,
-      tone: breadthRead.tone,
-      sub: breadthRead.available ? (marketPressureSummary?.label || 'No broad tape label yet.') : 'Broad-market participation is missing.',
-    },
-    {
-      label: 'Trigger',
-      value: pulseTrigger,
-      tone: !hasCanonicalNegativeState && freshAgeMs !== null && freshAgeMs <= PRIORITY_FRESH_MS ? 'positive' : 'neutral',
-      sub: 'Fresh inside 2m. Fade threshold 3.5m.',
-    },
-  ]), [setupQuality, coinPriorityEntry, persistenceStreak, marketPressureSummary, breadthRead, pulseTrigger, freshAgeMs, hasCanonicalNegativeState]);
+  // The read is about buying. For a held coin, the Portfolio page's own call goes beside it.
+  const heldLine = useMemo(() => {
+    if (!position) return null;
+    const { posture, label, brief } = position.page_read ?? resolvePosture(positionWithPlan(position, ownRiskLevels?.plan));
+    if (['SET_STOP', 'TRIM', 'REVIEW_RESISTANCE'].includes(posture)) return `Your Portfolio says ${label}: ${brief}`;
+    if (posture === 'ACCUMULATE' && !POSITIVE_READS.includes(simpleCoinRead.label)) {
+      return `Your Portfolio says ${label} because the price is in its support zone. Wait for this read to turn before adding.`;
+    }
+    return simpleCoinRead.label === 'STAY CLEAR'
+      ? 'This is about buying more. Your stop and trim levels are in Position Playbook.'
+      : null;
+  }, [position, ownRiskLevels?.plan, simpleCoinRead.label]);
 
   const intelHero = useMemo(() => {
     const hasEvents = Boolean(coinIntel?.events?.items?.length);
@@ -2213,10 +1656,10 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
       return { label: 'Mixed context', detail: 'External feeds are degraded, so this read is tape-led for now.', tone: 'neutral' };
     }
     if (hasEvents && hasSocial) {
-      return { label: 'Catalyst present', detail: 'External context and attention are both active around this coin.', tone: 'positive' };
+      return { label: 'Catalyst present', detail: 'External context and attention are both active around this coin.', tone: 'neutral' };
     }
     if (hasEvents) {
-      return { label: 'Catalyst present', detail: 'There is event context beyond the tape. Check whether the move is confirming it.', tone: 'positive' };
+      return { label: 'Catalyst present', detail: 'There is event context beyond the tape. Check whether the move is confirming it.', tone: 'neutral' };
     }
     if (socialActionLine || (socialHeatTrend === 'rising' && !socialIsProxy)) {
       return { label: 'Social attention rising', detail: 'Attention is building, but the tape still decides whether it matters.', tone: 'neutral' };
@@ -2231,7 +1674,7 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
     {
       label: 'Live rank',
       value: coinLiveRanking ? `#${coinLiveRanking.live_rank} · ${coinLiveRanking.live_score}` : 'Building',
-      tone: (coinLiveRanking?.live_score ?? 50) >= 65 ? 'positive' : (coinLiveRanking?.live_score ?? 50) < 45 ? 'negative' : 'neutral',
+      tone: 'neutral',
     },
     { label: 'Attention', value: socialHeatTrend ? (socialHeatTrend === 'rising' ? 'Rising' : socialHeatTrend === 'collapsing' ? 'Fading' : 'Flat') : 'Quiet', tone: socialHeatTrend === 'rising' ? 'positive' : socialHeatTrend === 'collapsing' ? 'negative' : 'neutral' },
     { label: 'Source mix', value: socialSourceLabel || (coinIntel?.events?.items?.length ? 'Events only' : 'Tape only'), tone: 'neutral' },
@@ -2257,13 +1700,6 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
   if (!isOpen) return null;
 
   const showPlaybook = Boolean(position) && activeTab === 'playbook';
-  const dossierInputs = {
-    change1m, change3m, ranking: coinLiveRanking,
-    cycle: chartReads.cycle?.multi_year_context || swingChartRead?.multi_year_context,
-    volumeChange: volumeChange1h, persistence: persistenceStreak,
-    exhausted: signalFlags.hasExhaustion || signalFlags.hasReversal,
-  };
-  const headerScore = coinSymbol ? computeCoinDossierScore(dossierInputs) : null;
   const headerPrice = toNumber(
     riskLevels?.plan?.current_price ?? riskLevels?.entry?.current_price
       ?? coinLiveRanking?.current_price ?? coinLiveRanking?.price ?? launchContext?.price ?? null
@@ -2306,15 +1742,6 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
           </div>
 
           <div className="header-right">
-            {headerScore ? (
-              <div className="cp-identity__score" data-testid="coin-header-conviction" title="Composite Conviction Score: equal-weight evidence summary, not a probability or an entry instruction.">
-                <span className="cp-identity__score-label">Conviction</span>
-                <strong className="cp-identity__score-value">
-                  {headerScore.complete ? headerScore.composite : '—'}
-                  <small>/100</small>
-                </strong>
-              </div>
-            ) : null}
             {coinbaseTradeUrl ? (
               <a
                 className="coinbase-trade-cta"
@@ -2377,25 +1804,13 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
                       <PositionPlaybook position={position} plan={ownRiskLevels?.plan} />
                     </Suspense>
                   ) : <>
-                  <CoinDossierScore
-                    {...dossierInputs}
-                    trigger={simpleCoinRead.upgrade} sentiment={intelHero.detail}
-                  />
-                  {/* One compact strip: the chart read leads, the levels sit in one
-                      row and the live tape is a pill. */}
                   <CoinHeaderStrip
-                    hideScoreDetails
-                    wave={swingChartRead?.wave_analysis}
                     plan={riskLevels?.plan}
                     posture={simpleCoinRead}
-                    multiYearContext={chartReads.cycle?.multi_year_context}
-                    catalystPosture={swingChartRead?.catalyst_sentiment?.posture ? {
-                      ...swingChartRead.catalyst_sentiment.posture,
-                      trending_rank: swingChartRead.catalyst_sentiment.summary?.trending_rank,
-                    } : null}
-                    earlyRead={earlyRead}
+                    changes={{ change1m, change3m, change1h }}
                     liveRanking={coinLiveRanking}
-                    chartLoading={Boolean(isOpen && coinSymbol) && !('swing' in chartReads) && !chartErrors.swing}
+                    held={heldLine}
+                    formatMove={formatPercent}
                     formatPlanPrice={formatPlanPrice}
                   />
                   {alertBanner ? (
@@ -2463,20 +1878,16 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
                   <details className="cp-evidence-drawer">
                     <summary>See the evidence</summary>
                     <div className="cp-evidence-drawer__body">
-                      {/* The tape posture and its reasons, in full, for anyone who wants them. */}
+                      {/* The reasons behind the verdict, in full, for anyone who wants them. */}
                       <section className={`cp-tape-posture cp-tape-posture--${simpleCoinRead.tone}`} data-testid="coin-tape-posture">
                         <div className="section-header">
-                          <h3>Live tape posture · {simpleCoinRead.label}</h3>
+                          <h3>{simpleCoinRead.label === 'CHECKING' ? 'Checking…' : `Why it says ${VERDICT_WORDS[simpleCoinRead.label]}`}</h3>
                           <p className="section-desc">
-                            {simpleCoinRead.headline}
                             {coinLiveRanking
-                              ? ` Tape rank #${coinLiveRanking.live_rank}/${coinLiveRanking.universe_size} · strength ${coinLiveRanking.live_score}/100 · ${coinLiveRanking.observed_inputs ?? Math.round((coinLiveRanking.data_quality || 0) * 6 / 100)}/${coinLiveRanking.expected_inputs || 6} inputs live.`
-                              : ` Updated ${humanTime(lastCoinUpdateTs)}.`}
+                              ? `${coinLiveRanking.observed_inputs ?? Math.round((coinLiveRanking.data_quality || 0) * 6 / 100)} of ${coinLiveRanking.expected_inputs || 6} live inputs.`
+                              : `Updated ${humanTime(lastCoinUpdateTs)}.`}
                           </p>
                         </div>
-                        <p className="cp-tape-posture__early">
-                          Fast lean (unconfirmed): <strong>{earlyRead.label}</strong>. {earlyRead.note}
-                        </p>
                         <div className="cp-tape-posture__columns">
                           <div>
                             <h4>What helps</h4>
@@ -2495,28 +1906,19 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
                             )}
                           </div>
                         </div>
-                        <p className="cp-tape-posture__line"><span>What would improve it</span> {simpleCoinRead.upgrade}</p>
-                        <p className="cp-tape-posture__line"><span>When to stop trusting it</span> {simpleCoinRead.invalidation}</p>
+                        {simpleCoinRead.invalidation ? (
+                          <p className="cp-tape-posture__line"><span>When to stop trusting it</span> {simpleCoinRead.invalidation}</p>
+                        ) : null}
                         {simpleCoinRead.history ? (
                           <p className="cp-tape-posture__line"><span>History</span> {simpleCoinRead.history}</p>
                         ) : null}
                       </section>
-
-                      <SupportRail items={coinSupportRail} />
 
                       <div className="section-header">
                         <h3>Source health</h3>
                         <p className="section-desc">Unavailable sources are excluded; they are never filled with neutral guesses.</p>
                       </div>
                       <SupportRail items={sourceHealth} />
-
-                      {coinBadges.length ? (
-                        <div className="cp-badge-rail">
-                          {coinBadges.map((badge) => (
-                            <span key={badge.label} className={`cp-badge cp-badge--${badge.tone}`}>{badge.label}</span>
-                          ))}
-                        </div>
-                      ) : null}
 
                       {coinInsightsLoading && !coinInsights ? (
                         <div className="coin-history-note coin-history-note--compact">Advanced insights are still loading.</div>
@@ -2551,69 +1953,6 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
                 </>
               )}
             </section>
-            <details className="cp-dossier-section" open={activeTab === 'pulse'}>
-              <summary onClick={(event) => { event.preventDefault(); setActiveTab(activeTab === 'pulse' ? 'coin' : 'pulse'); }}>Pulse evidence</summary>
-            <section className="tab-panel active">
-              {!coinSymbol ? (
-                <div className="tab-empty tab-empty--compact">Choose a coin from the board to load its tactical read.</div>
-              ) : (
-                <>
-                  <section className="cp-section cp-section--hero">
-                    <div className={`cp-hero cp-hero--${actionBias.tone}`}>
-                      <div className="cp-hero__eyebrow">Action Bias</div>
-                      <div className="cp-hero__title">{actionBias.label}</div>
-                      <div className="cp-hero__sub">{actionBias.detail}</div>
-                    </div>
-                  </section>
-
-                  <section className="cp-section">
-                    <article className={`cp-quick-read cp-quick-read--${quickBuyRead.tone}`}>
-                      <div className="cp-quick-read__main">
-                        <span className="cp-quick-read__eyebrow">Quick Buy Read</span>
-                        <strong className="cp-quick-read__label">{quickBuyRead.label}</strong>
-                        <p>{quickBuyRead.intent}</p>
-                      </div>
-                      <div className="cp-quick-read__checks">
-                        <span>{quickBuyRead.confirmation}</span>
-                        <span>{quickBuyRead.sentiment || 'sentiment/attention unavailable'}</span>
-                        <span>{quickBuyRead.reason}</span>
-                      </div>
-                    </article>
-                  </section>
-
-                  <section className="cp-section">
-                    <SupportRail items={pulseSupportRail} />
-                  </section>
-
-                  <section className="cp-section">
-                    <div className="cp-evidence-grid">
-                      <article className="cp-note-card">
-                        <div className="cp-note-card__title">Why</div>
-                        <ul className="cp-list">
-                          {pulseWhy.map((item) => <li key={item}>{item}</li>)}
-                        </ul>
-                      </article>
-                      <article className="cp-note-card cp-note-card--risk">
-                        <div className="cp-note-card__title">Risk / Trigger</div>
-                        <ul className="cp-list">
-                          {pulseRisks.map((item) => <li key={item}>{item}</li>)}
-                        </ul>
-                      </article>
-                    </div>
-                  </section>
-
-                  <section className="cp-section">
-                    <div className="section-header">
-                      <h3>Tape Signals</h3>
-                      <p className="section-desc">Recent coin-specific rows driving the tactical call.</p>
-                    </div>
-                    <AlertsTab filterSymbol={coinSymbol} compact hideHeader hideFoot />
-                  </section>
-                </>
-              )}
-            </section>
-            </details>
-
             <details className="cp-dossier-section" open={activeTab === 'levels'}>
               <summary onClick={(event) => { event.preventDefault(); setActiveTab(activeTab === 'levels' ? 'coin' : 'levels'); }}>Risk Levels</summary>
             <section className="tab-panel active cp-risk-levels-panel">

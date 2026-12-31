@@ -169,7 +169,7 @@ function InspectCard({ info, pinned, onClose }) {
   }
   const moveLabel = info.type === 'pivot'
     ? (info.moveFrom ? `${signedPctText(info.move)} from ${info.moveFrom}` : 'First mapped pivot')
-    : `${signedPctText(info.move)} from price now`;
+    : `${signedPctText(info.move)} from the last close`;
   return (
     <div className="chart-inspect" data-testid="chart-inspect" data-kind={info.type} data-key={info.key}>
       <div className="chart-inspect__head">

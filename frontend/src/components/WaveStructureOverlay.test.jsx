@@ -256,7 +256,7 @@ describe("interactive chart", () => {
 
     fireEvent.click(screen.getByTestId("cycle-level-ceiling"));
     expect(screen.getByTestId("chart-inspect").getAttribute("data-key")).toBe("ceiling");
-    expect(screen.getByTestId("chart-inspect-move").textContent).toBe("+19.0% from price now");
+    expect(screen.getByTestId("chart-inspect-move").textContent).toBe("+19.0% from the last close");
     expect(screen.getByTestId("chart-inspect-text").textContent).toContain("breakout trigger");
     fireEvent.click(screen.getByRole("button", { name: "Close inspector" }));
     expect(screen.getByTestId("chart-inspect-hint")).toBeTruthy();
@@ -877,7 +877,7 @@ describe("chart read cycle horizon", () => {
     expect(found).toHaveLength(1);
     expect(found[0].textContent).toContain("$2.64–$2.66");
     expect(found[0].textContent).toContain("0.786 retracement meets 1.618 extension");
-    expect(found[0].textContent).toContain("+231.6% from price");
+    expect(found[0].textContent).toContain("+231.6% from the last close");
     unmount();
     render(<ChartReadPanel data={cycleRead({ top_down_confluence: cycleTop({ fib_confluence_clusters: [] }) })} />);
     expect(screen.getByTestId("cycle-clusters").textContent).toContain("do not overlap");
