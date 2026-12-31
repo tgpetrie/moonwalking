@@ -13,6 +13,9 @@ import PortfolioModePage from "./PortfolioModePage.jsx";
 import PortfolioRiskBoard, { clearRiskBoardSnapshots } from "../components/PortfolioRiskBoard.jsx";
 import ScorecardPage from "./ScorecardPage.jsx";
 import AlertsPage from "./AlertsPage.jsx";
+import { fetchPortfolio } from "./portfolioApi.js";
+import { percent, signClass, signedMoney } from "./portfolioFormat.js";
+import { coinResult, groupByHeat, heatOf } from "./watchlistHeat.js";
 import ScorecardRedesignPage from "../components/ScorecardRedesignPage.jsx";
 import bhabitWordmark from "../assets/brand/bhabit-wordmark.svg";
 import moonRabbitMark from "../assets/brand/moon-rabbit-mark.svg";
@@ -1336,6 +1339,15 @@ function DashboardPage({ session, watchlists, portfolio, navigate }) {
 const WATCHLIST_VIEWS_KEY = "mw_watchlist_views_v1";
 export const watchlistViewsKey = (owner) => `${WATCHLIST_VIEWS_KEY}:${owner || "guest"}`;
 
+function ResultCell({ result }) {
+  const { held, pnl, pct } = result;
+  const tone = signClass(held ? pnl : pct);
+  return <div className={classNames("mw-watchlist-pnl", tone)}>
+    {held ? (pnl === null ? <small>Cost unknown</small> : <><strong>{signedMoney(pnl)}</strong>{pct === null ? null : <small>{percent(pct, { signed: true })}</small>}</>)
+      : pct === null ? <small>Not held</small> : <><strong>{percent(pct, { signed: true })}</strong><small>since added · not held</small></>}
+  </div>;
+}
+
 export function WatchlistsPage({
   owner = "guest",
   watchlists,
@@ -1361,7 +1373,7 @@ export function WatchlistsPage({
   const preferences = listPreferences[selectedWatchlist?.id] || {};
   const sortBy = preferences.sort || "gainers";
   const changeWindow = preferences.window || "24h";
-  const view = preferences.view || "cards";
+  const view = preferences.view || "list";
   const showScore = preferences.score !== false;
   const showNotes = preferences.notes === true;
   const [picking, setPicking] = useState(false); // whether each coin has a box, to copy some to another list
@@ -1385,6 +1397,19 @@ export function WatchlistsPage({
     ? requestedQuotes.stale ? "error" : "ready"
     : feed?.loading ? "loading" : feed?.connectionStatus === "LIVE" ? "ready" : "error";
   const deferredFilter = useDeferredValue(filterQuery);
+  // The owner's Coinbase holdings, for profit and loss. Anyone else has none.
+  const [holdings, setHoldings] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => fetchPortfolio()
+      .then((payload) => {
+        if (!cancelled) setHoldings(new Map((payload?.holdings || []).filter((row) => !row.is_cash).map((row) => [row.symbol, row])));
+      })
+      .catch(() => {});
+    load();
+    const timer = window.setInterval(load, 60000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [owner]);
 
   useEffect(() => {
     setNameDraft(selectedWatchlist?.name || "");
@@ -1487,6 +1512,116 @@ export function WatchlistsPage({
       </section>
     );
   }
+
+  const gridClass = classNames("mw-watchlist-grid", `mw-watchlist-grid--${view}`);
+
+  const priceFor = (symbol) => marketBySymbol.get(symbol)?.price ?? dayMarket?.products?.[`${symbol}-USD`]?.price ?? null;
+  const resultFor = (item) => {
+    const symbol = normalizeMarketSymbol(item.itemKey);
+    return coinResult(holdings?.get(symbol), priceFor(symbol), item.addedPrice);
+  };
+  const heatRows = visibleItems.map((item) => {
+    const symbol = normalizeMarketSymbol(item.itemKey);
+    const pct = asFiniteNumber(marketBySymbol.get(symbol)?.changes?.["24h"] ?? dayMarket?.products?.[`${symbol}-USD`]?.pct_24h);
+    return { item, heat: heatOf(pct), result: holdings ? resultFor(item) : null };
+  });
+  // Until Coinbase answers there is nothing to group by.
+  const groups = heatRows.some((row) => row.heat !== "unknown") ? groupByHeat(heatRows) : null;
+  // Cold reads worst first unless another order was picked.
+  if (groups && !preferences.sort) groups.find((group) => group.key === "cold")?.main.reverse();
+  const searching = Boolean(deferredFilter.trim());
+
+  const listHead = () => (
+            <div className="mw-watchlist-listhead" aria-hidden="true">
+              {picking ? <span /> : null}<span /><span>Asset</span><span className="is-num">Price</span>
+              {CHANGE_WINDOWS.map((window) => <span key={window.key} className={classNames("is-num", sortWindow === window.key && "is-selected")}>{window.label}</span>)}
+              {holdings ? <span className="is-num">Profit / loss</span> : null}
+              <span>{showScore ? "Read" : ""}</span><span />
+            </div>
+  );
+  const renderItem = (item) => {
+              const symbol = normalizeMarketSymbol(item.itemKey);
+              const market = marketBySymbol.get(symbol);
+              const stock = guessItemType(symbol) === "Stock";
+              const dayQuote = stock ? null : dayMarket?.products?.[`${symbol}-USD`];
+              const dayStale = dayMarket?.stale || !dayMarket?.updated_at || Date.now() / 1000 - dayMarket.updated_at > 120;
+              const quoteUpdatedAt = market?.sampleTs || requestedQuotes?.updated_at || (Number(feed?.data?.updated_at) > 1e12 ? Number(feed.data.updated_at) / 1000 : Number(feed?.data?.updated_at));
+              const quoteStale = marketStatus !== "ready" || !quoteUpdatedAt || Date.now() / 1000 - quoteUpdatedAt > 90;
+              const changes = { ...market?.changes, "24h": asFiniteNumber(market?.changes?.["24h"] ?? dayQuote?.pct_24h) };
+              const previousPrices = { ...market?.previous, "24h": asFiniteNumber(market?.previous?.["24h"] ?? dayQuote?.previous_price) };
+              // The list view has room for every window, so it shows them all as
+              // aligned columns and only highlights the one the list sorts by.
+              const windows = view === "list" || changeWindow === "all" ? CHANGE_WINDOWS : CHANGE_WINDOWS.filter((window) => window.key === changeWindow);
+              const previousKey = changeWindow === "all" ? null : changeWindow;
+              const title = formatItemTitle(symbol);
+              const price = stock ? null : market?.price ?? dayQuote?.price;
+              return (
+                <article className="mw-watchlist-asset" key={item.id}>
+                  <div className="mw-watchlist-asset__identity">
+                    {picking ? <input type="checkbox" className="mw-watchlist-select" aria-label={`Select ${symbol}`} checked={selectedAssets.includes(symbol)} disabled={copying}
+                      onChange={(event) => setSelectedAssets((current) => event.target.checked ? [...current, symbol] : current.filter((value) => value !== symbol))} /> : null}
+                    {stock
+                      ? <AssetLogo key={symbol} symbol={symbol} stock={stock} iconUrl={null} />
+                      : <CoinOpen symbol={symbol} source="watchlists" mark>
+                        <AssetLogo key={symbol} symbol={symbol} stock={stock} iconUrl={coinIcons.get(symbol)} />
+                      </CoinOpen>}
+                    <div className="mw-watchlist-asset__name">
+                      <h3>{stock ? symbol : <CoinOpen symbol={symbol} source="watchlists">{symbol}</CoinOpen>}</h3>
+                      {title && title.toUpperCase() !== symbol ? <p>{title}</p> : null}
+                    </div>
+                  </div>
+                  <div className="mw-watchlist-asset__price">
+                    {/* Board row pattern: current price over the selected period's
+                        previous price, then the change in its own column. */}
+                    <div className="mw-quote">
+                      <strong className="mw-quote__current">{formatMoney(price)}</strong>
+                      {previousKey && previousPrices[previousKey] != null && price != null
+                        ? <span className="mw-quote__previous">{formatMoney(previousPrices[previousKey])}</span>
+                        : null}
+                      <small className="mw-quote__status">{stock ? "Stock feed not connected" : price == null ? "Quote unavailable" : market?.price != null ? quoteStale ? "Stale quote" : "Live · USD" : dayStale ? "Stale quote" : "Coinbase · 60s refresh"}</small>
+                    </div>
+                    <div className="mw-watchlist-changes">
+                      {windows.map((window) => {
+                        const pct = stock ? null : changes[window.key];
+                        const stale = window.key === "24h" ? dayStale : quoteStale;
+                        const previous = previousPrices[window.key];
+                        return <span
+                          key={window.key}
+                          className={classNames("mw-market-move", pct > 0 ? "is-up" : pct < 0 ? "is-down" : "", sortWindow === window.key && "is-selected")}
+                          title={pct == null ? `${window.label}: change unavailable` : previous == null || price == null ? `${window.label}: previous price unavailable` : `${window.label}: ${formatMoney(previous)} → ${formatMoney(price)}`}
+                        >
+                          <small>{window.label}</small> <em>{pct == null ? (view === "list" ? "—" : "Unavailable") : formatPercent(pct)}{pct != null && stale ? " · Stale" : ""}</em>
+                        </span>;
+                      })}
+                    </div>
+                  </div>
+                  {holdings ? <ResultCell result={resultFor(item)} /> : null}
+                  {showScore ? <div className="mw-watchlist-asset__meta">
+                    {market?.score !== null && market?.score !== undefined ? <span>Live score {Math.round(market.score)}</span> : null}
+                    {market?.label ? <span>{market.label}</span> : null}
+                  </div> : null}
+                  {showNotes ? <input
+                    type="text"
+                    aria-label={`${symbol} notes`}
+                    key={`${item.id}:${item.notes}`}
+                    placeholder="Add your own note"
+                    defaultValue={/^(Auto-added from portfolio|New entry\.)$/i.test((item.notes || "").trim()) ? "" : item.notes}
+                    onBlur={(event) =>
+                      onUpdateItemNotes(selectedWatchlist.id, item.id, event.target.value)
+                    }
+                  /> : null}
+                  <button
+                    type="button"
+                    className="mw-watchlist-remove"
+                    title={`Remove ${symbol}`}
+                    aria-label={`Remove ${symbol}`}
+                    onClick={() => onRemoveItem(selectedWatchlist.id, item.id)}
+                  >
+                    &times;
+                  </button>
+                </article>
+              );
+  };
 
   return (
     <section className="mw-watchlists-layout">
@@ -1653,95 +1788,33 @@ export function WatchlistsPage({
               if (target) copySelected(async () => { for (const symbol of selectedAssets) await onAddItem(target, symbol); });
             }}><option value="">Copy to existing list…</option>{watchlists.filter((list) => list.id !== selectedWatchlist.id).map((list) => <option key={list.id} value={list.id}>{list.name}</option>)}</select>
           </div> : null}
-          <div className={classNames("mw-watchlist-grid", `mw-watchlist-grid--${view}`)} data-picking={picking || undefined}>
-            {view === "list" && visibleItems.length ? <div className="mw-watchlist-listhead" aria-hidden="true">
-              {picking ? <span /> : null}<span /><span>Asset</span><span className="is-num">Price</span>
-              {CHANGE_WINDOWS.map((window) => <span key={window.key} className={classNames("is-num", sortWindow === window.key && "is-selected")}>{window.label}</span>)}
-              <span>{showScore ? "Read" : ""}</span><span />
-            </div> : null}
-            {visibleItems.map((item) => {
-              const symbol = normalizeMarketSymbol(item.itemKey);
-              const market = marketBySymbol.get(symbol);
-              const stock = guessItemType(symbol) === "Stock";
-              const dayQuote = stock ? null : dayMarket?.products?.[`${symbol}-USD`];
-              const dayStale = dayMarket?.stale || !dayMarket?.updated_at || Date.now() / 1000 - dayMarket.updated_at > 120;
-              const quoteUpdatedAt = market?.sampleTs || requestedQuotes?.updated_at || (Number(feed?.data?.updated_at) > 1e12 ? Number(feed.data.updated_at) / 1000 : Number(feed?.data?.updated_at));
-              const quoteStale = marketStatus !== "ready" || !quoteUpdatedAt || Date.now() / 1000 - quoteUpdatedAt > 90;
-              const changes = { ...market?.changes, "24h": asFiniteNumber(market?.changes?.["24h"] ?? dayQuote?.pct_24h) };
-              const previousPrices = { ...market?.previous, "24h": asFiniteNumber(market?.previous?.["24h"] ?? dayQuote?.previous_price) };
-              // The list view has room for every window, so it shows them all as
-              // aligned columns and only highlights the one the list sorts by.
-              const windows = view === "list" || changeWindow === "all" ? CHANGE_WINDOWS : CHANGE_WINDOWS.filter((window) => window.key === changeWindow);
-              const previousKey = changeWindow === "all" ? null : changeWindow;
-              const title = formatItemTitle(symbol);
-              const price = stock ? null : market?.price ?? dayQuote?.price;
+            {!groups ? <div className={gridClass} data-picking={picking || undefined}>
+              {view === "list" && visibleItems.length ? listHead() : null}
+              {visibleItems.map(renderItem)}
+            </div> : groups.map((group) => {
+              const open = searching || (preferences.open?.[group.key] ?? group.open);
+              const tinyOpen = searching || preferences.tiny?.[group.key] === true;
               return (
-                <article className="mw-watchlist-asset" key={item.id}>
-                  <div className="mw-watchlist-asset__identity">
-                    {picking ? <input type="checkbox" className="mw-watchlist-select" aria-label={`Select ${symbol}`} checked={selectedAssets.includes(symbol)} disabled={copying}
-                      onChange={(event) => setSelectedAssets((current) => event.target.checked ? [...current, symbol] : current.filter((value) => value !== symbol))} /> : null}
-                    {stock
-                      ? <AssetLogo key={symbol} symbol={symbol} stock={stock} iconUrl={null} />
-                      : <CoinOpen symbol={symbol} source="watchlists" mark>
-                        <AssetLogo key={symbol} symbol={symbol} stock={stock} iconUrl={coinIcons.get(symbol)} />
-                      </CoinOpen>}
-                    <div className="mw-watchlist-asset__name">
-                      <h3>{stock ? symbol : <CoinOpen symbol={symbol} source="watchlists">{symbol}</CoinOpen>}</h3>
-                      {title && title.toUpperCase() !== symbol ? <p>{title}</p> : null}
-                    </div>
-                  </div>
-                  <div className="mw-watchlist-asset__price">
-                    {/* Board row pattern: current price over the selected period's
-                        previous price, then the change in its own column. */}
-                    <div className="mw-quote">
-                      <strong className="mw-quote__current">{formatMoney(price)}</strong>
-                      {previousKey && previousPrices[previousKey] != null && price != null
-                        ? <span className="mw-quote__previous">{formatMoney(previousPrices[previousKey])}</span>
-                        : null}
-                      <small className="mw-quote__status">{stock ? "Stock feed not connected" : price == null ? "Quote unavailable" : market?.price != null ? quoteStale ? "Stale quote" : "Live · USD" : dayStale ? "Stale quote" : "Coinbase · 60s refresh"}</small>
-                    </div>
-                    <div className="mw-watchlist-changes">
-                      {windows.map((window) => {
-                        const pct = stock ? null : changes[window.key];
-                        const stale = window.key === "24h" ? dayStale : quoteStale;
-                        const previous = previousPrices[window.key];
-                        return <span
-                          key={window.key}
-                          className={classNames("mw-market-move", pct > 0 ? "is-up" : pct < 0 ? "is-down" : "", sortWindow === window.key && "is-selected")}
-                          title={pct == null ? `${window.label}: change unavailable` : previous == null || price == null ? `${window.label}: previous price unavailable` : `${window.label}: ${formatMoney(previous)} → ${formatMoney(price)}`}
-                        >
-                          <small>{window.label}</small> <em>{pct == null ? (view === "list" ? "—" : "Unavailable") : formatPercent(pct)}{pct != null && stale ? " · Stale" : ""}</em>
-                        </span>;
-                      })}
-                    </div>
-                  </div>
-                  {showScore ? <div className="mw-watchlist-asset__meta">
-                    {market?.score !== null && market?.score !== undefined ? <span>Live score {Math.round(market.score)}</span> : null}
-                    {market?.label ? <span>{market.label}</span> : null}
-                  </div> : null}
-                  {showNotes ? <input
-                    type="text"
-                    aria-label={`${symbol} notes`}
-                    key={`${item.id}:${item.notes}`}
-                    placeholder="Add your own note"
-                    defaultValue={/^(Auto-added from portfolio|New entry\.)$/i.test((item.notes || "").trim()) ? "" : item.notes}
-                    onBlur={(event) =>
-                      onUpdateItemNotes(selectedWatchlist.id, item.id, event.target.value)
-                    }
-                  /> : null}
-                  <button
-                    type="button"
-                    className="mw-watchlist-remove"
-                    title={`Remove ${symbol}`}
-                    aria-label={`Remove ${symbol}`}
-                    onClick={() => onRemoveItem(selectedWatchlist.id, item.id)}
-                  >
-                    &times;
+                <section className={`mw-heat mw-heat--${group.key}`} key={group.key} aria-label={group.name}>
+                  <button type="button" className="mw-heat__head" aria-expanded={open}
+                    onClick={() => updatePreferences({ open: { ...preferences.open, [group.key]: !open } })}>
+                    <strong>{group.name}</strong>
+                    <span className="mw-heat__count">{group.count}</span>
+                    <small>{group.rule}</small>
+                    {group.pnl === null ? null : <em className={signClass(group.pnl)}>{signedMoney(group.pnl)}</em>}
                   </button>
-                </article>
+                  {open ? <div className={gridClass} data-picking={picking || undefined}>
+                    {view === "list" && group.main.length ? listHead() : null}
+                    {group.main.map((row) => renderItem(row.item))}
+                    {tinyOpen ? group.tiny.map((row) => renderItem(row.item)) : null}
+                  </div> : null}
+                  {open && group.tiny.length && !searching ? <button type="button" className="mw-pill mw-heat__tiny" aria-expanded={tinyOpen}
+                    onClick={() => updatePreferences({ tiny: { ...preferences.tiny, [group.key]: !tinyOpen } })}>
+                    {tinyOpen ? "Hide" : "Show"} {group.tiny.length} worth under $1
+                  </button> : null}
+                </section>
               );
             })}
-          </div>
         </article>
 
         <article className="mw-panel">

@@ -2021,7 +2021,7 @@
    market read sit in shared columns that line up row to row. The boxes get a
    column (--mw-pick) only while coins are being picked. */
 .mw-watchlist-grid--list {
-  --mw-list-cols: var(--mw-pick,) 26px minmax(90px, 1.1fr) minmax(96px, 1fr) repeat(4, minmax(62px, .6fr)) minmax(0, 1.3fr) 20px;
+  --mw-list-cols: var(--mw-pick,) 26px minmax(90px, 1.1fr) minmax(96px, 1fr) repeat(4, minmax(62px, .6fr)) var(--mw-pnl,) minmax(0, 1.3fr) 20px;
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
   border: 1px solid #ffffff14;
@@ -2029,6 +2029,23 @@
   overflow: hidden;
 }
 .mw-watchlist-grid--list[data-picking] { --mw-pick: 20px; }
+.mw-watchlist-grid--list:has(.mw-watchlist-pnl) { --mw-pnl: minmax(96px, .8fr); }
+/* Hot, in between, cold. */
+.mw-heat { margin-top: 14px; }
+.mw-heat__head { width: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 10px 14px; margin-bottom: 6px; text-align: left; cursor: pointer; color: inherit; background: #ffffff08; border: 1px solid #ffffff14; border-left: 3px solid var(--mw-heat-edge, #ffffff30); border-radius: var(--r-3, 6px); }
+.mw-heat__head::before { content: "▸"; opacity: .6; }
+.mw-heat__head[aria-expanded="true"]::before { content: "▾"; }
+.mw-heat__head strong { font-size: 1.05rem; }
+.mw-heat__count { font-variant-numeric: tabular-nums; }
+.mw-heat__head small { color: var(--text-faint, #9c94ab); }
+.mw-heat__head em { margin-left: auto; font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mw-heat--hot { --mw-heat-edge: var(--bh-gain, #ffb347); }
+.mw-heat--cold { --mw-heat-edge: var(--bh-loss, #c084fc); }
+.mw-heat__tiny { margin-top: 6px; }
+.mw-watchlist-pnl { display: grid; justify-items: end; text-align: right; font-variant-numeric: tabular-nums; }
+.mw-watchlist-pnl small, .mw-watchlist-pnl.is-neutral { color: var(--text-faint, #9c94ab); }
+:is(.mw-watchlist-pnl, .mw-heat__head em).is-positive, .mw-watchlist-pnl.is-positive small { color: var(--bh-gain, #ffb347); }
+:is(.mw-watchlist-pnl, .mw-heat__head em).is-negative, .mw-watchlist-pnl.is-negative small { color: var(--bh-loss, #c084fc); }
 .mw-watchlist-listhead,
 .mw-watchlist-grid--list .mw-watchlist-asset { display: grid; grid-template-columns: var(--mw-list-cols); column-gap: 14px; align-items: center; }
 .mw-watchlist-listhead { padding: 8px 14px; background: #ffffff08; border-bottom: 1px solid #ffffff14; color: var(--text-faint, #9c94ab); font-size: var(--text-2xs, .7rem); letter-spacing: .06em; text-transform: uppercase; }
@@ -2057,20 +2074,23 @@
 .mw-watchlist-grid--list .mw-watchlist-remove { position: static; grid-area: 1 / -2; width: 20px; height: 20px; }
 @media (max-width: 760px) {
  .mw-watchlist-grid { grid-template-columns: minmax(0, 1fr); }
- .mw-watchlist-grid--list { --mw-list-cols: var(--mw-pick,) 26px minmax(0, 1fr) auto auto 20px; }
+ .mw-watchlist-grid--list { --mw-list-cols: var(--mw-pick,) 26px minmax(0, 1fr) auto auto var(--mw-pnl,) 20px; }
+ .mw-watchlist-grid--list:has(.mw-watchlist-pnl) { --mw-pnl: auto; }
  .mw-watchlist-listhead { display: none; }
  .mw-watchlist-grid--list .mw-market-move:not(.is-selected) { display: none; }
  .mw-watchlist-grid--list .mw-watchlist-asset__meta { display: none; }
 }
 /* On a phone the price goes under the name, and the change stands beside both. */
 @media (max-width: 520px) {
- .mw-watchlist-grid--list { --mw-list-cols: var(--mw-pick,) 26px minmax(0, 1fr) auto 20px; }
+ .mw-watchlist-grid--list, .mw-watchlist-grid--list:has(.mw-watchlist-pnl) { --mw-list-cols: var(--mw-pick,) 26px minmax(0, 1fr) auto 20px; }
  .mw-watchlist-grid--list .mw-watchlist-asset { column-gap: 10px; }
  .mw-watchlist-grid--list :is(.mw-watchlist-asset__identity > :not(.mw-watchlist-asset__name), .mw-market-move, .mw-watchlist-remove) { grid-row: 1 / 3; }
  .mw-watchlist-grid--list .mw-watchlist-asset__name { grid-area: 1 / -4; }
  .mw-watchlist-grid--list .mw-quote { grid-area: 2 / -4; justify-items: start; text-align: left; }
  .mw-watchlist-grid--list .mw-quote__previous { display: none; }
  .mw-watchlist-grid--list .mw-market-move { grid-column: -3; }
+ .mw-watchlist-grid--list:has(.mw-watchlist-pnl) .mw-market-move { grid-area: 1 / -3; }
+ .mw-watchlist-grid--list .mw-watchlist-pnl { grid-area: 3 / -4; display: flex; gap: 6px; justify-content: flex-start; }
 }
 
 /* ===== Signed-out pages in the live board's language =====
