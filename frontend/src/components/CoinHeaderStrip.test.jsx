@@ -10,18 +10,6 @@ vi.mock("./CoinPositioning.jsx", () => ({ default: () => null }));
 vi.mock("./AlertsTab", () => ({ default: () => null }));
 vi.mock("../config/api.js", () => ({ getBackendBase: () => "" }));
 
-const wave = (overrides = {}) => ({
-  available: true,
-  active_pattern: "abc_in_progress",
-  status: "in_c_zone",
-  bias: "bullish",
-  projected_c_zone: { low: 0.1314, high: 0.1348 },
-  target_price: 0.1368,
-  invalidation_price: 0.1314,
-  short_headline: "Inside dip zone ($0.1314–$0.1348) · watching for a bounce toward $0.1368",
-  ...overrides,
-});
-
 const plan = {
   available: true,
   stop: { trigger_price: 0.120903, limit_price: 0.120661, invalidation_price: 0.1228 },
@@ -29,100 +17,61 @@ const plan = {
   top_signal: { label: "No top signal", tone: "neutral", action: "No candle-and-signal combination currently meets the top-risk watch threshold." },
 };
 
-const waitPosture = {
-  label: "WAIT", tone: "neutral", headline: "No clean setup is active right now.",
-  supports: ["Volume is supporting the move."], blockers: ["The 1m, 3m, and 1h views do not agree."],
-};
-const riskPosture = {
+const stayClear = {
   label: "STAY CLEAR", tone: "negative",
-  headline: "Short-term tape is moving up, but an active risk warning is overriding the setup.",
-  supports: [], blockers: ["A reversal warning is active."],
+  headline: "The price is falling on every live timeframe.",
+  nextLabel: "What would change it",
+  upgrade: "The price has to stop falling.",
 };
-const ranking = { live_rank: 62, universe_size: 107, live_score: 49 };
-const neutralLean = { label: "NEUTRAL", tone: "neutral", note: "No clear fast lean right now." };
+const ranking = { live_rank: 62, universe_size: 107, live_score: 41 };
+const changes = { change1m: -0.4, change3m: -1.2, change1h: null };
 
-describe("coin header strip", () => {
-  it("shows meaningful catalyst and cycle context, but not quiet", () => {
-    const { rerender } = render(<CoinHeaderStrip catalystPosture={{ key: "trending_attention", trending_rank: 3 }} multiYearContext={{ cycle_range_position_pct: 28, is_multi_year: true }} />);
-    expect(screen.getByTestId("catalyst-posture")).toHaveTextContent("Trending #3");
-    expect(screen.getByTestId("cycle-range")).toHaveTextContent("28% (near multi-year support)");
-    rerender(<CoinHeaderStrip catalystPosture={{ key: "quiet" }} multiYearContext={{ cycle_range_position_pct: 94, is_multi_year: true }} />);
-    expect(screen.queryByTestId("catalyst-posture")).toBeNull();
-    expect(screen.getByTestId("cycle-range")).toHaveTextContent("94% (testing multi-year resistance)");
-    rerender(<CoinHeaderStrip multiYearContext={{ cycle_range_position_pct: 28, is_multi_year: false }} />);
-    expect(screen.queryByTestId("cycle-range")).toBeNull();
-  });
-  it("leads with the chart read and puts the action levels in one row", () => {
-    render(<CoinHeaderStrip wave={wave()} plan={plan} posture={waitPosture} earlyRead={neutralLean} liveRanking={ranking} />);
+describe("coin verdict block", () => {
+  it("leads with one verdict, its reason and what would change it", () => {
+    render(<CoinHeaderStrip posture={stayClear} plan={plan} liveRanking={ranking} changes={changes} />);
 
-    const headline = screen.getByTestId("coin-strip-headline");
-    expect(headline.textContent).toBe("Inside dip zone ($0.1314–$0.1348) · watching for a bounce toward $0.1368");
-    expect(headline).toHaveAttribute("data-source", "chart");
-    // A full-width status bar ahead of the pills, not a heading competing with the coin title.
+    const block = screen.getByTestId("coin-strip");
+    expect(block.className).toContain("cp-strip--negative");
+    expect(screen.getByTestId("coin-verdict").textContent).toBe("Stay clear");
+    expect(screen.getByTestId("coin-strip-headline").textContent).toBe("The price is falling on every live timeframe.");
+    expect(screen.getByTestId("coin-strip-next").textContent).toBe("What would change it The price has to stop falling.");
+    // The moves the read rests on; a move that is not known is left out.
+    expect(screen.getByTestId("coin-strip-facts").textContent).toBe("1m -0.40% · 3m -1.20%");
+    expect(screen.queryByTestId("coin-strip-held")).toBeNull();
+    // Nothing here competes with the coin's name for the heading.
     expect(screen.queryByRole("heading")).toBeNull();
-    expect(screen.getByTestId("coin-strip").firstElementChild).toBe(headline);
-
-    const cells = within(screen.getByTestId("coin-strip-levels")).getAllByRole("definition").map((dd) => dd.textContent);
-    expect(cells).toEqual(["$0.1314–$0.1348", "$0.120903 / $0.120661", "$0.1368 / $0.14643"]);
-    const labels = within(screen.getByTestId("coin-strip-levels")).getAllByRole("term").map((dt) => dt.textContent);
-    expect(labels).toEqual(["Dip zone", "Stop / limit (uncal.)", "Recovery target / first trim"]);
   });
 
-  it("keeps the tape as a pill without repeating WAIT on every coin", () => {
-    render(<CoinHeaderStrip wave={wave()} plan={plan} posture={waitPosture} earlyRead={neutralLean} liveRanking={ranking} />);
-    const tape = screen.getByTestId("coin-strip-tape");
-    expect(tape.textContent).toContain("Tape #62/107 · 49/100");
-    expect(tape.textContent).toContain("Volume is supporting the move");
-    expect(within(tape).queryByText("WAIT")).toBeNull();
-    expect(tape.getAttribute("title")).toContain("No clean setup is active right now.");
-    expect(screen.queryByTestId("coin-strip-risk")).toBeNull();
+  it("shows a score only when it backs the verdict", () => {
+    const top = { live_rank: 1, universe_size: 219, live_score: 89 };
+    const facts = (tone) => buildCoinStrip({ posture: { label: "WAIT", tone }, liveRanking: top, changes }).facts;
+    // "Stay clear" or "Wait" with "89/100, rank 1" under it would read as two answers.
+    expect(facts("negative")).toBe("1m -0.40% · 3m -1.20%");
+    expect(facts("neutral")).toBe("1m -0.40% · 3m -1.20%");
+    expect(facts("positive")).toBe("1m -0.40% · 3m -1.20% · strength 89/100, rank 1 of 219");
   });
 
-  it("never lets the chart read bury an active risk posture", () => {
-    const lean = { label: "TAPE UP", tone: "caution", note: "Short-term tape is pushing up, but the risk warning overrides entry quality." };
-    render(<CoinHeaderStrip wave={wave()} plan={plan} posture={riskPosture} earlyRead={lean} liveRanking={ranking} />);
-    const tape = screen.getByTestId("coin-strip-tape");
-    expect(within(tape).getByText("STAY CLEAR")).toBeTruthy();
-    expect(within(tape).getByText("TAPE UP").getAttribute("title")).toContain("risk warning overrides");
-    expect(screen.getByTestId("coin-strip").className).toContain("cp-strip--negative");
-    // The chart headline stays, and the risk reason is written out beside it.
-    expect(screen.getByTestId("coin-strip-headline").textContent).toContain("Inside dip zone");
-    expect(screen.getByTestId("coin-strip-risk").textContent).toBe(
-      "Tape risk: Short-term tape is moving up, but an active risk warning is overriding the setup.",
-    );
+  it("puts the risk plan's own levels under it", () => {
+    render(<CoinHeaderStrip posture={stayClear} plan={plan} />);
+
+    const row = within(screen.getByTestId("coin-strip-levels"));
+    expect(row.getAllByRole("term").map((dt) => dt.textContent)).toEqual(["Support fails", "Stop / limit (uncal.)", "First trim"]);
+    expect(row.getAllByRole("definition").map((dd) => dd.textContent)).toEqual(["$0.1228", "$0.120903 / $0.120661", "$0.14643"]);
   });
 
-  it("uses the run of swings when there is no setup, and support when there is no zone", () => {
-    const none = wave({ active_pattern: "none", projected_c_zone: null, target_price: null, short_headline: "7 lower highs in a row · needs a break above $82.32" });
-    const strip = buildCoinStrip({ wave: none, plan, posture: waitPosture, earlyRead: neutralLean, liveRanking: ranking });
-    expect(strip.headline).toBe("7 lower highs in a row · needs a break above $82.32");
-    expect(strip.levels.map((l) => [l.label, l.value])).toEqual([
-      ["Support fails", "$0.1228"],
-      ["Stop / limit (uncal.)", "$0.120903 / $0.120661"],
-      ["First trim", "$0.14643"],
-    ]);
+  it("says what the Portfolio page says about a coin that is held", () => {
+    render(<CoinHeaderStrip posture={stayClear} held="Your Portfolio says Set stop: Price is pressing the stop level." />);
+    expect(screen.getByTestId("coin-strip-held").textContent)
+      .toBe("You hold it Your Portfolio says Set stop: Price is pressing the stop level.");
   });
 
-  it("mirrors the wording for a bounce inside a decline", () => {
-    const bear = wave({ bias: "bearish", projected_c_zone: { low: 70.1, high: 73.4 }, target_price: 67.37 });
-    const strip = buildCoinStrip({ wave: bear, plan });
-    expect(strip.levels[0]).toMatchObject({ label: "Bounce zone", value: "$70.10–$73.40" });
-    expect(strip.levels[2].label).toBe("Downside target / first trim");
-  });
-
-  it("falls back to the tape posture only when chart history is unavailable", () => {
-    const loading = buildCoinStrip({ wave: null, plan, posture: waitPosture, chartLoading: true });
-    expect([loading.source, loading.headline]).toEqual(["loading", "Reading the chart…"]);
-
-    const tapeOnly = buildCoinStrip({ wave: { available: false }, plan, posture: riskPosture, liveRanking: ranking });
-    expect(tapeOnly.source).toBe("tape");
-    expect(tapeOnly.headline).toBe("STAY CLEAR · Short-term tape is moving up, but an active risk warning is overriding the setup");
-    expect(tapeOnly.risk).toBeNull(); // already the headline; not said twice
-
+  it("waits, and shows dashes, when there is nothing to read yet", () => {
     const nothing = buildCoinStrip({});
-    expect(nothing.headline).toBe("No chart history or live tape for this coin yet.");
+    expect([nothing.verdict, nothing.tone]).toEqual(["Wait", "neutral"]);
+    expect(nothing.reason).toBe("Not enough live price history yet.");
+    expect(nothing.facts).toBe("");
     expect(nothing.levels.map((l) => l.value)).toEqual(["—", "— / —", "—"]);
-    expect(nothing.tape.rank).toBe("Tape warming");
+    expect(buildCoinStrip({ posture: { label: "CHECKING", tone: "neutral" } }).verdict).toBe("Checking…");
   });
 });
 

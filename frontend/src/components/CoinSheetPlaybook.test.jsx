@@ -100,3 +100,30 @@ it("holds the chart and the position playbook in one dialog, at the row's levels
   expect(screen.queryByRole("tab")).toBeNull();
   await waitFor(() => expect(screen.getByTestId("risk-levels-compact")).toHaveTextContent("$99"));
 });
+
+// A coin falling on every timeframe: the window's read is "Stay clear".
+const falling = async (url) => (String(url).includes("/api/insights/")
+  ? { price: 117.87, change_1m: -0.4, change_3m: -1.1, change_1h: -2, volume_change_1h: -20, updated_at: Date.now() }
+  : {});
+
+it.each([
+  [{ posture: "ACCUMULATE", label: "Accumulate", brief: "In the support zone with 2.0x reward for the risk." },
+    "You hold it Your Portfolio says Accumulate because the price is in its support zone. Wait for this read to turn before adding."],
+  [{ posture: "SET_STOP", label: "Set stop", brief: "Price is pressing the stop level. Check your stop order." },
+    "You hold it Your Portfolio says Set stop: Price is pressing the stop level. Check your stop order."],
+  [{ posture: "HOLD", label: "Hold", brief: "Between levels." },
+    "You hold it This is about buying more. Your stop and trim levels are in Position Playbook."],
+])("puts the Portfolio page's own call beside the verdict on a held coin (%o)", async (pageRead, line) => {
+  fetchData.mockImplementation(falling);
+  render(<SentimentPopupAdvanced isOpen symbol="QNT" onClose={() => {}} position={{ ...position, page_read: pageRead }} />);
+  await waitFor(() => expect(screen.getByTestId("coin-verdict")).toHaveTextContent("Stay clear"));
+  expect(screen.getByTestId("coin-strip-held").textContent).toBe(line);
+});
+
+it("works out the call itself when the Portfolio page did not send one", async () => {
+  fetchData.mockImplementation(falling);
+  // Under its stop: the call is the same one the playbook shows.
+  render(<SentimentPopupAdvanced isOpen symbol="QNT" onClose={() => {}}
+    position={{ ...position, price_usd: 111, risk_levels: { ...position.risk_levels, stop: 111.21 } }} />);
+  await waitFor(() => expect(screen.getByTestId("coin-strip-held")).toHaveTextContent("Your Portfolio says Set stop:"));
+});

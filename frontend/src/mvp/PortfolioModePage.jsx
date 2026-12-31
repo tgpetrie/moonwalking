@@ -20,7 +20,7 @@ import {
   indexLiveRankings,
 } from "./portfolioSignals.js";
 import { dateTime, money, percent, roundMoney, signClass, unitPrice } from "./portfolioFormat.js";
-import { MATERIAL_USD, knownCosts, marketTrend, stopRollup } from "./postureResolver.js";
+import { MATERIAL_USD, knownCosts, marketTrend, resolvePosture, stopRollup } from "./postureResolver.js";
 import OrderPreviewModal from "./OrderPreviewModal.jsx";
 import PortfolioTriage from "./PortfolioTriage.jsx";
 import StopSweepModal from "./StopSweepModal.jsx";
@@ -696,11 +696,14 @@ export default function PortfolioModePage({ owner }) {
   const totals = portfolioTotals(pricedHoldings, cashHoldings, summary);
   const portfolioTotal = totals.known ? totals.total : null;
   const displayedHoldings = withAllocation(pricedHoldings, totals.total);
+  const trend = marketTrend(marketContext, cryptoHoldings);
   const positions = new Map();
   for (const holding of displayedHoldings) {
     const symbol = String(holding.symbol || "").toUpperCase();
     if (!positions.has(symbol)) positions.set(symbol, {
       ...holding, owner, portfolio_total_usd: portfolioTotal, cash_usd: totals.cash,
+      // What this page calls the holding, so the sheet cannot tell a different story.
+      page_read: resolvePosture(holding, { market: trend }),
       // The sheet is drawn outside this page. The order screen stays here, so it outlives the sheet.
       onPreviewOrder: (intent, plan) => previewOrder(holding, intent, plan),
     });
@@ -799,7 +802,7 @@ export default function PortfolioModePage({ owner }) {
 
       <HoldingsBriefPanel onBrief={onBrief} controls={controls} holdings={displayedHoldings} onOpenCoin={openAlertCoin} />
       <PortfolioTriage key={owner} owner={owner} observationsReady={brief !== undefined && marketContext !== undefined}
-        holdings={displayedHoldings} market={marketTrend(marketContext, cryptoHoldings)}
+        holdings={displayedHoldings} market={trend}
         onOpen={openHolding} onPreviewOrder={(holding, intent) => previewOrder(holding, intent)}
         focusedSymbol={focusedSymbol} />
       {order && <OrderPreviewModal holding={positionWithPlan(orderRow, order.plan)} initialIntent={order.intent} initialPlace={order.place}

@@ -298,11 +298,10 @@ export default function ChartReadPanel({ data, loading, error, horizon, onHorizo
     );
   }
 
-  const { summary, direction, lower_area, upper_area, trading_activity, confidence, watch_next, timeframe, window_hours, wave_analysis } = data;
+  const { summary, direction, lower_area, upper_area, trading_activity, watch_next, timeframe, window_hours, wave_analysis } = data;
   const dirColor = DIRECTION_COLOR[direction?.label] || 'var(--sentiment-subtext)';
   const wLabel = windowLabel(window_hours, timeframe);
   const volColor = VOLUME_COLOR[trading_activity?.label] || 'var(--sentiment-subtext)';
-  const confColor = CONFIDENCE_COLOR[confidence] || 'var(--sentiment-subtext)';
   const dim = { opacity: loading ? 0.55 : 1, transition: 'opacity 160ms ease' };
 
   return (
@@ -379,11 +378,6 @@ export default function ChartReadPanel({ data, loading, error, horizon, onHorizo
           <Chip color={volColor}>
             <strong style={{ color: volColor }}>Activity:</strong>
             {' '}{trading_activity?.label}
-          </Chip>
-
-          <Chip color={confColor}>
-            <strong style={{ color: confColor }}>Confidence:</strong>
-            {' '}{confidence}
           </Chip>
         </div>
 

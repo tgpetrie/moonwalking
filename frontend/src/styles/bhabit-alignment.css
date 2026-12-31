@@ -395,51 +395,6 @@
 .cp-identity__change--up { color: var(--bh-gain, #f97316); }
 .cp-identity__change--down { color: var(--bh-loss, #a78bfa); }
 
-.cp-identity__score {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  padding: 4px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 4px;
-  line-height: 1;
-}
-
-.cp-identity__score-label {
-  color: rgba(255, 255, 255, 0.5);
-  font: 600 0.56rem/1.2 "Fragment Mono", "JetBrains Mono", monospace;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-}
-
-.cp-identity__score-value {
-  color: #fff;
-  font: 700 1.3rem/1.1 "Raleway", sans-serif;
-  font-variant-numeric: tabular-nums;
-}
-
-.cp-identity__score-value small {
-  color: rgba(255, 255, 255, 0.45);
-  font-size: 0.62rem;
-}
-
-/* Setup sentence: a full-width status bar under the title, not a heading. */
-.cp-strip .cp-strip__status {
-  display: block;
-  width: 100%;
-  margin: 0;
-  padding: 0.4rem 0.6rem;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.3);
-  color: var(--sentiment-text, #f5f3f0);
-  font-size: 0.82rem;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.cp-strip .cp-strip__top { justify-content: flex-end; }
-
 /* Symmetrical 3-column levels grid at every width (overrides the legacy
    single-column fallback below 720px). */
 .cp-strip .cp-strip__levels {

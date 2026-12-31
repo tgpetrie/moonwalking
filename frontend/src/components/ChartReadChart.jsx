@@ -87,18 +87,23 @@ function barStep(candles, fallback) {
   return gaps.length ? Math.max(1, gaps[Math.floor(gaps.length / 2)]) : 3600;
 }
 
+// A daily or weekly candle is dated by its trading day (UTC), as in the text
+// under the chart. In the viewer's zone, west of Greenwich, it read a day early.
+// Clock times stay in the viewer's zone.
+const zoneFor = (step, timeZone) => (step >= 86400 ? 'UTC' : timeZone);
+
 function formatWhen(ts, step, timeZone) {
   const date = new Date(ts * 1000);
   if (step >= 86400) {
-    return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone });
+    return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: zoneFor(step, timeZone) });
   }
   return date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone });
 }
 
 function axisWhen(ts, step, spanSeconds, timeZone) {
   const date = new Date(ts * 1000);
-  if (spanSeconds > 200 * 86400) return date.toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone });
-  if (step >= 86400 || spanSeconds > 6 * 86400) return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone });
+  if (spanSeconds > 200 * 86400) return date.toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: zoneFor(step, timeZone) });
+  if (step >= 86400 || spanSeconds > 6 * 86400) return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: zoneFor(step, timeZone) });
   return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone });
 }
 
@@ -169,7 +174,7 @@ function InspectCard({ info, pinned, onClose }) {
   }
   const moveLabel = info.type === 'pivot'
     ? (info.moveFrom ? `${signedPctText(info.move)} from ${info.moveFrom}` : 'First mapped pivot')
-    : `${signedPctText(info.move)} from price now`;
+    : `${signedPctText(info.move)} from the last close`;
   return (
     <div className="chart-inspect" data-testid="chart-inspect" data-kind={info.type} data-key={info.key}>
       <div className="chart-inspect__head">

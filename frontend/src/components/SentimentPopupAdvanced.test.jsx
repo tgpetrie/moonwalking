@@ -3,7 +3,7 @@ import { afterEach, describe, it, expect, vi } from "vitest";
 import PaperExecutionControls from "./PaperExecutionControls.jsx";
 import { fetchData } from "../api";
 import { useData } from "../context/DataContext";
-import SentimentPopupAdvanced, { CoinDossierScore, DEFAULT_CHART_HORIZON, RiskLevelsPanel } from "./SentimentPopupAdvanced";
+import SentimentPopupAdvanced, { DEFAULT_CHART_HORIZON, RiskLevelsPanel } from "./SentimentPopupAdvanced";
 import ChartReadPanel from "./ChartReadPanel.jsx";
 
 // Keep the popup's broad dependency surface deterministic for the rendered
@@ -21,36 +21,7 @@ vi.mock("./AlertsTab", () => ({ default: () => null }));
 vi.mock("./ChartReadPanel.jsx", () => ({ default: vi.fn(() => null) }));
 vi.mock("../config/api.js", () => ({ getBackendBase: () => "" }));
 
-describe("Coin Dossier score and owner controls", () => {
-  it("combines measured sub-gauges into a bounded composite without hiding risk warnings", () => {
-    render(<CoinDossierScore change1m={2} change3m={4}
-      ranking={{ live_rank: 1, universe_size: 120 }}
-      cycle={{ cycle_range_position_pct: 10, rsi_regimes: { "1w": { value: 50 } },
-        multiyear_cycle_anatomy: { accumulation_base: { stage_label: "Deep Accumulation · 21 mo base" } } }}
-      volumeChange={80} persistence={4} exhausted trigger="Wait for a reclaim." sentiment="Tape-led." />);
-    expect(screen.getByText("73/100")).toBeInTheDocument();
-    expect(screen.getByText("Deep Accumulation · 21 mo base")).toBeInTheDocument();
-    expect(screen.getByText(/Exhaustion \/ reversal warning/)).toBeInTheDocument();
-    const gauges = screen.getAllByRole("meter");
-    expect(gauges).toHaveLength(3);
-    for (const gauge of gauges) expect(Number(gauge.getAttribute("value"))).toBeLessThanOrEqual(100);
-    expect(screen.getByText("Wait for a reclaim.")).toBeInTheDocument();
-  });
-
-  it("does not turn absent data into a neutral conviction score", () => {
-    render(<CoinDossierScore />);
-    expect(screen.getByText("Pending evidence")).toBeInTheDocument();
-    expect(screen.queryAllByRole("meter")).toHaveLength(0);
-  });
-
-  it("uses fractional tape velocity and the actual weekly RSI payload", () => {
-    render(<CoinDossierScore change1m={0.25} change3m={0.25}
-      cycle={{ cycle_range_position_pct: 10, rsi_regimes: { "1w": { value: 40 } } }} />);
-    expect(screen.getByRole("meter", { name: "Tape Momentum" })).toHaveAttribute("value", "53");
-    expect(screen.getByRole("meter", { name: "Volume & Sentiment Confirmation" })).toHaveAttribute("value", "80");
-    expect(screen.getByText("74/100")).toBeInTheDocument();
-  });
-
+describe("owner controls", () => {
   it("keeps operational errors visible rather than treating them as anonymous access", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
       ok: false, status: 500, json: async () => ({ error: "Paper store unavailable" }),
@@ -156,7 +127,8 @@ describe("SentimentPopupAdvanced - missing price changes", () => {
       ? { symbol: "QNT", price: 117.87, change_1m: null, change_3m: null, change_1h: 0.4, volume_change_1h: null } : null));
     const { container } = render(<SentimentPopupAdvanced isOpen onClose={vi.fn()} symbol="QNT" />);
     expect(await screen.findByTestId("coin-identity-change")).toHaveTextContent("+0.400% 1H");
-    expect(container).toHaveTextContent("1M unavailable / 3M unavailable");
+    // The moves that are not known are left out, not shown as zero.
+    expect(screen.getByTestId("coin-strip-facts").textContent).toBe("1h +0.400%");
     expect(container).not.toHaveTextContent("0.00% 1M");
   });
 });
@@ -355,65 +327,29 @@ describe("SentimentPopupAdvanced - rendered semantic consistency", () => {
       />
     );
 
-    // The risk posture rides on the header strip's tape pill, not a full-screen card.
-    expect(await screen.findByText("STAY CLEAR")).toBeInTheDocument();
-    const tape = screen.getByTestId("coin-strip-tape");
-    expect(within(tape).getByText("STAY CLEAR")).toBeInTheDocument();
-    const lean = within(tape).getByText("TAPE UP");
-    expect(lean).toHaveStyle({ color: "#f1b43a" });
-    expect(lean.getAttribute("title")).toMatch(/risk warning overrides entry quality/i);
-    // With no chart history the tape posture is the headline, risk reason included.
+    // One verdict, with its reason, ahead of the chart.
+    await waitFor(() => expect(screen.getByTestId("coin-verdict")).toHaveTextContent("Stay clear"));
     const headline = screen.getByTestId("coin-strip-headline");
-    expect(headline).toHaveAttribute("data-source", "tape");
-    expect(headline.textContent).toMatch(/active risk warning is overriding the setup/i);
-
-    // The full reasoning is still there, under "See the evidence".
-    const posture = screen.getByTestId("coin-tape-posture");
-    expect(posture.closest("details")).not.toBeNull();
-    expect(within(posture).getByText(/risk warning overrides entry quality/i)).toBeInTheDocument();
-    expect(within(posture).getByText("What blocks it")).toBeInTheDocument();
-
-    // No wall of text above the chart, and the chart read is not behind an accordion.
-    expect(screen.queryByText(/RIGHT NOW/)).not.toBeInTheDocument();
-    expect(screen.queryByText("Early read")).not.toBeInTheDocument();
-    expect(document.querySelector(".cp-simple-read")).toBeNull();
+    expect(headline).toHaveTextContent("A reversal warning is on, even though the price is ticking up.");
+    expect(screen.getByTestId("coin-strip-next")).toHaveTextContent("The warning has to clear.");
     const hero = screen.getByTestId("coin-chart-hero");
     expect(hero.closest("details")).toBeNull();
     expect(screen.getByTestId("coin-strip").compareDocumentPosition(hero) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByText("Chart & Read")).not.toBeInTheDocument();
 
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Composite Conviction Score" })).toBeInTheDocument();
-    // Identity leads on the left (ticker + live quote); the composite score sits on the right.
+    // The reasons are still there, under "See the evidence".
+    const posture = screen.getByTestId("coin-tape-posture");
+    expect(posture.closest("details")).not.toBeNull();
+    expect(within(posture).getByRole("heading", { name: "Why it says Stay clear" })).toBeInTheDocument();
+    expect(within(posture).getByText("What blocks it")).toBeInTheDocument();
+    expect(within(posture).getByText("Reversal risk pattern is still active.")).toBeInTheDocument();
+
+    // Nothing else in the window gives a second answer.
+    expect(screen.queryByRole("region", { name: "Composite Conviction Score" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("coin-header-conviction")).not.toBeInTheDocument();
+    for (const gone of ["Pulse evidence", "Action Bias", "Quick Buy Read", "BUY WATCH", "Conviction", "TAPE UP", "Priority", "Setup", "REVERSAL RISK"]) {
+      expect(screen.queryByText(gone)).not.toBeInTheDocument();
+    }
     expect(screen.getByRole("heading", { level: 1, name: "BTC" })).toBeInTheDocument();
-    expect(screen.queryByText(/Coin Pressure ·/)).not.toBeInTheDocument();
     expect(screen.getByTestId("coin-identity").closest(".header-left")).not.toBeNull();
-    expect(screen.getByTestId("coin-header-conviction").closest(".header-right")).not.toBeNull();
-    // The setup sentence is a status bar below the title, never a competing heading.
-    expect(headline.tagName).toBe("P");
-    expect(headline).toHaveClass("cp-strip__status");
-    fireEvent.click(screen.getByText("Pulse evidence"));
-
-    const actionBias = screen.getByText("Action Bias").closest(".cp-hero");
-    expect(actionBias).toHaveClass("cp-hero--negative");
-    expect(actionBias).not.toHaveClass("cp-hero--positive");
-    expect(within(actionBias).getByText("Stand aside")).toBeInTheDocument();
-
-    const pulse = screen.getByText("Pulse evidence").closest("details");
-    const fragileSetup = within(pulse).getByText("Fragile").closest(".cp-support-pill");
-    expect(fragileSetup).toHaveClass("cp-support-pill--negative");
-
-    const freshTrigger = screen.getByText("Fresh 30s").closest(".cp-support-pill");
-    expect(freshTrigger).toHaveClass("cp-support-pill--neutral");
-    expect(freshTrigger).not.toHaveClass("cp-support-pill--positive");
-
-    const quickBuyRead = screen.getByText("Quick Buy Read").closest(".cp-quick-read");
-    expect(quickBuyRead).toHaveClass("cp-quick-read--negative");
-    await waitFor(() => {
-      expect(within(quickBuyRead).getByText("WAIT")).toBeInTheDocument();
-      expect(within(quickBuyRead).getByText("This setup can break either way. Wait for reclaim or cleaner failure.")).toBeInTheDocument();
-      expect(within(quickBuyRead).getByText(/active risk warning to clear/i)).toBeInTheDocument();
-      expect(within(quickBuyRead).queryByText("BUY WATCH")).not.toBeInTheDocument();
-    });
   });
 });
