@@ -408,3 +408,36 @@ def test_refresh_cap(monkeypatch, levels, volume, count):
         [dict(symbol=str(i), tier="large") for i in range(25)], 101
     )
     assert len(read.call_args.args[0]) == count
+
+
+def test_a_small_holdings_far_stop_is_shown_at_the_loss_limit(api, monkeypatch):
+    _sign_in(monkeypatch, owner=True)
+    now = int(time.time())
+    monkeypatch.setattr(
+        backend_app,
+        "last_current_prices",
+        dict(timestamp=now, data={"SOL-USD": 100, "BIG-USD": 100}),
+    )
+    small = dict(
+        symbol="SOL",
+        quantity=0.5,
+        price=119,
+        stop_trigger=43,
+        first_trim=125,
+        available=True,
+        tier="small",
+    )
+    big = dict(small, symbol="BIG", quantity=60)
+    api.store.record(
+        [small, big], [], now=now - 900, meta={"portfolio_total_usd": 100000}
+    )
+    payload = api.get("/api/holdings-brief").get_json()
+    rows = {row["symbol"]: row for row in payload["snapshot"]["entries"]}
+    shown = rows["SOL"]
+    assert (shown["stop_trigger"], shown["active_stop"]) == (92, 92)
+    assert shown["stop_distance_pct"] == -8
+    assert shown["stop_limit"] < 92
+    # A bigger holding's stop comes from the swing rule, which has its own limit.
+    assert rows["BIG"]["stop_trigger"] == 43
+    # What is saved, and what the watcher reads, does not change.
+    assert [e["stop_trigger"] for e in api.store.latest()["entries"]] == [43, 43]

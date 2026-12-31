@@ -68,13 +68,29 @@ function nextStop({ price, floor, volumeUsd, step, ...rule }) {
 }
 
 /**
+ * Where a small holding's stop goes when its level is further under price than
+ * the loss limit, else null. A small one takes the level under support, which
+ * after a crash can be less than half the price. By `loss_limit_stop` in
+ * backend/holding_defense.py.
+ */
+function lossLimitStop(level, price, { tier, step }) {
+  if (tier !== "small") return null;
+  const spot = new Decimal(price);
+  const limit = spot.times(new Decimal(1).minus(MAX_DISTANCE));
+  const near = quantize(limit, step, Decimal.ROUND_CEIL) ?? limit;
+  return near.gt(level) && near.lt(spot) ? near.toNumber() : null;
+}
+
+/**
  * A stop level judged against a price. `state` is one of:
  *   none      - no level on file
  *   clear     - under the live price: `pair` is the level and its limit
+ *               (a small holding's is never further under than the loss limit)
  *   passed    - price is at or under it: `pair` is a new level under the price,
  *               or null without a live price or anything to work one out from
  *   unchecked - above it when last seen, but that price is not live: no pair
- * `level` is always the one on file. `pair.trigger` is always under the price.
+ * `level` is the one on file unless the loss limit moved it, with `limited` set.
+ * `pair.trigger` is always under the price.
  */
 export function guardStop({ level: saved, price: seen, live = false, aligned = false, ...rule }) {
   const level = positive(saved);
@@ -87,11 +103,13 @@ export function guardStop({ level: saved, price: seen, live = false, aligned = f
   }
   // Rounding to a coarse price step must not lift a stop to the price either.
   if (price !== null && near.gte(price)) near = quantize(level, step, Decimal.ROUND_FLOOR) ?? new Decimal(level);
-  const trigger = near.toNumber();
-  if (!live || price === null) return { state: "unchecked", level: trigger || level, live: false, pair: null };
+  if (!live || price === null) return { state: "unchecked", level: near.toNumber() || level, live: false, pair: null };
+  const limited = lossLimitStop(level, price, rule);
+  const trigger = limited ?? near.toNumber();
+  const basis = limited === null ? null : lossRoom(new Decimal(price), {}).name;
   return {
-    state: "clear", level: trigger || level, live,
-    pair: trigger > 0 ? { trigger, limit: limitUnder(trigger, { volumeUsd, step }), basis: null } : null,
+    state: "clear", level: trigger || level, live, ...(limited === null ? {} : { limited: true }),
+    pair: trigger > 0 ? { trigger, limit: limitUnder(trigger, { volumeUsd, step }), basis } : null,
   };
 }
 

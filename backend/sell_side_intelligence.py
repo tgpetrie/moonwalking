@@ -160,8 +160,14 @@ def build_sell_plan(
     current_price: Any,
     levels: dict[str, Any] | None,
     signal_context: dict[str, Any] | None = None,
+    max_distance: float | None = None,
 ) -> dict[str, Any]:
-    """Build an explainable stop-limit and exit map for a long spot position."""
+    """Build an explainable stop-limit and exit map for a long spot position.
+
+    With ``max_distance`` the stop is never further under the price than that
+    share of it. Pages pass the Portfolio's loss limit. The holdings brief does
+    not: its swing stop starts from the level under support and has its own.
+    """
     price = _number(current_price)
     source_levels = levels if isinstance(levels, dict) else {}
     if price is None or price <= 0:
@@ -196,6 +202,11 @@ def build_sell_plan(
     volatility_reference = max(price - atr, price * 0.01)
     floor_binds = volatility_reference < structural_trigger
     stop_trigger = min(structural_trigger, volatility_reference)
+    under_support = stop_trigger
+    # After a crash the support can be half the price away.
+    limited = max_distance is not None and stop_trigger < price * (1 - max_distance)
+    if limited:
+        stop_trigger = price * (1 - max_distance)
     structural_risk_pct = ((price - structural_trigger) / price) * 100.0
     structural_actionable = structural_risk_pct <= WIDE_RISK_PCT
 
@@ -240,17 +251,32 @@ def build_sell_plan(
         if risk_pct > WIDE_RISK_PCT
         else "A stop-limit controls the worst acceptable limit price, but a fast gap can pass it without a fill."
     )
-    trigger_source = "volatility_reference" if floor_binds else "structural_support"
-    stop_why = [
-        (
-            f"The effective stop trigger is volatility-derived at {_round_price(stop_trigger)}; "
-            f"the support-derived structural stop is {_round_price(structural_trigger)}."
-            if floor_binds
-            else f"The effective stop trigger is support-derived at {_round_price(stop_trigger)}."
-        ),
-        "The trigger sits below support with a volatility buffer and at least one ATR of room from the current quote.",
-        "The sell limit is an uncalibrated legacy placeholder derived from ATR; it is not a liquidity- or slippage-calibrated execution allowance.",
-    ]
+    if limited:
+        trigger_source = "loss_limit"
+        stop_why = [
+            f"Under support the stop would be {_round_price(under_support)}, "
+            f"{(price - under_support) / price:.0%} below the price. A suggested stop is "
+            f"never more than {max_distance:.0%} below, so this one sits there."
+        ]
+        if atr > price * max_distance:
+            stop_why.append(
+                f"Lately its average hour has swung more than {max_distance:.0%}, "
+                "so this stop can go off without a real fall."
+            )
+    else:
+        trigger_source = "volatility_reference" if floor_binds else "structural_support"
+        stop_why = [
+            (
+                f"The effective stop trigger is volatility-derived at {_round_price(stop_trigger)}; "
+                f"the support-derived structural stop is {_round_price(structural_trigger)}."
+                if floor_binds
+                else f"The effective stop trigger is support-derived at {_round_price(stop_trigger)}."
+            ),
+            "The trigger sits below support with a volatility buffer and at least one ATR of room from the current quote.",
+        ]
+    stop_why.append(
+        "The sell limit is an uncalibrated legacy placeholder derived from ATR; it is not a liquidity- or slippage-calibrated execution allowance."
+    )
 
     return {
         "available": True,
@@ -305,7 +331,7 @@ def build_sell_plan(
             "source": source_levels.get("source") or "coinbase_candles",
         },
         "methodology": {
-            "version": "sell_levels_v1",
+            "version": "sell_levels_v1_loss_limit" if limited else "sell_levels_v1",
             "outcome_validated": False,
             "order_placement": False,
             "disclosure": "Descriptive decision support, not an order or a guarantee. The 1.0 ATR support buffer is a declared convention from the 2026-09-08 level calibration study, not an optimized, validated, or predictive parameter. Levels are recorded and measured forward.",

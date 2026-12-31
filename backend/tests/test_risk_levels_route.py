@@ -85,3 +85,26 @@ def test_risk_levels_route_refuses_to_invent_levels_while_warming(
     assert response.status_code == 200
     assert data["plan"]["available"] is False
     assert data["history"]["total_plans"] == 0
+
+
+def test_the_coin_window_is_never_sent_a_stop_past_the_loss_limit(
+    tmp_path, monkeypatch
+):
+    store = SellPlanOutcomeStore(tmp_path / "risk.sqlite")
+    monkeypatch.setattr(backend_app, "sell_plan_outcome_store", store)
+    monkeypatch.setattr(
+        backend_app,
+        "last_current_prices",
+        {"data": {"BTC-USD": 100}, "timestamp": 1_800_000_000},
+    )
+    monkeypatch.setattr(
+        backend_app,
+        "_gather_levels_for_symbols",
+        lambda symbols, prices, **kwargs: {"BTC": {**LEVELS, "support": 55}},
+    )
+    monkeypatch.setattr(backend_app, "_risk_level_signal_context", lambda symbol: {})
+
+    plan = backend_app.app.test_client().get("/api/risk-levels/BTC").get_json()["plan"]
+
+    assert plan["stop"]["trigger_price"] == 92
+    assert plan["stop"]["invalidation_price"] == 55
