@@ -178,7 +178,7 @@ describe("interactive chart", () => {
     expect(Number(label.getAttribute("x"))).toBeGreaterThan(Number(badge.getAttribute("x")) + Number(badge.getAttribute("width")));
   });
 
-  it("uses the browser time zone for daily ticks and the candle inspector", () => {
+  it("dates daily candles by their trading day, not the viewer's clock", () => {
     const timeZone = "America/Los_Angeles";
     const browserZone = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ timeZone });
     try {
@@ -187,11 +187,29 @@ describe("interactive chart", () => {
       const chart = screen.getByTestId("chart-read-chart");
       const firstDate = new Date(bars[0].timestamp * 1000);
       const lastDate = new Date(bars[1].timestamp * 1000);
+      // These candles open at midnight UTC, which is the evening before in Los Angeles.
       expect(within(chart).getByText(firstDate.toLocaleDateString(undefined, {
-        month: "short", day: "numeric", timeZone,
+        month: "short", day: "numeric", timeZone: "UTC",
       }))).toBeInTheDocument();
       expect(screen.getByTestId("chart-hud-date")).toHaveTextContent(lastDate.toLocaleDateString(undefined, {
+        year: "numeric", month: "short", day: "numeric", timeZone: "UTC",
+      }));
+      expect(screen.getByTestId("chart-hud-date")).not.toHaveTextContent(lastDate.toLocaleDateString(undefined, {
         year: "numeric", month: "short", day: "numeric", timeZone,
+      }));
+    } finally {
+      browserZone.mockRestore();
+    }
+  });
+
+  it("keeps hour-by-hour clocks in the browser time zone", () => {
+    const timeZone = "America/Los_Angeles";
+    const browserZone = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ timeZone });
+    try {
+      const bars = dailyBars.slice(0, 2).map((bar, i) => ({ ...bar, timestamp: i * 3600 }));
+      render(<ChartReadPanel data={cycleData({ candles: bars })} horizon="cycle" />);
+      expect(screen.getByTestId("chart-hud-date")).toHaveTextContent(new Date(3600 * 1000).toLocaleString(undefined, {
+        month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone,
       }));
     } finally {
       browserZone.mockRestore();
