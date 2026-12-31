@@ -128,8 +128,10 @@ def multi_year_context(candles: list[list[Any]] | None) -> dict[str, Any]:
             continue
         ts, low, high, opening, close, volume = values
         if (
-            not 0 <= ts < 253402214400 or ts % analysis.DAY
-            or low <= 0 or volume < 0
+            not 0 <= ts < 253402214400
+            or ts % analysis.DAY
+            or low <= 0
+            or volume < 0
             or not low <= min(opening, close) <= max(opening, close) <= high
         ):
             continue
@@ -166,13 +168,15 @@ def multi_year_context(candles: list[list[Any]] | None) -> dict[str, Any]:
     for (kind, _), points in groups.items():
         if len(points) < 3:
             continue
-        zones.append({
-            "kind": kind,
-            "low": min(point[0] for point in points),
-            "high": max(point[0] for point in points),
-            "touches": len(points),
-            "volume": round(sum(point[1] for point in points), 8),
-        })
+        zones.append(
+            {
+                "kind": kind,
+                "low": min(point[0] for point in points),
+                "high": max(point[0] for point in points),
+                "touches": len(points),
+                "volume": round(sum(point[1] for point in points), 8),
+            }
+        )
     zones.sort(key=lambda zone: (-zone["touches"], -zone["volume"], zone["low"]))
     expected_days = int((rows[-1][0] - rows[0][0]) / 86400) + 1
     return {
@@ -180,12 +184,20 @@ def multi_year_context(candles: list[list[Any]] | None) -> dict[str, Any]:
         **grids,
         "current_price": price,
         "pct_from_cycle_high": round((price / high[2] - 1) * 100, 2),
-        "cycle_range_position_pct": round((price - low[1]) / span * 100, 2) if span else None,
-        "macro_fib_levels": {str(ratio): high[2] - span * ratio for ratio in analysis.RETRACEMENT_RATIOS},
-        "log_fib_retracements": {
-            str(ratio): high[2] ** (1.0 - ratio) * low[1] ** ratio
-            for ratio in analysis.RETRACEMENT_RATIOS
-        } if span > 0 else {},
+        "cycle_range_position_pct": (
+            round((price - low[1]) / span * 100, 2) if span else None
+        ),
+        "macro_fib_levels": {
+            str(ratio): high[2] - span * ratio for ratio in analysis.RETRACEMENT_RATIOS
+        },
+        "log_fib_retracements": (
+            {
+                str(ratio): high[2] ** (1.0 - ratio) * low[1] ** ratio
+                for ratio in analysis.RETRACEMENT_RATIOS
+            }
+            if span > 0
+            else {}
+        ),
         "fib_ratio_sets": {
             "retracements": list(analysis.RETRACEMENT_RATIOS),
             "extensions": list(analysis.EXTENSION_RATIOS),
@@ -196,7 +208,8 @@ def multi_year_context(candles: list[list[Any]] | None) -> dict[str, Any]:
         "history_candle_count": len(history),
         "coverage_days": expected_days,
         "missing_days": max(0, expected_days - len(rows)),
-        "is_multi_year": len(rows) >= 365 and expected_days - len(rows) <= expected_days * 0.1,
+        "is_multi_year": len(rows) >= 365
+        and expected_days - len(rows) <= expected_days * 0.1,
         "first_timestamp": rows[0][0],
         "last_timestamp": rows[-1][0],
         **extras,
@@ -284,13 +297,16 @@ def multiyear_cycle_anatomy(
         daily_indices = []
         for swing in swings:
             candidates = [
-                i for i, row in enumerate(rows)
+                i
+                for i, row in enumerate(rows)
                 if swing["timestamp"] <= row[0] < swing["timestamp"] + 7 * 86400
             ]
             if not candidates:
                 break
             values = lows if swing["kind"] == "low" else highs
-            daily_indices.append(min(candidates, key=lambda i: abs(values[i] - swing["price"])))
+            daily_indices.append(
+                min(candidates, key=lambda i: abs(values[i] - swing["price"]))
+            )
         if len(daily_indices) == 5 and peak_i < daily_indices[0]:
             a_i, b_i, c_i, d_i, e_i = daily_indices
 
@@ -302,22 +318,30 @@ def multiyear_cycle_anatomy(
         "D": "Wave D Compression High",
         "E": "Wave E Compression Low",
     }
-    order = [("peak", peak_i, "high"), ("A", a_i, "low"), ("B", b_i, "high"),
-             ("C", c_i, "low"), ("D", d_i, "high"), ("E", e_i, "low")]
+    order = [
+        ("peak", peak_i, "high"),
+        ("A", a_i, "low"),
+        ("B", b_i, "high"),
+        ("C", c_i, "low"),
+        ("D", d_i, "high"),
+        ("E", e_i, "low"),
+    ]
     pivots, previous = [], None
     for key, i, kind in order:
         if i is None:
             continue
         level = highs[i] if kind == "high" else lows[i]
-        pivots.append({
-            "key": key,
-            "label": labels[key],
-            "kind": kind,
-            "timestamp": rows[i][0],
-            "date": _iso_day(rows[i][0]),
-            "price": level,
-            "move_pct": _move_pct(level, previous) if previous else None,
-        })
+        pivots.append(
+            {
+                "key": key,
+                "label": labels[key],
+                "kind": kind,
+                "timestamp": rows[i][0],
+                "date": _iso_day(rows[i][0]),
+                "price": level,
+                "move_pct": _move_pct(level, previous) if previous else None,
+            }
+        )
         previous = level
 
     peak, c_low = highs[peak_i], lows[c_i]
@@ -335,7 +359,9 @@ def multiyear_cycle_anatomy(
             break
         base_i = min(base_i, i)
     base_highs = highs[base_i:settled]
-    ceiling = highs[d_i] if d_i is not None else max(base_highs) if base_highs else floor
+    ceiling = (
+        highs[d_i] if d_i is not None else max(base_highs) if base_highs else floor
+    )
     ceiling = max(ceiling, max(base_highs) if base_highs else floor)
     months = round((last_ts - rows[base_i][0]) / _MONTH_SECONDS, 1)
     width = ceiling - floor
@@ -353,37 +379,90 @@ def multiyear_cycle_anatomy(
     def target(key: str, label: str, level: float | None, basis: str) -> dict | None:
         if level is None or level <= 0:
             return None
-        return {"key": key, "label": label, "price": level,
-                "distance_pct": _move_pct(level, price), "basis": basis}
+        return {
+            "key": key,
+            "label": label,
+            "price": level,
+            "distance_pct": _move_pct(level, price),
+            "basis": basis,
+        }
 
-    projections = [p for p in (
-        target("breakout_trigger", "Breakout Reclaim Trigger", ceiling if width > 0 else None,
-               "accumulation ceiling"),
-        target("target_1", "Target 1 · Prior Wave B High", highs[b_i] if b_i is not None else None,
-               "wave B counter-trend high"),
-        target("target_2", "Target 2 · 0.382 Macro Retrace", c_low + 0.382 * (peak - c_low),
-               "0.382 retracement of macro high to wave C low"),
-        target("target_3", "Target 3 · 0.618 Macro Retrace", c_low + 0.618 * (peak - c_low),
-               "0.618 retracement of macro high to wave C low"),
-        target("invalidation", "Invalidated Support · Accumulation Floor", floor,
-               "accumulation floor / wave C low"),
-    ) if p]
+    projections = [
+        p
+        for p in (
+            target(
+                "breakout_trigger",
+                "Breakout Reclaim Trigger",
+                ceiling if width > 0 else None,
+                "accumulation ceiling",
+            ),
+            target(
+                "target_1",
+                "Target 1 · Prior Wave B High",
+                highs[b_i] if b_i is not None else None,
+                "wave B counter-trend high",
+            ),
+            target(
+                "target_2",
+                "Target 2 · 0.382 Macro Retrace",
+                c_low + 0.382 * (peak - c_low),
+                "0.382 retracement of macro high to wave C low",
+            ),
+            target(
+                "target_3",
+                "Target 3 · 0.618 Macro Retrace",
+                c_low + 0.618 * (peak - c_low),
+                "0.618 retracement of macro high to wave C low",
+            ),
+            target(
+                "invalidation",
+                "Invalidated Support · Accumulation Floor",
+                floor,
+                "accumulation floor / wave C low",
+            ),
+        )
+        if p
+    ]
 
     upside = sorted(
-        (p for p in projections if p["key"].startswith("target") and p["price"] > price),
+        (
+            p
+            for p in projections
+            if p["key"].startswith("target") and p["price"] > price
+        ),
         key=lambda p: p["price"],
     )
     story = [
-        {"step": "macro_top", "text": f"Macro top {_money(peak)} on {_iso_day(rows[peak_i][0])}"},
-        {"step": "abc_retreat",
-         "text": f"{'A-B-C retreat' if a_i is not None and b_i is not None else 'Macro drawdown (A/B unconfirmed)'} "
-                 f"{round((c_low / peak - 1) * 100)}% to {_money(c_low)} on {_iso_day(rows[c_i][0])}"},
-        {"step": "base", "text": f"{int(round(months))}-month base {_money(floor)} – {_money(ceiling)}"},
-        {"step": "current_stage", "text": f"Now {_money(price)} · {stage_label}"
-         + (f" · {percentile:.0f}% of the base range" if percentile is not None else "")},
-        {"step": "upside_targets",
-         "text": "Upside targets " + ", ".join(_money(p["price"]) for p in upside) if upside
-         else "Price is above every projected upside target"},
+        {
+            "step": "macro_top",
+            "text": f"Macro top {_money(peak)} on {_iso_day(rows[peak_i][0])}",
+        },
+        {
+            "step": "abc_retreat",
+            "text": f"{'A-B-C retreat' if a_i is not None and b_i is not None else 'Macro drawdown (A/B unconfirmed)'} "
+            f"{round((c_low / peak - 1) * 100)}% to {_money(c_low)} on {_iso_day(rows[c_i][0])}",
+        },
+        {
+            "step": "base",
+            "text": f"{int(round(months))}-month base {_money(floor)} – {_money(ceiling)}",
+        },
+        {
+            "step": "current_stage",
+            "text": f"Now {_money(price)} · {stage_label}"
+            + (
+                f" · {percentile:.0f}% of the base range"
+                if percentile is not None
+                else ""
+            ),
+        },
+        {
+            "step": "upside_targets",
+            "text": (
+                "Upside targets " + ", ".join(_money(p["price"]) for p in upside)
+                if upside
+                else "Price is above every projected upside target"
+            ),
+        },
     ]
     return {
         "available": True,
@@ -393,7 +472,8 @@ def multiyear_cycle_anatomy(
         "history_start": rows[0][0],
         "history_end": last_ts,
         "chart_closes": [
-            [row[0], row[4]] for i, row in enumerate(rows)
+            [row[0], row[4]]
+            for i, row in enumerate(rows)
             if i % max(1, math.ceil(len(rows) / 600)) == 0 or i == len(rows) - 1
         ],
         "accumulation_base": {
@@ -410,9 +490,9 @@ def multiyear_cycle_anatomy(
         "current_price": price,
         "story": story,
         "method": "flash-wick-filtered daily bars; peak = cycle high, C = lowest low after it, "
-                  "A/B = deepest first leg and strongest counter-rally before C, "
-                  "D/E = highest rally after C and lowest retest after D; "
-                  "an established five-leg weekly channel takes precedence, with exact daily extrema",
+        "A/B = deepest first leg and strongest counter-rally before C, "
+        "D/E = highest rally after C and lowest retest after D; "
+        "an established five-leg weekly channel takes precedence, with exact daily extrema",
         "outcome_validated": False,
     }
 
@@ -443,7 +523,9 @@ def _cycle_pattern(
     """
     corrective = str(structure.get("kind") or "none")
     channel = structure.get("channel") or {}
-    double_bottom = bool(structure.get("double_bottom_retest") or daily.get("double_bottom"))
+    double_bottom = bool(
+        structure.get("double_bottom_retest") or daily.get("double_bottom")
+    )
     terminal = (daily.get("final_leg_down_swings") or 0) >= 3
     kind = "none"
     if corrective == "abcde_channel" and channel.get("holds"):
@@ -463,7 +545,9 @@ def _cycle_pattern(
         "kind": kind,
         "corrective_kind": corrective,
         "legs": structure.get("legs") or 0,
-        "terminal_wave_5": bool(terminal and corrective in {"wxy_zigzag", "flat_retest"}),
+        "terminal_wave_5": bool(
+            terminal and corrective in {"wxy_zigzag", "flat_retest"}
+        ),
         "at_historic_base": bool(structure.get("at_historic_base")),
         "double_bottom": double_bottom,
         "channel_overthrow": bool(channel.get("overthrow")) if channel else False,
@@ -496,7 +580,9 @@ def _invalidation_stop(daily: dict[str, Any], price: float) -> dict[str, Any] | 
     }
 
 
-def top_down_confluence(cycle: dict[str, Any], reads: dict[str, dict[str, Any]], current_price: Any) -> dict[str, Any]:
+def top_down_confluence(
+    cycle: dict[str, Any], reads: dict[str, dict[str, Any]], current_price: Any
+) -> dict[str, Any]:
     """Compare bullish short-term swings with observed cycle support."""
     price = _num(current_price)
     if not cycle.get("available") or not cycle.get("is_multi_year"):
@@ -505,7 +591,14 @@ def top_down_confluence(cycle: dict[str, Any], reads: dict[str, dict[str, Any]],
     high = _num((cycle.get("cycle_high") or {}).get("price"))
     fib = cycle.get("log_fib_retracements") or {}
     box_low, box_high = _num(fib.get("0.886")), _num(fib.get("0.618"))
-    if price is None or low is None or high is None or high <= low or box_low is None or box_high is None:
+    if (
+        price is None
+        or low is None
+        or high is None
+        or high <= low
+        or box_low is None
+        or box_high is None
+    ):
         return {"available": False, "reason": "cycle_levels_unavailable"}
     result = {
         "available": True,
@@ -529,23 +622,39 @@ def top_down_confluence(cycle: dict[str, Any], reads: dict[str, dict[str, Any]],
         zlow, zhigh = _num(zone.get("low")), _num(zone.get("high"))
         if zlow is not None and zhigh is not None:
             at_support = at_support or overlaps(min(zlow, zhigh), max(zlow, zhigh))
-        points = {str(p.get("label")): _num(p.get("price")) for p in wave.get("wave_points") or [] if isinstance(p, dict)}
+        points = {
+            str(p.get("label")): _num(p.get("price"))
+            for p in wave.get("wave_points") or []
+            if isinstance(p, dict)
+        }
         c_price = points.get("C")
         if c_price is not None:
             at_support = at_support or overlaps(c_price, c_price)
         is_abc = wave.get("active_pattern") in {"abc_in_progress", "abc_complete"}
-        origin, peak, pivot = (points.get("start"), points.get("0"), points.get("B")) if is_abc else (None, None, None)
+        origin, peak, pivot = (
+            (points.get("start"), points.get("0"), points.get("B"))
+            if is_abc
+            else (None, None, None)
+        )
         if origin is None or peak is None:
             pivots = wave.get("pivots") or []
             for first, second in reversed(list(zip(pivots, pivots[1:]))):
                 if first.get("kind") == "low" and second.get("kind") == "high":
                     origin, peak = _num(first.get("price")), _num(second.get("price"))
                     break
-        if result["micro_timeframe"] is None and origin is not None and peak is not None and 0 < origin < peak:
+        if (
+            result["micro_timeframe"] is None
+            and origin is not None
+            and peak is not None
+            and 0 < origin < peak
+        ):
             span = peak - origin
             result.update(
                 micro_timeframe=tf,
-                micro_support_box={"low": peak - span * 0.786, "high": peak - span * 0.5},
+                micro_support_box={
+                    "low": peak - span * 0.786,
+                    "high": peak - span * 0.5,
+                },
                 micro_breakout_pivot=pivot if pivot is not None and pivot > 0 else None,
             )
     # Multi-year structure: a channel trendline, double-bottom or base test
@@ -557,7 +666,9 @@ def top_down_confluence(cycle: dict[str, Any], reads: dict[str, dict[str, Any]],
     result["at_multi_year_support"] = at_support
     result["in_accumulation_box"] = in_box
     result["cycle_pattern"] = _cycle_pattern(structure, daily, in_box)
-    result["confirmation_breakout"] = daily.get("confirmation_breakout") or {"broken": False}
+    result["confirmation_breakout"] = daily.get("confirmation_breakout") or {
+        "broken": False
+    }
     result["low_confirmation_pivot"] = None
     pivot = daily.get("low_confirmation_pivot")
     if at_support and pivot and _num(pivot.get("price")):
@@ -565,10 +676,16 @@ def top_down_confluence(cycle: dict[str, Any], reads: dict[str, dict[str, Any]],
             **pivot,
             "message": f"Break above {_money(pivot['price'])} signals cycle low is in",
         }
-    result["accumulation_invalidation_stop"] = _invalidation_stop(daily, price) if in_box else None
+    result["accumulation_invalidation_stop"] = (
+        _invalidation_stop(daily, price) if in_box else None
+    )
     result["fib_confluence_clusters"] = cycle.get("fib_confluence_clusters") or []
-    result["rollover_target_box"] = cycle.get("rollover_target_box") or {"available": False}
-    result["full_extension_targets"] = cycle.get("full_extension_targets") or {"available": False}
+    result["rollover_target_box"] = cycle.get("rollover_target_box") or {
+        "available": False
+    }
+    result["full_extension_targets"] = cycle.get("full_extension_targets") or {
+        "available": False
+    }
     # Stages 1-2 of the industry gate read the conservative box; the caller
     # switches this to the full extensions in stages 3-4.
     result["active_target_tier"] = "rollover_target_box"
@@ -584,7 +701,9 @@ TARGET_TIER_BY_STAGE = {
 }
 
 
-def apply_macro_regime(confluence: dict[str, Any], regime: dict[str, Any] | None) -> dict[str, Any]:
+def apply_macro_regime(
+    confluence: dict[str, Any], regime: dict[str, Any] | None
+) -> dict[str, Any]:
     """Attach the industry gate to one coin's top-down read. Returns ``confluence``.
 
     The gate chooses which target tier is the active expectation. With no
