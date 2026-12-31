@@ -216,6 +216,53 @@ def resize(entry, quantity, share_pct, spot):
     return row
 
 
+def loss_limit_stop(entry, price):
+    """Where a small holding's stop goes when its level is further under price
+    than the loss limit, else None.
+
+    A bigger holding's swing stop is inside the limit already. A small one takes
+    the level under support, which after a crash can be less than half the price.
+    """
+    from holdings_brief import position_tier
+
+    saved = entry.get("active_stop") or entry.get("stop_trigger")
+    spot = Decimal(str(price))
+    tier = entry.get("tier") or position_tier(
+        (entry.get("quantity") or 0) * float(spot), entry.get("share_pct")
+    )
+    if not saved or tier != "small":
+        return None
+    limit = spot * (1 - Decimal(str(MAX_DISTANCE)))
+    tick = _tick(entry)
+    if tick > 0:  # up to the next price step, so never past the limit
+        limit = (limit / tick).to_integral_value(rounding=ROUND_CEILING) * tick
+    return limit if Decimal(str(saved)) < limit < spot else None
+
+
+def within_loss_limit(row):
+    """``row`` as a page shows it: no stop further under its price than the limit.
+
+    Only the row a page is sent. The saved level, and the watcher that alerts
+    when the price reaches it, are left alone.
+    """
+    price = row.get("price")
+    if not (row.get("available") and price and price > 0):
+        return row
+    stop = loss_limit_stop(row, price)
+    if stop is None:
+        return row
+    level = float(stop)
+    return dict(
+        row,
+        active_stop=level,
+        stop_trigger=level,
+        stop_limit=stop_limit(
+            level, row.get("volume_24h_usd"), row.get("price_increment")
+        ),
+        stop_distance_pct=round((level - price) / price * 100, 2),
+    )
+
+
 def _normal_stop(entry, price):
     """The published stop on a price step, or a new one once price has passed it."""
     saved = Decimal(str(entry.get("active_stop") or entry.get("stop_trigger") or 0))
@@ -224,6 +271,9 @@ def _normal_stop(entry, price):
     if saved >= price:
         found = next_stop(entry, float(price))
         return Decimal(str(found[0])) if found else None
+    limited = loss_limit_stop(entry, price)
+    if limited is not None:
+        return limited
     tick = _tick(entry)
     # The published defense already sits on a price step.
     if tick > 0 and not entry.get("deep_structure_floor"):

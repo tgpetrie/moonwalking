@@ -229,6 +229,7 @@ from paper_loop_watch import PaperLoopWatch
 from signal_context import build_signal_context
 from signal_outcomes import store as signal_outcome_store
 from sell_side_intelligence import build_sell_plan
+from holding_defense import MAX_DISTANCE as STOP_MAX_DISTANCE, within_loss_limit
 from entry_signal_intelligence import build_entry_read
 from sell_plan_outcomes import store as sell_plan_outcome_store
 
@@ -14140,7 +14141,12 @@ def get_portfolio_risk_levels():
             for symbol in symbols
         ]
 
-    payload = _portfolio_risk_payload(holdings, source=source, quote_as_of=quote_as_of)
+    payload = _portfolio_risk_payload(
+        holdings,
+        source=source,
+        quote_as_of=quote_as_of,
+        max_distance=STOP_MAX_DISTANCE,
+    )
     payload["fallback_reason"] = fallback_reason
     for row in payload["rows"]:
         if row["plan"].get("available"):
@@ -14175,7 +14181,13 @@ def get_portfolio_risk_levels():
 
 
 def _portfolio_risk_payload(
-    holdings, *, source, quote_as_of, include_chart=True, fetch_all=False
+    holdings,
+    *,
+    source,
+    quote_as_of,
+    include_chart=True,
+    fetch_all=False,
+    max_distance=None,
 ):
     from portfolio_risk import build_risk_board, normalize_holdings, quote_time
 
@@ -14199,7 +14211,13 @@ def _portfolio_risk_payload(
         row["symbol"]: _risk_level_signal_context(row["symbol"]) for row in holdings
     }
     return build_risk_board(
-        holdings, levels, contexts, source=source, quote_as_of=quote_as_of, now=now
+        holdings,
+        levels,
+        contexts,
+        source=source,
+        quote_as_of=quote_as_of,
+        now=now,
+        max_distance=max_distance,
     )
 
 
@@ -14235,6 +14253,7 @@ def get_risk_levels(product_id: str):
             current_price=current_price,
             levels=levels,
             signal_context=_risk_level_signal_context(symbol),
+            max_distance=STOP_MAX_DISTANCE,
         )
         plan["generated_at"] = int(time.time())
         plan["price_as_of"] = int(last_current_prices.get("timestamp") or 0)
@@ -14392,8 +14411,10 @@ def get_holdings_brief():
         )
         latest["entries"] = sorted(
             [
-                holdings_watch.position(
-                    e, prices.get(e["symbol"]), e["quote_ts"], now, total
+                within_loss_limit(
+                    holdings_watch.position(
+                        e, prices.get(e["symbol"]), e["quote_ts"], now, total
+                    )
                 )
                 for e in latest["entries"]
             ],

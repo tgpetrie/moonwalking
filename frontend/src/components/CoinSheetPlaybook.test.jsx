@@ -111,6 +111,8 @@ it.each([
     "You hold it Your Portfolio says Accumulate because the price is in its support zone. Wait for this read to turn before adding."],
   [{ posture: "SET_STOP", label: "Set stop", brief: "Price is pressing the stop level. Check your stop order." },
     "You hold it Your Portfolio says Set stop: Price is pressing the stop level. Check your stop order."],
+  [{ posture: "SET_STOP", label: "Set stop", brief: "Unprotected: no Coinbase stop is open on this coin." },
+    "You hold it Your Portfolio says Set stop: no Coinbase stop is open on this coin."],
   [{ posture: "HOLD", label: "Hold", brief: "Between levels." },
     "You hold it This is about buying more. Your stop and trim levels are in Position Playbook."],
 ])("puts the Portfolio page's own call beside the verdict on a held coin (%o)", async (pageRead, line) => {

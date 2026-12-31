@@ -1640,7 +1640,8 @@ const SentimentPopupAdvanced = ({ isOpen, onClose, symbol, defaultTab = 'coin', 
   const heldLine = useMemo(() => {
     if (!position) return null;
     const { posture, label, brief } = position.page_read ?? resolvePosture(positionWithPlan(position, ownRiskLevels?.plan));
-    if (['SET_STOP', 'TRIM', 'REVIEW_RESISTANCE'].includes(posture)) return `Your Portfolio says ${label}: ${brief}`;
+    // One colon: the call already says what "Unprotected" would.
+    if (['SET_STOP', 'TRIM', 'REVIEW_RESISTANCE'].includes(posture)) return `Your Portfolio says ${label}: ${brief.replace(/^Unprotected: /, '')}`;
     if (posture === 'ACCUMULATE' && !POSITIVE_READS.includes(simpleCoinRead.label)) {
       return `Your Portfolio says ${label} because the price is in its support zone. Wait for this read to turn before adding.`;
     }

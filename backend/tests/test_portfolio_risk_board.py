@@ -356,3 +356,14 @@ def test_only_the_owners_board_takes_the_published_stops(api, monkeypatch, owner
     assert row.get("stop_source") == ("holding" if owner else None)
     if owner:
         assert row["stop_price"] == pytest.approx(95)
+
+
+def test_the_board_never_suggests_a_stop_past_the_loss_limit(api, monkeypatch):
+    monkeypatch.setattr(
+        backend_app,
+        "_gather_levels_for_symbols",
+        lambda *a, **kw: {"BTC": {**LEVELS, "support": 55}},
+    )
+    row = api.get("/api/risk-levels/portfolio?symbols=BTC").get_json()["rows"][0]
+    assert row["plan"]["stop"]["trigger_price"] == 92
+    assert row["distance_to_stop_pct"] == pytest.approx(8, abs=0.01)

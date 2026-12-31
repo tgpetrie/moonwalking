@@ -72,7 +72,9 @@ def quote_time(holding, board_time, now):
     return ts, 0 < ts <= now + 30 and now - ts <= 120
 
 
-def build_risk_board(holdings, levels, contexts, *, source, quote_as_of, now):
+def build_risk_board(
+    holdings, levels, contexts, *, source, quote_as_of, now, max_distance=None
+):
     rows = []
     counts = {"high": 0, "watch": 0, "clear": 0, "unavailable": 0}
     entry_counts = {
@@ -97,6 +99,7 @@ def build_risk_board(holdings, levels, contexts, *, source, quote_as_of, now):
             current_price=price if fresh else None,
             levels=structure,
             signal_context=contexts.get(symbol),
+            max_distance=max_distance,
         )
         if not fresh:
             plan["reason"] = (

@@ -365,12 +365,12 @@ def ladder(entry, spot):
             {"hourly_atr": 0.01, "atr_48h": 0.01},
             [117.39, 117.39, 117.39, 117.39],
         ),
-        # A small coin's stop is structural, so it can be the furthest already.
+        # A small coin's stop is structural, but never past the loss limit.
         (
             100.004,
             117.87,
             {"tier": "small", "deep_structure_floor": None},
-            [100.0, 100.0, 108.33, 116.67],
+            [108.45, 108.45, 112.56, 116.67],
         ),
         # No volatility on file: nothing to widen or tighten by.
         (

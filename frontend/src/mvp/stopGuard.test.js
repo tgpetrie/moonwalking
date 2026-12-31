@@ -105,6 +105,23 @@ describe("guardStop", () => {
   });
 });
 
+describe("a small holding far above its support", () => {
+  // A crash hour can leave the level under support at less than half the price.
+  const CRUMB = { level: 43, price: 100, live: true, tier: "small", units: 0.5, step: "0.01" };
+
+  it("sits no further under the price than the loss limit", () => {
+    expect(guardStop(CRUMB)).toMatchObject({
+      state: "clear", level: 92, limited: true, pair: { trigger: 92, limit: 91.63, basis: "8% loss cap" },
+    });
+  });
+
+  it("leaves a bigger holding, a closer stop and a price that is not live alone", () => {
+    expect(guardStop({ ...CRUMB, tier: "medium" })).toMatchObject({ level: 43, pair: { trigger: 43 } });
+    expect(guardStop({ ...CRUMB, level: 95 })).toMatchObject({ level: 95, pair: { trigger: 95, basis: null } });
+    expect(guardStop({ ...CRUMB, live: false })).toMatchObject({ state: "unchecked", level: 43, pair: null });
+  });
+});
+
 const ladder = (input) => {
   const tiers = tierStops(input);
   return tiers && [tiers.conservative, tiers.normal, tiers.aggressive, tiers.very_aggressive].map((stop) => stop.trigger);
@@ -121,7 +138,7 @@ describe("tierStops", () => {
     ["the dollar cap, widened for conservative", 118.65, 117.87, { units: 100, tier: "large" }, [115.95, 116.67, 116.67, 116.67]],
     ["the 8% cap, widened for conservative", 118.65, 117.87, { fastAtr: 6, slowAtr: 6 }, [102.78, 108.44, 110.15, 111.87]],
     ["a quiet coin, where every tier is the closest allowed", 118.65, 117.87, { fastAtr: 0.01, slowAtr: 0.01 }, [117.39, 117.39, 117.39, 117.39]],
-    ["a structural stop further off than conservative", 100.004, 117.87, { tier: "small", floor: null }, [100, 100, 108.33, 116.67]],
+    ["a small coin's structural stop past the loss limit", 100.004, 117.87, { tier: "small", floor: null }, [108.45, 108.45, 112.56, 116.67]],
     ["no volatility on file", 118.65, 117.87, { fastAtr: null, slowAtr: null, floor: 112 }, [112, 112, 112, 112]],
     ["nothing to work a level out from", 118.65, 117.87, { fastAtr: null, slowAtr: null, floor: 118 }, null],
     ["no level on file", null, 117.87, {}, null],
