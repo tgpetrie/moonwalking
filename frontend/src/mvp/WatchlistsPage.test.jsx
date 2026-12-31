@@ -30,6 +30,7 @@ test("normalizes canonical payload and preserves null versus real zero", () => {
 
 test("each period displays its own change and All displays all four", async () => {
   render(<WatchlistsPage {...props()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Cards", exact: true }));
   await waitFor(() => expect(card("BTC").textContent).toContain("+5.00%"));
   for (const [label, value] of [["1 min", "0.00%"], ["3 min", "+2.00%"], ["60 min", "-3.00%"]]) {
     fireEvent.click(screen.getByRole("button", { name: label, exact: true }));
@@ -43,13 +44,16 @@ test("each period displays its own change and All displays all four", async () =
 });
 
 test("performance sorting keeps missing data last for both directions", async () => {
+  // Both coins in one group, so the sort alone decides their order.
+  fetch.mockResolvedValue({ ok: true, json: async () => ({ updated_at: Date.now()/1000, stale: false, products: { "BTC-USD": { price: 100, pct_24h: 9 }, "ETH-USD": { price: 50, pct_24h: 5 } } }) });
+  localStorage.setItem(watchlistViewsKey("guest"), JSON.stringify({ one: { open: { unknown: true } } }));
   render(<WatchlistsPage {...props()} />);
-  await waitFor(() => expect(card("BTC").textContent).toContain("+5.00%"));
+  await waitFor(() => expect(card("BTC").textContent).toContain("+9.00%"));
   expect(order()).toEqual(["BTC", "ETH", "MISSING"]);
   fireEvent.click(screen.getByRole("button", { name: "Top losers" }));
   expect(order()).toEqual(["ETH", "BTC", "MISSING"]);
   fireEvent.click(screen.getByRole("button", { name: "Biggest moves" }));
-  expect(order()).toEqual(["ETH", "BTC", "MISSING"]);
+  expect(order()).toEqual(["BTC", "ETH", "MISSING"]);
 });
 
 test("a coin has a box only while coins are being copied to another list", async () => {
@@ -93,12 +97,12 @@ test("a coin has a box only while coins are being copied to another list", async
 test("view settings remain specific to each list", () => {
   const handlers = props();
   const page = render(<WatchlistsPage {...handlers} />);
-  fireEvent.click(screen.getByRole("button", { name: "List", exact: true }));
-  expect(document.querySelector(".mw-watchlist-grid--list")).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cards", exact: true }));
+  expect(document.querySelector(".mw-watchlist-grid--cards")).not.toBeNull();
   page.rerender(<WatchlistsPage {...handlers} selectedWatchlistId="two" />);
-  expect(screen.getByRole("button", { name: "Cards", exact: true }).getAttribute("aria-pressed")).toBe("true");
-  page.rerender(<WatchlistsPage {...handlers} />);
   expect(screen.getByRole("button", { name: "List", exact: true }).getAttribute("aria-pressed")).toBe("true");
+  page.rerender(<WatchlistsPage {...handlers} />);
+  expect(screen.getByRole("button", { name: "Cards", exact: true }).getAttribute("aria-pressed")).toBe("true");
 });
 
 test("list view shows every window as aligned columns and highlights the sort window", async () => {
@@ -117,16 +121,16 @@ test("list view shows every window as aligned columns and highlights the sort wi
 
 test("view settings belong to the account, so a shared browser never mixes them", () => {
   const first = render(<WatchlistsPage key="a" owner="a@example.test" {...props()} />);
-  fireEvent.click(screen.getByRole("button", { name: "List", exact: true }));
-  expect(JSON.parse(localStorage.getItem(watchlistViewsKey("a@example.test")))).toMatchObject({ one: { view: "list" } });
+  fireEvent.click(screen.getByRole("button", { name: "Compact", exact: true }));
+  expect(JSON.parse(localStorage.getItem(watchlistViewsKey("a@example.test")))).toMatchObject({ one: { view: "compact" } });
   first.unmount();
 
   const second = render(<WatchlistsPage key="b" owner="b@example.test" {...props()} />);
-  expect(screen.getByRole("button", { name: "Cards", exact: true }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { name: "List", exact: true }).getAttribute("aria-pressed")).toBe("true");
   second.unmount();
 
   render(<WatchlistsPage key="a2" owner="a@example.test" {...props()} />);
-  expect(screen.getByRole("button", { name: "List", exact: true }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { name: "Compact", exact: true }).getAttribute("aria-pressed")).toBe("true");
 });
 
 const withDrawer = (ui) => render(<CoinDetailProvider renderDrawer={({ symbol, context }) =>
@@ -150,4 +154,24 @@ test("selecting or removing a coin never opens its drawer", () => {
   fireEvent.click(screen.getByRole("button", { name: "Remove BTC" }));
   expect(handlers.onRemoveItem).toHaveBeenCalledWith("one", "BTC");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+test("coins sit under Hot, In between and Cold with profit and loss, tiny holdings folded", async () => {
+  const day = { updated_at: Date.now()/1000, stale: false, products: { "BTC-USD": { price: 100, pct_24h: 5 }, "ETH-USD": { price: 50, pct_24h: -8 }, "MISSING-USD": { price: 1, pct_24h: -4 } } };
+  const holdings = [
+    { symbol: "BTC", quantity: 1, market_value_usd: 100, unrealized_pnl_usd: 20 },
+    { symbol: "MISSING", quantity: 0.5, market_value_usd: 0.5, unrealized_pnl_usd: -2 },
+  ];
+  fetch.mockImplementation(async (url) => ({ ok: true, status: 200, headers: { get: () => "application/json" },
+    json: async () => (String(url).includes("/api/portfolio") ? { holdings } : day), text: async () => JSON.stringify({ holdings }) }));
+  render(<WatchlistsPage {...props()} />);
+  const group = (name) => screen.getByRole("region", { name });
+  await waitFor(() => expect(group("Hot").textContent).toContain("+$20.00"));
+  expect(card("BTC").querySelector(".mw-watchlist-pnl").textContent).toBe("+$20.00+25.00%");
+  expect(card("ETH").querySelector(".mw-watchlist-pnl").textContent).toBe("Not held");
+  expect(group("Cold").textContent).not.toContain("MISSING");
+  fireEvent.click(within(group("Cold")).getByRole("button", { name: "Show 1 worth under $1" }));
+  expect(card("MISSING").textContent).toContain("-$2.00");
+  fireEvent.click(within(group("Cold")).getByRole("button", { name: /Cold/ }));
+  expect(group("Cold").querySelector("article")).toBeNull();
 });
