@@ -43,6 +43,11 @@ def _ensure(db) -> None:
         "kind TEXT PRIMARY KEY, per_day INTEGER NOT NULL "
         f"CHECK (per_day BETWEEN 0 AND {MOST}), set_ts INTEGER NOT NULL)"
     )
+    # One row for each group message that took one of a limit.
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS holding_group_messages ("
+        "kind TEXT NOT NULL, ts INTEGER NOT NULL)"
+    )
 
 
 def _read(store) -> bool:
@@ -70,26 +75,20 @@ def per_day(store, kind: str) -> int | None:
     return _in_use(store, kind)
 
 
-def used(store, kind: str, since: float) -> int:
-    """Messages since then that took one of this limit.
+def count_group(db, now: float) -> None:
+    """Count a group message that brought the phone a drop under the limit."""
+    _ensure(db)
+    db.execute("INSERT INTO holding_group_messages VALUES('sharp_drop',?)", (int(now),))
 
-    A group message takes one when it was sent for a drop under the limit. Such a
-    drop that joined it later, by a silent edit, takes none.
-    """
+
+def used(store, kind: str, since: float) -> int:
+    """Messages since then that took one of this limit, group messages included."""
     own = store.alerts_sent_since(since, urgent=False, kind=kind)
-    if kind != "sharp_drop":
-        return own
-    start = int(since * 1000)
-    with closing(store._connect()) as db:
+    with closing(store._connect()) as db, db:
+        _ensure(db)
         shared = db.execute(
-            """SELECT COUNT(*) FROM unified_alerts g
-            WHERE g.created_at_ms >= ? AND g.sent_at_ms >= ?
-            AND g.event_type = 'DIP_DIGEST' AND EXISTS (
-                SELECT 1 FROM unified_alerts m
-                WHERE m.created_at_ms BETWEEN g.created_at_ms AND g.sent_at_ms
-                AND m.bundled_into_alert_id = g.alert_id
-                AND m.event_type = 'SHARP_DROP' AND m.position_tier != 'LARGE')""",
-            (start - 86_400_000, start),  # the first bound only makes it quick
+            "SELECT COUNT(*) FROM holding_group_messages WHERE kind = ? AND ts >= ?",
+            (kind, int(since)),
         ).fetchone()[0]
     return own + shared
 

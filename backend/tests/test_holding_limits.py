@@ -411,7 +411,9 @@ def test_a_group_message_for_drops_takes_one_of_their_limit(store, monkeypatch):
     ]
     assert len(sender.sent) == 3 and sender.edits == []
     assert drops_used(store) == 3
-    assert drops_used(hb.HoldingsBriefStore(store.db_path)) == 3  # a restart too
+    restarted = hb.HoldingsBriefStore(store.db_path)
+    assert fall(restarted, sender, ["EEE"], 350) == [["skipped:daily_cap"]]
+    assert drops_used(restarted) == 3
     assert hl.snapshot(store, 400)["limits"]["sharp_rise"]["sent_24h"] == 0
 
 
@@ -440,6 +442,61 @@ def test_a_group_message_that_failed_takes_none(store, monkeypatch):
     fall(store, sender, ["DDD"], 330)  # this time the group gets through
     assert len(sender.sent) == 3 and "CCC" in sender.sent[-1]
     assert drops_used(store) == 3
+
+
+class Refusing(Sender):
+    """Telegram turns down every edit, for instance because the message is gone."""
+
+    def dispatch(self, text, topic, edit=None, **options):
+        if edit:
+            return False, "http400"
+        return super().dispatch(text, topic, **options)
+
+
+class Queueing(Sender):
+    """Telegram is busy: messages go out a little later, so none can be edited."""
+
+    def dispatch(self, text, topic, edit=None, **options):
+        super().dispatch(text, topic, edit, **options)
+        self.local.receipt = None
+        return True, "queued"
+
+
+@pytest.mark.parametrize("telegram", [Refusing, Queueing])
+def test_every_new_group_message_takes_one(store, monkeypatch, telegram):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = telegram()
+    hl.save(store, {"sharp_drop": 5}, 300)
+    fall(store, sender, ["AAA", "BBB", "CCC", "DDD"])
+    assert len(sender.sent) == 4 and drops_used(store) == 4
+    # A new one for another warning takes none...
+    send(store, sender, seen("NEAR", 99.5, stop=99.0), 340)
+    assert len(sender.sent) == 5 and drops_used(store) == 4
+    # ...and the last one allowed is the last one sent.
+    last = fall(store, sender, ["EEE", "FFF", "GGG"], 350)
+    assert last[1:] == [["skipped:daily_cap"]] * 2
+    assert len(sender.sent) == 6 and drops_used(store) == 5
+
+
+def test_a_group_sent_again_for_a_large_drop_takes_none(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = Sender()
+    first = [*seen("AAA", FALL), *seen("BBB", FALL), *seen("BIG", FALL, LARGE)]
+    send(store, sender, first, 300)
+    assert len(sender.sent) == 1 and drops_used(store) == 1  # it is theirs as well
+    send(store, sender, [*seen("CCC", FALL), *seen("HUGE", FALL, LARGE)], 310)
+    assert len(sender.sent) == 2 and "CCC" in sender.sent[-1]
+    assert drops_used(store) == 1
+
+
+def test_a_group_message_that_cannot_be_recorded_still_counts(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    monkeypatch.setattr(hw.digest, "_save", lambda *_: broken())
+    sender = Sender()
+    hl.save(store, {"sharp_drop": 3}, 300)
+    done = fall(store, sender, ["AAA", "BBB", "CCC", "DDD"])
+    assert done[2:] == [["DIGEST_BUNDLED"], ["skipped:daily_cap"]]
+    assert len(sender.sent) == 3
 
 
 def test_a_group_message_for_stops_takes_nothing_from_the_drops(store, monkeypatch):

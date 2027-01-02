@@ -12,8 +12,8 @@ minutes by default. Once that reaches three different coins:
   editing that same message (an edit does not ping the phone), and each
   coin's own message is held back;
 - a ``sharp_drop`` under the owner's daily limit (``holding_limits``) neither
-  opens nor joins a digest once that limit is used up, and a digest sent for
-  one takes one of the limit;
+  opens nor joins a digest once that limit is used up. Every new message that
+  brings one to the phone takes one of the limit, an edit takes none;
 - a large holding's ``sharp_drop`` sends the digest again instead of editing
   it, because an edit shows nothing new on the phone: once for each coin, then
   at most once per half hour for all of them together;
@@ -147,6 +147,7 @@ def route(
             receipt=None,
             sent_ts=None,
             holds=False,
+            drop=False,  # one under the owner's limit, not on the phone yet
             changed=True,
         )
     held: set[int] = set()
@@ -158,6 +159,8 @@ def route(
         if not alone:
             held.add(i)
             active["holds"] = True
+        if limits.falls_under(event):
+            active["drop"] = True
         prior = log.get(symbol)
         if limits.always_sent(event) and not (
             prior
@@ -261,7 +264,7 @@ def format_digest(store, now, market) -> str:
     return "\n".join(lines)
 
 
-def _save(store, active, members, now, delivery, receipt) -> None:
+def _save(store, active, members, now, delivery, receipt, takes_one) -> None:
     chat, topic, message = receipt or (None, None, None)
     sent = delivery in ("sent", "queued", "edited")
     t = int(now * 1000)
@@ -296,6 +299,8 @@ def _save(store, active, members, now, delivery, receipt) -> None:
                 t,
             ),
         )
+        if takes_one:
+            limits.count_group(db, now)
 
 
 def publish(store, sender, now, market=None) -> str | None:
@@ -331,9 +336,18 @@ def publish(store, sender, now, market=None) -> str | None:
     else:
         ok, detail = sender.send_html(text)
         delivery = "sent" if ok else f"failed:{detail}"
+    takes_one = False
     if delivery in ("sent", "queued"):
+        # Sent again for a large holding, it takes none: the rest needed only an edit.
+        takes_one = active["drop"] and not (again and active["sent_ts"] is not None)
         active["sent_ts"] = now
-    _save(store, active, members, now, delivery, active.get("receipt"))
+    if takes_one:
+        # Remembered like any other message, for when the file can't tell.
+        event = dict(symbol="PORTFOLIO", kind="sharp_drop", urgent=False)
+        store.recent_dispatches.append((event, now, delivery))
+    if delivery in ("sent", "queued", "edited"):
+        active["drop"] = False
+    _save(store, active, members, now, delivery, active.get("receipt"), takes_one)
     active.setdefault("deliveries", []).append(delivery)
     return delivery
 
