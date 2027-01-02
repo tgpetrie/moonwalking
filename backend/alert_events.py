@@ -10,7 +10,7 @@ import math
 import time
 
 
-EVENT_RULE_VERSION = "event-evolution-v1-2026-07-14"
+EVENT_RULE_VERSION = "event-evolution-v2-2027-01-02"
 DEFAULT_EVENT_GAP_SECONDS = 10 * 60
 DEFAULT_EVENT_RETENTION_SECONDS = 20 * 60
 
@@ -148,6 +148,24 @@ def _family(alert: dict[str, Any]) -> str:
     return key or "unknown"
 
 
+# Families that do not come from the Coinbase tape. Price, momentum, flow and
+# structure are all worked out from the same trades, so when they agree it is one
+# source saying one thing in several ways. A type with no family of its own counts
+# with the tape too: everything that raises alerts today reads it, and a name
+# nobody has placed yet must not pass for a second source.
+_SOURCES_BESIDE_THE_TAPE = frozenset({"derivatives"})
+# Shown, never counted: it has not beaten a price-only baseline.
+_NEVER_A_SOURCE = frozenset({"social"})
+MIN_SOURCES_TO_NOTIFY = 2
+
+
+def independent_sources(families: Iterable[str]) -> int:
+    """How many separate sources of information stand behind an event."""
+    counted = {str(item).lower() for item in families or []} - _NEVER_A_SOURCE
+    beside = counted & _SOURCES_BESIDE_THE_TAPE
+    return len(beside) + (1 if counted - beside else 0)
+
+
 def _modifiers(alerts: list[dict[str, Any]]) -> list[str]:
     families = {_family(alert) for alert in alerts}
     types = {_type_key(alert) for alert in alerts}
@@ -175,6 +193,16 @@ def _modifiers(alerts: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+# What a modifier adds to an event's message. It says what was seen, and never
+# calls it confirmation: most of it comes from the same trades as the move.
+_MODIFIER_WORDS = {
+    "Flow": "on heavy trading",
+    "Social": "with social attention",
+    "Derivatives": "with futures activity",
+    "Heating": "still heating up",
+}
+
+
 def _next_state(current: str | None, candidate: str, alert: dict[str, Any]) -> str:
     if current is None:
         return candidate
@@ -195,6 +223,14 @@ def _event_id(symbol: str, first_ts_ms: int) -> str:
 def _event_confidence(
     state: str, alerts: list[dict[str, Any]], modifiers: list[str]
 ) -> tuple[int, dict[str, int]]:
+    """Hand-added points, 0 to 99. Not a probability; people read it as "priority".
+
+    Several kinds of detector still add points here although they share one
+    source. The stored label depends on this number, and graded signals are
+    grouped by that label, so the sum stays as it was. What the points may no
+    longer do on their own is make an event critical or send it: see
+    independent_sources.
+    """
     families = {_family(alert) for alert in alerts}
     highest_severity = max(
         (
@@ -217,8 +253,10 @@ def _event_confidence(
     return min(99, sum(components.values())), components
 
 
-def _severity_for(confidence: int, state: str) -> str:
-    if confidence >= 90 or (state == "Reversal Risk" and confidence >= 84):
+def _severity_for(confidence: int, state: str, sources: int) -> str:
+    if sources >= MIN_SOURCES_TO_NOTIFY and (
+        confidence >= 90 or (state == "Reversal Risk" and confidence >= 84)
+    ):
         return "critical"
     if confidence >= 78:
         return "high"
@@ -335,7 +373,7 @@ def derive_event_read(
         ):
             label = "BREAKDOWN CONFIRMED"
             tone = "risk"
-            summary = "Selling pressure has multiple confirmations and the earlier move is failing."
+            summary = "Selling is strong and the earlier move is failing."
         elif resolved_direction == "down":
             label = "DOWNSIDE PRESSURE BUILDING"
             tone = "risk"
@@ -573,6 +611,7 @@ def _build_event(
         else {}
     )
     families = sorted({_family(alert) for alert in alerts})
+    sources = independent_sources(families)
     detector_types = sorted({_type_key(alert) for alert in alerts})
     direction = _direction(primary_alert)
     if state == "Reversal Risk" and direction == "neutral":
@@ -597,11 +636,11 @@ def _build_event(
     base_symbol = symbol.split("-")[0]
     message = f"{base_symbol} {path or state}"
     if modifier:
-        message += f" with {modifier.lower()} confirmation"
-    message += f" ({len(alerts)} detection{'s' if len(alerts) != 1 else ''}, confidence {confidence})"
+        message += f", {_MODIFIER_WORDS[modifier]}"
+    message += f" ({len(alerts)} detection{'s' if len(alerts) != 1 else ''}, priority {confidence})"
 
-    notify_eligible = confidence >= 85 or (
-        state == "Reversal Risk" and confidence >= 80
+    notify_eligible = sources >= MIN_SOURCES_TO_NOTIFY and (
+        confidence >= 85 or (state == "Reversal Risk" and confidence >= 80)
     )
     expires_ms = last_ts + (int(retention_seconds) * 1000)
     expires_at = datetime.fromtimestamp(
@@ -621,7 +660,7 @@ def _build_event(
         "modifiers": modifiers,
         "confidence": confidence,
         "confidence_components": confidence_components,
-        "severity": _severity_for(confidence, state),
+        "severity": _severity_for(confidence, state, sources),
         "direction": direction,
         "title": f"{state.upper()}: {base_symbol}",
         "message": message,
@@ -644,7 +683,7 @@ def _build_event(
             "event_modifier": modifier,
             "event_path": path,
             "detector_count": len(alerts),
-            "independent_families": len(families),
+            "independent_families": sources,
             "conflicting_directions": conflicting_directions,
         },
         "trade_url": primary_alert.get("trade_url")
@@ -716,7 +755,8 @@ def notification_candidates(
     Symbols in priority_symbols (user's portfolio holdings and watchlist)
     qualify at the lower Alerts-Center confidence bar instead of the
     standard notify bar, and are tagged so delivery/UI can surface that the
-    event concerns something the user actually holds.
+    event concerns something the user actually holds. The lower bar is about
+    points only: an event still needs a second independent source.
     """
     priority = {
         str(sym).split("-")[0].upper() for sym in (priority_symbols or []) if sym
@@ -733,6 +773,7 @@ def notification_candidates(
             is_priority
             and not standard
             and int(row.get("confidence") or 0) >= int(priority_min_confidence)
+            and independent_sources(row.get("families")) >= MIN_SOURCES_TO_NOTIFY
         )
         if not (standard or elevated):
             continue

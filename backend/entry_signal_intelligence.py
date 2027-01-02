@@ -288,7 +288,7 @@ def build_entry_read(
         if flags["confirmed_up"]:
             reasons.append(
                 f"The live signal layer reads {flags['primary_state'] or 'up'} "
-                f"at confidence {int(flags['confidence'])}."
+                f"at priority {int(flags['confidence'])}."
             )
         if flags["buying_pressure"]:
             reasons.append(

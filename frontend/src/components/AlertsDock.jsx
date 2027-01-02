@@ -90,7 +90,7 @@ export default function AlertsDock({ onOpenAlerts }) {
 
     const symbol = String(event.symbol || event.product_id || "").replace(/-USD$/i, "");
     const notification = new window.Notification(event.title || `Moonwalkings signal: ${symbol}`, {
-      body: event.message || `${event.primary_state || "Signal"} · confidence ${event.confidence ?? "—"}`,
+      body: event.message || `${event.primary_state || "Signal"} · priority ${event.confidence ?? "—"}`,
       tag: String(event.event_id || symbol || id),
       renotify: true,
     });

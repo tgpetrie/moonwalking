@@ -29,7 +29,8 @@ def test_delivery_message_explains_event_evolution():
     subject, body = format_delivery(_event())
     assert "SOL Moonwalking" in subject
     assert "Evolution: Building -> Breakout -> Moonwalking" in body
-    assert "Confidence: 91" in body
+    assert "Priority: 91" in body
+    assert "confidence" not in body.lower()
 
 
 def test_dispatch_dedupes_transition_and_allows_risk_flip(monkeypatch):

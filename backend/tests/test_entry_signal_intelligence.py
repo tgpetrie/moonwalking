@@ -105,6 +105,27 @@ def test_breakout_watch_requires_volume_and_momentum_together():
     assert "holds the level it cleared" not in breaking["entry_signal"]["action"]
 
 
+def test_the_live_signal_sentence_calls_the_points_a_priority():
+    result = read(
+        {
+            "range_position_pct": 96,
+            "range_zone": "near_resistance",
+            "resistance": 101,
+            "volume_ratio": 1.8,
+            "momentum_1h_pct": 1.5,
+        },
+        signal_context={
+            "primary_state": "Breakout",
+            "direction": "up",
+            "confidence": 81,
+        },
+    )
+
+    reasons = result["entry_signal"]["reasons"]
+    assert "The live signal layer reads Breakout at priority 81." in reasons
+    assert not any("confidence" in reason.lower() for reason in reasons)
+
+
 def test_breakout_that_has_actually_cleared_resistance_says_so():
     cleared = read(
         {

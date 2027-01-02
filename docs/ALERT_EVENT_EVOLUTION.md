@@ -41,8 +41,8 @@ An event may skip states when the first trustworthy observation is already stron
 ## Surfaces
 
 - `pulse`: raw, trustworthy detector output.
-- `signals`: grouped live events with state, modifier, confidence, evidence families, and transition history.
-- `notify`: the subset of signals that crosses the configured high-conviction or confirmed-risk delivery gate.
+- `signals`: grouped live events with state, modifier, priority (stored as `confidence`), evidence families, and transition history.
+- `notify`: the subset of signals with two independent sources and enough points. See Independent sources.
 
 The canonical `/api/alerts` response retains `active` and `recent` for compatibility and adds `pulse`, `signals`, and `notify`.
 
@@ -71,20 +71,33 @@ Each published signal transition is stored in a durable local SQLite database an
 
 `The Read` says history is collecting until at least 20 comparable completed events exist. It then displays the measured rate, sample size, target, and adverse boundary. The rule is configurable, versioned in configuration, and exposed through the read-only `/api/signals/outcomes/status` endpoint.
 
-## Confidence
+## Priority (stored as `confidence`)
 
-The first active implementation uses an explicitly versioned explanation score, not a probability of profit. It combines:
+The score is a sum of hand-added points from 0 to 99. It is not a probability of profit, so people read it as "priority". The stored column and the API field are still called `confidence`, and `priority` in an event still means "someone holds or watches this coin". It combines:
 
 - current state strength;
 - highest detector severity;
-- number of independent detector families;
-- corroborating modifiers;
-- data quality and recency.
+- number of detector families that fired;
+- modifiers;
+- number of detections.
 
-The score and its component breakdown are included on every event. Threshold calibration remains part of the v1 shadow-evaluation work.
+The score and its component breakdown are included on every event. The stored label depends on the score, and graded outcomes are grouped by that label, so the points themselves did not change when families stopped counting as separate sources.
+
+## Independent sources
+
+Points alone cannot make an event `critical` or send it. An event needs at least two independent sources (`independent_sources` in `backend/alert_events.py`):
+
+- Price, momentum, flow, structure and every type without a family of its own count as **one** source. They are all worked out from the same Coinbase trades, so when they agree it is one source saying one thing in several ways.
+- Derivatives (funding, open interest, liquidations) is a source of its own. Nothing raises those alerts today.
+- Social is shown but never counts.
+
+The lower points bar for held and watched coins does not change this. With today's detectors every event has one source, so `notify` is empty until a second source raises alerts. Holdings alerts (`backend/holdings_watch.py`) are separate and are not affected.
+
+`evidence.independent_families` is the number of sources. `families` still lists every kind of detector that fired.
 
 ## Notification behavior
 
+- Notify only when an event has two independent sources and enough points: 85, or 80 for Reversal Risk, or 65 for a coin someone holds or watches.
 - Notify on a newly eligible event transition, not on every detector poll.
 - Browser notification dedupe uses the published signal id.
 - Backend delivery dedupe uses the event id plus transition timestamp.

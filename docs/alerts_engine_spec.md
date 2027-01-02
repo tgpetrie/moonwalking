@@ -21,7 +21,7 @@ The executable source of truth is `backend/alerts_engine.py`, wired from `backen
     - `recent`: recent stream items
     - `pulse`: raw recent detector output for fast-scanner use
     - `signals`: symbol-grouped events with state evolution
-    - `notify`: newly high-conviction or confirmed-risk event candidates
+    - `notify`: events with two independent sources and enough points (`docs/ALERT_EVENT_EVOLUTION.md`)
     - `meta`: stream/input freshness metadata
 - `/api/alerts/recent`
   - Returns `{ count, limit, alerts, meta }`.
@@ -193,7 +193,7 @@ Stream-level dedupe:
 - Alert expiry is canonical when supplied; legacy alerts without expiry still use the endpoint fallback TTL.
 - Browser notifications require explicit user opt-in and are available only while a compatible browser profile permits them; they are not a native mobile push service.
 - Email, Telegram, and Discord delivery require channel credentials and remain disabled by default.
-- Raw detector telemetry remains intentionally frequent and is exposed as `pulse`; only grouped, confidence-gated event transitions enter `notify`.
+- Raw detector telemetry remains intentionally frequent and is exposed as `pulse`; only grouped event transitions with two independent sources enter `notify`.
 
 ## Changelog notes
 
@@ -207,3 +207,4 @@ When updating thresholds or schema fields, add a short note here with:
 ### 2027-01-02, `v0.3-honest-signals-2027-01-02`
 
 - **Market pressure: direction first.** Before, volume and the size of the imbalance raised the number whichever way coins moved: a market falling on heavy volume read Neutral, or even Risk-On, and a dead-quiet one read Fear. Replayed on one-minute candles from 2026-09-06 to 2026-10-12, the share of broad-fall minutes (average 3-minute move of all coins under -0.35%) that read above Neutral went from 47% to none, and quiet minutes now read Neutral. `coin_fomo` fires less often: 8 times before, none after, in that replay.
+- **One family cannot notify** (`event-evolution-v2-2027-01-02`). Price, momentum, flow, structure and unplaced types all come from the Coinbase tape and count as one source; an event needs two before it can be critical or notify. Of 1,205,229 stored signals from 2026-09-06 to 2027-01-02, 748,495 had the points to notify before. Stored signals do not record their families, but every type the engine raises reads the same trades, so none would notify now.
