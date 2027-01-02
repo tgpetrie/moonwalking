@@ -188,6 +188,33 @@ def test_digest_is_recorded_once_and_members_point_at_it(store):
     ]
 
 
+def _saved(store):
+    return [(a["symbol"], a["kind"]) for a in reversed(store.recent_alerts(50))]
+
+
+def test_a_warning_held_back_after_three_stop_hits_is_sent_and_saved(store):
+    """It was held for a digest that never went out, and its refused record kept
+    every later alert from being saved."""
+    sender = Sender()
+    for at, symbol in enumerate(("AMP", "SOL", "ADA")):
+        _deliver(store, sender, [_event(symbol, "stop_hit")], 1000 + at)
+    assert len(sender.sent) == 3
+    _deliver(store, sender, [_event("AMP", "support_broken")], 1100)
+    assert len(sender.sent) == 4 and "PORTFOLIO DIP" in sender.sent[-1][1]
+    _deliver(store, sender, [_event("DOT", "stop_hit")], 9000)
+    assert not store.pending_alerts
+    assert _saved(store)[-2:] == [("AMP", "support_broken"), ("DOT", "stop_hit")]
+
+
+def test_alerts_are_saved_even_when_their_digest_is_not(store, monkeypatch):
+    def refuse(*_):
+        raise OSError("no room")
+
+    monkeypatch.setattr(hd, "_save", refuse)
+    _deliver(store, Sender(), [_event(s) for s in ("AMP", "SOL", "ADA")], 1000)
+    assert not store.pending_alerts and len(_saved(store)) == 3
+
+
 # --- market read -------------------------------------------------------------
 
 

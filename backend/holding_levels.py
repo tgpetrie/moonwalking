@@ -227,6 +227,15 @@ def record(
     key = uuid.uuid4().hex
     symbol, kind = event["symbol"], event["kind"]
     chat, topic, message = receipt or (None, None, None)
+    if bundle:
+        # The group message saves its own row only after it is sent. Without one
+        # this alert is refused, and every later alert waits behind it.
+        db.execute(
+            """INSERT OR IGNORE INTO unified_alerts
+            (alert_id,stream_type,symbol,event_type,urgency,title_text,created_at_ms)
+            VALUES (?,'HOLDING','PORTFOLIO','DIP_DIGEST','MINOR','Portfolio dip',?)""",
+            (bundle, t),
+        )
     db.execute(
         """INSERT INTO unified_alerts
         (alert_id,stream_type,symbol,event_type,position_tier,urgency,is_shadow_only,

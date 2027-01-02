@@ -129,6 +129,7 @@ def route(store, events, now) -> tuple[set[int], str | None]:
             last_ts=now,
             members=list(log),
             receipt=None,
+            holds=False,
             changed=True,
         )
     held: set[int] = set()
@@ -139,6 +140,7 @@ def route(store, events, now) -> tuple[set[int], str | None]:
         )
         if not alone:
             held.add(i)
+            active["holds"] = True
         prior = log.get(symbol)
         log[symbol] = _member(event, now, alone=alone or bool(prior and prior["alone"]))
         if symbol not in active["members"]:
@@ -246,6 +248,7 @@ def _save(store, active, members, now, delivery, receipt) -> None:
             telegram_message_id)
             VALUES (?,'HOLDING','PORTFOLIO','DIP_DIGEST',?,?,?,?,?,?,?,?,?)
             ON CONFLICT(alert_id) DO UPDATE SET title_text=excluded.title_text,
+            urgency=excluded.urgency,
             severity_metric=excluded.severity_metric,
             suppressed_reason=excluded.suppressed_reason,
             sent_at_ms=COALESCE(unified_alerts.sent_at_ms, excluded.sent_at_ms),
@@ -277,9 +280,9 @@ def publish(store, sender, now, market=None) -> str | None:
     if not active or not active.get("changed"):
         return None
     members = [state["log"][s] for s in active["members"] if s in state["log"]]
-    if all(m["alone"] for m in members):
-        # Every coin already had its own message (stop hits): a digest would
-        # only add one more. Wait until it replaces something.
+    if not active["holds"]:
+        # Only stop hits so far, each sent on its own: a digest would only add
+        # one more. Wait until it holds a warning back.
         return None
     active["changed"] = False
     text = format_digest(store, now, market)

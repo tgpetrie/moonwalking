@@ -224,7 +224,8 @@ When three or more holdings enter a downside warning (`support_broken`,
   phone) and each coin's own message is held back (`DIGEST_BUNDLED`, linked by
   `bundled_into_alert_id`; the coin's cooldown still starts).
 - A stop hit always goes out on its own as well, immediately. If every coin in
-  the window was a stop hit, no digest is added on top.
+  the window was a stop hit, no digest is added on top until another warning is
+  held back.
 - The first two coins are sent on their own: nothing can know a third is coming
   without delaying them. The digest names them ("Already sent on its own").
 - The digest closes after 15 quiet minutes. It lives in memory, so a restart in
