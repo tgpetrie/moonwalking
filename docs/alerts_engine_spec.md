@@ -97,9 +97,9 @@ The UI may downgrade a bullish family from `BUY WATCH` to `RECONFIRM` when fresh
 
 ## Default threshold summary
 
-These defaults are the current `v0.2-evolution-2026-07-14` rules. They describe executable behavior but have not been validated as optimal through a recorded forward-outcome backtest. The proposed relative calibration layer is documented in `docs/SIGNAL_SYSTEM_V1_PROPOSAL.md`.
+These defaults are the current `v0.3-honest-signals-2027-01-02` rules. They describe executable behavior but have not been validated as optimal through a recorded forward-outcome backtest. The proposed relative calibration layer is documented in `docs/SIGNAL_SYSTEM_V1_PROPOSAL.md`.
 
-Every canonical alert exposes this identifier as `rule_version`. A future threshold or detector-definition change must publish a new identifier rather than silently changing the meaning of an existing version.
+Every canonical alert exposes this identifier as `rule_version`. A future threshold or detector-definition change must publish a new identifier rather than silently changing the meaning of an existing version. Each graded result in `signal_outcomes` keeps the `rule_version` and `event_rule_version` that raised it; results stored before 2027-01-02 have neither and belong to the v0.2 rules.
 
 These are current defaults from `DEFAULT_THRESHOLDS`:
 
@@ -130,6 +130,27 @@ These are current defaults from `DEFAULT_THRESHOLDS`:
 | `squeeze_break_pct_1m_min` | `0.8` |
 | `exhaustion_min_streak` | `4` |
 | `alerts_max_total` / `alerts_max_per_symbol` | `24` / `2` |
+
+## Market pressure
+
+`compute_market_pressure` gives one number from 0 (everything falling) to 100 (everything rising). 50 means no side is leading.
+
+`score = 0.5 + 0.5 x direction x strength`
+
+- **Direction** (-1 to +1) is the average vote of all coins. A 3-minute move of `pressure_full_vote_pct` (0.25%) or more is one full vote; a smaller move counts in proportion. 1-minute moves are used only when no 3-minute move is known.
+- **Strength** (0.5 to 1) is `0.50 + 0.25 x volume_anomaly + 0.15 x impulse_density + 0.10 x vol_regime`. It changes how far the number moves from 50, never which side it is on.
+- A dead-quiet market, a balanced one and missing data all read 50.
+- The number is a running average (`pressure_ema_alpha` 0.12 per scan). With a scan about every 8 seconds, a full turn leaves the old side after about half a minute and shows on the new side after about a minute.
+
+| Index | Label | `bias` |
+|---|---|---|
+| 0 to 20 | Fear | down |
+| 21 to 40 | Cautious | down |
+| 41 to 60 | Neutral | neutral |
+| 61 to 80 | Risk-On | up |
+| 81 to 100 | Euphoria | up |
+
+Rules that read the number: `coin_fomo` (at least 72, and up 6 within 60 seconds), and the market-wide sirens (`MW_MARKET_SIRENS`, off by default: 75 and above, or 25 and below with `bias` down). Breadth thrust and breadth failure read the `breadth` and `persistence` parts, not the number.
 
 ## Cooldown / dedupe
 
@@ -163,7 +184,7 @@ Stream-level dedupe:
 - Boundary tests around thresholds (below / at / above).
 - Contract tests ensure required fields survive normalization.
 
-## Remaining v0.2 limitations
+## Remaining limitations
 
 - Fixed percent thresholds are not adjusted to per-asset volatility or liquidity.
 - USD notional gates are bootstrap values pending historical calibration by liquidity cohort.
@@ -182,3 +203,7 @@ When updating thresholds or schema fields, add a short note here with:
 - What changed
 - Why
 - Expected impact on alert mix/noise
+
+### 2027-01-02, `v0.3-honest-signals-2027-01-02`
+
+- **Market pressure: direction first.** Before, volume and the size of the imbalance raised the number whichever way coins moved: a market falling on heavy volume read Neutral, or even Risk-On, and a dead-quiet one read Fear. Replayed on one-minute candles from 2026-09-06 to 2026-10-12, the share of broad-fall minutes (average 3-minute move of all coins under -0.35%) that read above Neutral went from 47% to none, and quiet minutes now read Neutral. `coin_fomo` fires less often: 8 times before, none after, in that replay.

@@ -84,6 +84,15 @@ describe("DashboardShell market status", () => {
     expect(screen.queryByText("Unsupported market verdict")).not.toBeInTheDocument();
   });
 
+  it.each([[61, "WARM"], [60, "NEUTRAL"], [50, "NEUTRAL"], [41, "NEUTRAL"], [40, "COOL"]])(
+    "says a pressure of %i is %s", (index, word) => {
+      mockDashboard.overrides = { alertsMeta: { market_pressure: { index } } };
+      render(<DashboardShell />);
+      expect(screen.getByTitle(`Market Pressure: ${index}`)).toHaveTextContent(`${word} ${index}`);
+      mockDashboard.overrides = {};
+    },
+  );
+
   it("calls the top of the live ranking extended, unproven", () => {
     mockDashboard.overrides = { liveRankings: [{
       symbol: "AAA", live_rank: 1, universe_size: 300, live_score: 84, live_label: "Leading",

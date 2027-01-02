@@ -486,8 +486,9 @@ export default function DashboardShell({ onInfo }) {
   const pressurePill = useMemo(() => {
     const mp = getMarketPressure({ market_pressure: alertsMeta?.market_pressure });
     const h = Number(mp.index ?? 50);
-    const tone = h >= 65 ? "hot" : h >= 45 ? "warm" : "cold";
-    const label = h >= 80 ? "EXTREME" : h >= 65 ? "HOT" : h >= 45 ? "WARM" : h >= 25 ? "COOL" : "COLD";
+    // 41 to 60 is what the server calls Neutral: no side is leading.
+    const tone = h >= 65 ? "hot" : h > 60 ? "warm" : h > 40 ? "neutral" : "cold";
+    const label = h >= 80 ? "EXTREME" : h >= 65 ? "HOT" : h > 60 ? "WARM" : h > 40 ? "NEUTRAL" : h >= 25 ? "COOL" : "COLD";
     return { value: h, tone, label };
   }, [alertsMeta?.market_pressure]);
 

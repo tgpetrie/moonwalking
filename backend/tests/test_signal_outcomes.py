@@ -359,6 +359,37 @@ def test_event_evidence_without_canonical_quote_creates_no_outcome(
     assert store.status()["total"] == 0
 
 
+def test_each_result_keeps_the_rules_that_raised_it(tmp_path):
+    """Results from before and after a rule change must stay tellable apart."""
+    store = SignalOutcomeStore(tmp_path / "outcomes.sqlite")
+    event = {**_event(), "rule_version": "rules-b", "event_rule_version": "events-b"}
+    store.observe([event, _event("signal-2")], {"KITE": 100}, now_ts=1000)
+
+    row = _row(store, "signal-1")
+    assert (row["rule_version"], row["event_rule_version"]) == ("rules-b", "events-b")
+    assert _row(store, "signal-2")["rule_version"] is None
+
+
+def test_results_from_before_the_rules_were_stored_are_left_alone(tmp_path):
+    path = tmp_path / "outcomes.sqlite"
+    store = SignalOutcomeStore(path)
+    store.observe([_event("old")], {"KITE": 100}, now_ts=1000)
+    conn = store._connect()
+    conn.execute("ALTER TABLE signal_outcomes DROP COLUMN rule_version")
+    conn.execute("ALTER TABLE signal_outcomes DROP COLUMN event_rule_version")
+    conn.commit()
+    conn.close()
+
+    reopened = SignalOutcomeStore(path)
+    reopened.observe(
+        [{**_event("new"), "rule_version": "rules-b"}], {"KITE": 100}, now_ts=1010
+    )
+
+    assert _row(reopened, "old")["rule_version"] is None
+    assert _row(reopened, "old")["read_label"] == "CONTINUATION FAVORED"
+    assert _row(reopened, "new")["rule_version"] == "rules-b"
+
+
 def test_complete_count_matches_status_complete(tmp_path):
     store = SignalOutcomeStore(tmp_path / "outcomes.sqlite")
     assert store.complete_count() == 0

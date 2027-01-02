@@ -104,7 +104,7 @@ class AlertSeverity(str, Enum):
 # Thresholds — per liquidity bucket when applicable
 # ---------------------------------------------------------------------------
 
-ALERT_RULE_VERSION = "v0.2-evolution-2026-07-14"
+ALERT_RULE_VERSION = "v0.3-honest-signals-2027-01-02"
 
 DEFAULT_THRESHOLDS = {
     # Impulse (MOONSHOT / CRATER / BREAKOUT / DUMP)
@@ -207,6 +207,7 @@ DEFAULT_THRESHOLDS = {
     "pressure_volume_top_n": 10,  # robust aggregate over top-N volume scores
     "pressure_persistence_n": 10,  # top-N overlap for persistence
     "pressure_ema_alpha": 0.12,  # smoothing for pressure score
+    "pressure_full_vote_pct": 0.25,  # a move this big counts as one full vote
     # Cooldowns (seconds)
     "cooldown_impulse": 90,
     "cooldown_whale": 180,
@@ -574,17 +575,26 @@ def compute_market_pressure(
     o2 = _overlap_ratio(top_3m, top_1h, persistence_n) if top_1h else 0.0
     persistence = _clamp((0.5 * o1) + (0.5 * o2), 0.0, 1.0)
 
-    # Component blend -> pressure score (0..1), then smooth with EMA.
-    raw_score01 = _clamp(
-        (0.30 * volume_anomaly)
-        + (0.25 * breadth_component)
-        + (0.20 * impulse_density)
-        + (0.15 * persistence)
-        + (0.10 * vol_regime)
-        + (0.15 * breadth_bias_component),
-        0.0,
-        1.0,
+    # Direction (-1 all falling, +1 all rising): every coin votes, and a move of
+    # pressure_full_vote_pct or more is one full vote. A quiet drift of a few
+    # hundredths of a percent therefore stays close to zero.
+    full_vote_pct = max(1e-9, float(t.get("pressure_full_vote_pct", 0.25) or 0.25))
+    direction = (
+        sum(_clamp(v / full_vote_pct, -1.0, 1.0) for v in breadth_source.values())
+        / float(source_n)
+        if source_n
+        else 0.0
     )
+    # Strength (0.5..1) says how loudly to read that direction. Volume, impulses
+    # and volatility only scale the distance from neutral, so they can never
+    # choose the side or move a balanced market. Persistence looks at rising coins
+    # only, so it stays out: a fall has to read as strongly as the same rise.
+    strength = (
+        0.50 + (0.25 * volume_anomaly) + (0.15 * impulse_density) + (0.10 * vol_regime)
+    )
+    raw_score01 = _clamp(0.5 + (0.5 * direction * strength), 0.0, 1.0)
+
+    # Smooth with EMA, so a turn takes about a minute of scans to show in full.
     alpha = _clamp(float(t.get("pressure_ema_alpha", 0.12) or 0.12), 0.01, 1.0)
     if state is not None and state.market_pressure_ema is not None:
         score01 = (alpha * raw_score01) + (
