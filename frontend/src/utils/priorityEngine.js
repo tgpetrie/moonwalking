@@ -118,6 +118,8 @@ export const priorityBucketForAlert = (alert) => {
   const raw = rawTypeKey(alert);
   const pct = pickPct(alert);
 
+  // Social is shown, never counted: it has not beaten a price-only baseline.
+  if (/social|sentiment|engagement/.test(raw)) return null;
   if (
     raw.includes("divergence") ||
     raw.includes("fakeout") ||

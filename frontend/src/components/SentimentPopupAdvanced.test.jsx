@@ -258,9 +258,9 @@ describe("SentimentPopupAdvanced - rendered semantic consistency", () => {
     vi.mocked(useData).mockReturnValue({
       activeAlerts: [
         {
-          id: "btc-social-divergence",
+          id: "btc-divergence",
           symbol: "BTC-USD",
-          type_key: "social_divergence",
+          type_key: "divergence",
           severity: "high",
           ts_ms: nowMs - 30_000,
           expires_at: new Date(nowMs + 5 * 60_000).toISOString(),

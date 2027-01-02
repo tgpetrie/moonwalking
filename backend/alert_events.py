@@ -154,9 +154,14 @@ def _family(alert: dict[str, Any]) -> str:
 # with the tape too: everything that raises alerts today reads it, and a name
 # nobody has placed yet must not pass for a second source.
 _SOURCES_BESIDE_THE_TAPE = frozenset({"derivatives"})
-# Shown, never counted: it has not beaten a price-only baseline.
+# Shown, never counted: it has not beaten a price-only baseline in the outcome log.
 _NEVER_A_SOURCE = frozenset({"social"})
 MIN_SOURCES_TO_NOTIFY = 2
+
+
+def shown_only(alert: dict[str, Any]) -> bool:
+    """True for an alert people may see but no score or decision may use."""
+    return _family(alert) in _NEVER_A_SOURCE
 
 
 def independent_sources(families: Iterable[str]) -> int:
@@ -175,9 +180,7 @@ def _volume_floor_met(alerts: list[dict[str, Any]]) -> bool | None:
     """
     for alert in reversed(alerts):
         evidence = alert.get("evidence")
-        if _family(alert) in _NEVER_A_SOURCE or not isinstance(evidence, dict):
-            continue
-        if "volume_floor_met" in evidence:
+        if isinstance(evidence, dict) and "volume_floor_met" in evidence:
             met = evidence["volume_floor_met"]
             return met if isinstance(met, bool) else None
     return None
@@ -197,8 +200,6 @@ def _modifiers(alerts: list[dict[str, Any]]) -> list[str]:
     out: list[str] = []
     if "flow" in families:
         out.append("Flow")
-    if "social" in families:
-        out.append("Social")
     if "derivatives" in families:
         out.append("Derivatives")
     if any(
@@ -370,7 +371,7 @@ def derive_event_read(
     """Create a concise market interpretation without issuing a trade command."""
     evidence = evidence if isinstance(evidence, dict) else {}
     context = context if isinstance(context, dict) else {}
-    family_set = {str(item).lower() for item in families or []}
+    family_set = {str(item).lower() for item in families or []} - _NEVER_A_SOURCE
     modifier_set = {str(item).lower() for item in modifiers or []}
     family_count = len(family_set)
     pct = _read_pct(evidence)
@@ -483,8 +484,6 @@ def derive_event_read(
     confirmations: list[str] = []
     if "flow" in family_set or "flow" in modifier_set:
         confirmations.append("heavy flow")
-    if "social" in family_set or "social" in modifier_set:
-        confirmations.append("social attention")
     if "derivatives" in family_set or "derivatives" in modifier_set:
         confirmations.append("derivatives activity")
     if "momentum" in family_set:
@@ -602,7 +601,11 @@ def _transition_path(transitions: list[dict[str, Any]]) -> str:
 
 
 def _build_event(
-    symbol: str, alerts: list[dict[str, Any]], retention_seconds: int
+    symbol: str,
+    alerts: list[dict[str, Any]],
+    retention_seconds: int,
+    *,
+    social_attention: bool = False,
 ) -> dict[str, Any]:
     alerts = sorted(alerts, key=lambda item: _ts_ms(item) or 0)
     first_ts = _ts_ms(alerts[0]) or int(time.time() * 1000)
@@ -627,6 +630,8 @@ def _build_event(
     state = current_state or "Building"
     modifiers = _modifiers(alerts)
     confidence, confidence_components = _event_confidence(state, alerts, modifiers)
+    if social_attention:
+        modifiers.append("Social")  # after the points, so it can only be read
     event_id = _event_id(symbol, first_ts)
     transition_ts = int(transitions[-1]["ts_ms"] if transitions else last_ts)
     primary_alert = alerts[-1]
@@ -728,10 +733,15 @@ def build_event_evolution(
     gap_seconds: int = DEFAULT_EVENT_GAP_SECONDS,
     retention_seconds: int = DEFAULT_EVENT_RETENTION_SECONDS,
 ) -> list[dict[str, Any]]:
-    """Build the latest grouped event for each symbol from raw alert history."""
+    """Build the latest grouped event for each symbol from raw alert history.
+
+    Social alerts are set aside before anything is worked out. An event only
+    says that there was some, and social alerts alone make no event.
+    """
     now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
     cutoff_ms = now_ms - (max(60, int(retention_seconds)) * 1000)
     by_symbol: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    social_attention: set[str] = set()
     for raw in alerts or []:
         if not isinstance(raw, dict):
             continue
@@ -739,7 +749,10 @@ def build_event_evolution(
         symbol = _product_id(raw)
         if ts is None or ts < cutoff_ms or not symbol:
             continue
-        by_symbol[symbol].append(raw)
+        if shown_only(raw):
+            social_attention.add(symbol)
+        else:
+            by_symbol[symbol].append(raw)
 
     events: list[dict[str, Any]] = []
     gap_ms = max(60, int(gap_seconds)) * 1000
@@ -759,7 +772,14 @@ def build_event_evolution(
         if current:
             groups.append(current)
         if groups:
-            events.append(_build_event(symbol, groups[-1], retention_seconds))
+            events.append(
+                _build_event(
+                    symbol,
+                    groups[-1],
+                    retention_seconds,
+                    social_attention=symbol in social_attention,
+                )
+            )
 
     events.sort(
         key=lambda item: (

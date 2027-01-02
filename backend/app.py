@@ -11950,10 +11950,12 @@ def _coin_alerts_apply_promotions(items: list[dict]) -> list[dict]:
         if str(row.get("source") or "").lower() == "internal_tape"
         and str(row.get("direction") or "").lower() in {"up", "down"}
     ]
+    # Social is shown, never counted, so it cannot confirm what the tape says.
     external_rows = [
         row
         for row in (items or [])
         if str(row.get("source") or "").lower() != "internal_tape"
+        and row.get("kind") != "social"
         and str(row.get("direction") or "").lower() in {"up", "down"}
     ]
 

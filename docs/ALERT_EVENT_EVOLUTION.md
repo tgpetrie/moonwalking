@@ -35,7 +35,7 @@ An event may skip states when the first trustworthy observation is already stron
 
 - `Flow`: whale, stealth, absorption, or liquidity-shock evidence.
 - `Heating`: FOMO, breadth thrust, squeeze break, persistent gain, or bullish trend evidence.
-- `Social`: real coin-specific social or sentiment evidence.
+- `Social`: a real coin-specific social or sentiment alert in the last twenty minutes. Words only, see Independent sources.
 - `Derivatives`: funding, open-interest, liquidation, or taker-flow evidence.
 
 ## Surfaces
@@ -89,7 +89,7 @@ Points alone cannot make an event `critical` or send it. An event needs at least
 
 - Price, momentum, flow, structure and every type without a family of its own count as **one** source. They are all worked out from the same Coinbase trades, so when they agree it is one source saying one thing in several ways.
 - Derivatives (funding, open interest, liquidations) is a source of its own. Nothing raises those alerts today.
-- Social is shown but never counts.
+- Social is shown but never counts. Social alerts are set aside before an event is built, so they add no points, family, detection, state, direction or confirmation, they do not join two events into one, and on their own they make no event. What stays is the `Social` modifier. The live score (`backend/live_ranking.py`) and the priority strip (`frontend/src/utils/priorityEngine.js`) skip them too. `backend/tests/test_social_is_display_only.py` holds this until social beats a price-only baseline in the outcome log.
 
 The lower points bar for held and watched coins does not change this. With today's detectors every event has one source, so `notify` is empty until a second source raises alerts. Holdings alerts (`backend/holdings_watch.py`) are separate and are not affected.
 
