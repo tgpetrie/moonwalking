@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useOpenCoin } from "./CoinDetail.jsx";
-import { PAGE_STATUS, judgeAlerts, needAction } from "./alertStatus.js";
+import { PAGE_STATUS, judgeAlerts, lastFired, needAction } from "./alertStatus.js";
 import { BRIEF_OFFLINE_AFTER_MS, heldFromBrief } from "./heldPosition.js";
 import { fetchHoldingsBrief, fetchPastAlerts } from "./portfolioApi.js";
 import PhoneLimits from "./PhoneLimits.jsx";
@@ -52,6 +52,7 @@ const SORTS = {
 
 // A coin sitting at its stop or take-profit level fires again every hour. That
 // is one story, so it shows once a day: counted, with the first time and price.
+// `last_ts` keeps the latest time, which decides what the newest alert is.
 const STATES = ["near_stop", "stop_hit", "trim_hit", "near_trim", "pair_halted"];
 
 export function foldByDay(alerts) {
@@ -63,6 +64,7 @@ export function foldByDay(alerts) {
     const first = seen.get(key);
     if (first) {
       first.count += alert.count;
+      first.last_ts = lastFired(alert);
       first.small = first.small && alert.small;
     } else {
       const line = { ...alert };

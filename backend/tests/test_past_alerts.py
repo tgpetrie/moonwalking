@@ -78,6 +78,12 @@ def test_repeats_within_an_hour_are_one_line_counting_from_the_first(tmp_path):
         ("stop_hit", 1, 90.0),
         ("trim_hit", 2, 100.0),
     ]
+    # Timed by the first, with the time of the latest beside it.
+    assert [(NOW - line["ts"], NOW - line["last_ts"]) for line in lines] == [
+        (1000, 1000),
+        (6000, 6000),
+        (8000, 7000),
+    ]
     assert lines[-1]["move_pct"] == 1.0
 
 

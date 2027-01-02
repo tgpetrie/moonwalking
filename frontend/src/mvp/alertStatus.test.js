@@ -115,6 +115,19 @@ describe("what the Alerts page says about an alert", () => {
     ]);
   });
 
+  it("goes by the latest time an alert that repeats has fired", () => {
+    const told = judgeAlerts([
+      alert("near_stop", { ts: NOW - 3 * HOUR }),
+      alert("stop_hit", { ts: NOW - 6 * HOUR, last_ts: NOW - HOUR }),
+    ], held(entry({ price: 80 })), NOW);
+    expect(told.map((line) => [line.kind, line.status, line.ts])).toEqual([
+      ["stop_hit", "act", NOW - 6 * HOUR],
+      ["near_stop", "earlier", NOW - 3 * HOUR],
+    ]);
+    expect(status("sharp_rise", {}, { ts: NOW - 1.5 * HOUR })).toBe("none");
+    expect(status("sharp_rise", {}, { ts: NOW - 1.5 * HOUR, last_ts: NOW - 0.8 * HOUR })).toBe("watch");
+  });
+
   it("goes by the size a position has now, and by its old size once it is sold", () => {
     expect(say("stop_hit", { tier: "large" }, { small: true }).small).toBe(false);
     expect(say("stop_hit", { tier: "small" }, { small: false }).small).toBe(true);

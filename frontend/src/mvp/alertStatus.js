@@ -151,6 +151,9 @@ function judge({ kind }, holding, age) {
  */
 export const needAction = (holdings) => (holdings || []).filter((row) => judge({ kind: "stop_hit" }, row, 0).status === "act");
 
+/** When an alert last fired: one line can stand for repeats, timed by the first. */
+export const lastFired = (alert) => alert.last_ts ?? alert.ts;
+
 /**
  * Alerts newest first, each with what the Alerts page says about it now: a
  * `status` from PAGE_STATUS, its `words`, a short `note`, the live `price_now`
@@ -160,10 +163,10 @@ export const needAction = (holdings) => (holdings || []).filter((row) => judge({
 export function judgeAlerts(alerts, holdings, now = Date.now() / 1000) {
   const held = holdings && new Map(holdings.map((row) => [String(row.symbol || "").toUpperCase(), row]));
   const told = new Set();
-  return [...(alerts || [])].sort((a, b) => b.ts - a.ts).map((alert) => {
+  return [...(alerts || [])].sort((a, b) => lastFired(b) - lastFired(a)).map((alert) => {
     const { kind } = alert;
     const symbol = String(alert.symbol || "").toUpperCase();
-    const age = Math.max(0, now - alert.ts);
+    const age = Math.max(0, now - lastFired(alert));
     const holding = held?.get(symbol);
     const answer = () => {
       if (kind === "volume_spike" || kind === "market_mover") return { status: "none" };

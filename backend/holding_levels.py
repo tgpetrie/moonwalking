@@ -316,7 +316,8 @@ def past_alerts(store, now, days=7):
     """Alerts on held coins, newest first, with the price an hour after each.
 
     One coin's repeats of one alert within an hour are one line, counted, with
-    the price and the hour that followed taken from the first of them.
+    the price and the hour that followed taken from the first of them. ``last_ts``
+    is when the latest of them fired.
     """
     with closing(store._connect()) as db:
         found = db.execute(
@@ -339,11 +340,13 @@ def past_alerts(store, now, days=7):
         line = latest.get(key)
         if line and ts - line["ts"] < _FOLD_S:
             line["count"] += 1
+            line["last_ts"] = ts
             line["small"] = line["small"] and small
             continue
         price, after = row["price_at_trigger"], row["p_60m"]
         line = latest[key] = {
             "ts": ts,
+            "last_ts": ts,
             "symbol": row["symbol"],
             "kind": row["event_type"].lower(),
             "words": _alert_words(

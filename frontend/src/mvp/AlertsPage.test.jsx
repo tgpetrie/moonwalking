@@ -113,6 +113,15 @@ describe("foldByDay", () => {
     ]);
   });
 
+  it("keeps the latest time beside the first, also when the server counted some already", () => {
+    const [folded] = foldByDay([
+      line("AMP", "stop_hit", { ts: at(15, 14), last_ts: at(15, 14.5), count: 2 }),
+      line("AMP", "stop_hit", { ts: at(15, 9), last_ts: at(15, 9.5), count: 2 }),
+    ]);
+    expect(folded).toMatchObject({ ts: at(15, 9), last_ts: at(15, 14.5), count: 4 });
+    expect(foldByDay([line("AMP", "stop_hit", { ts: at(15, 14) }), line("AMP", "stop_hit", { ts: at(15, 9) })])[0].last_ts).toBe(at(15, 14));
+  });
+
   it("keeps every separate jump and drop", () => {
     const jumps = [line("ZEC", "sharp_rise", { ts: at(15, 14) }), line("ZEC", "sharp_rise", { ts: at(15, 9) })];
     expect(foldByDay(jumps)).toHaveLength(2);
@@ -133,6 +142,18 @@ describe("the top of the page", () => {
     // Counted in the filter, shown once.
     expect(filter("Needs attention").textContent).toContain("3");
     expect(rows()).not.toContain("BIG");
+  });
+
+  it("is an alert that came back, over one that fired in between", async () => {
+    await show([
+      line("MID", "stop_hit", { ts: NOON - HOUR, price: 86 }),
+      line("MID", "near_stop", { ts: NOON - 2 * HOUR, price: 91 }),
+      line("MID", "stop_hit", { ts: NOON - 4 * HOUR, price: 88 }),
+    ], [coin("MID", 85)]);
+    // It counts from the first time, and shows the price it had then.
+    expect(top().textContent).toContain("$88.00");
+    expect(row("MID").textContent).toContain("Earlier alert");
+    expect(row("MID").textContent).toContain("$91.00");
   });
 
   it("says nothing needs you on a quiet day, and promotes nothing in its place", async () => {
