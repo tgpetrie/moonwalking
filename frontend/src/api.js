@@ -25,9 +25,6 @@ const buildEndpoints = () => ({
   health: `${API_BASE_URL}/api/health`,
   serverInfo: `${API_BASE_URL}/api/server-info`,
   marketOverview: `${API_BASE_URL}/api/market-overview`,
-  watchlistInsights: `${API_BASE_URL}/api/watchlist/insights`,
-  watchlistInsightsLog: `${API_BASE_URL}/api/watchlist/insights/log`,
-  watchlistInsightsPrice: `${API_BASE_URL}/api/watchlist/insights/price`,
   sentimentLatest: `${API_BASE_URL}/api/sentiment/latest`,
   sentiment: (symbol) => `${API_BASE_URL}/api/sentiment/latest${symbol ? `?symbol=${encodeSymbol(symbol)}` : ''}`,
   intelligenceReport: (symbol) => `${API_BASE_URL}/api/intelligence-report/${encodeSymbol(symbol)}`,
@@ -102,31 +99,6 @@ export const setApiBaseUrl = (url) => {
   API_ENDPOINTS = buildEndpoints();
   try { console.info('[api] Switched API base to', API_BASE_URL); } catch (_) {}
 };
-
-export async function fetchLatestAlerts(symbols = []) {
-  if (!Array.isArray(symbols) || symbols.length === 0) return {};
-  try {
-    const res = await fetch(`${API_BASE_URL}/api/watchlist/insights/latest`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ symbols })
-    });
-    if (!res.ok) return {};
-
-    // JSON safety: check content-type before parsing
-    const contentType = res.headers.get("content-type") || "";
-    if (!contentType.includes("application/json")) {
-      console.warn('[fetchLatestAlerts] Non-JSON response:', contentType);
-      return {};
-    }
-
-    const data = await res.json();
-    return data.latest || {};
-  } catch (e) {
-    console.error('fetchLatestAlerts error', e);
-    return {};
-  }
-}
 
 // Request throttling to prevent resource exhaustion
 const requestCache = new Map();

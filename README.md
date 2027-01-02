@@ -297,8 +297,6 @@ VITE_ALERTS_POLL_MS=30000
 | `/api/component/losers-table`          | GET    | 3‑minute losers                        |
 | `/api/component/gainers-table-1min`    | GET    | 1‑minute gainers (hysteresis/peak‑hold)|
 | `/api/alerts/recent`                   | GET    | Recent streak‑based alerts             |
-| `/api/watchlist`                       | GET    | Current watchlist                      |
-| `/api/watchlist/insights`              | GET    | Watchlist insights and recent alerts   |
 
 ---
 

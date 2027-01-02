@@ -1987,7 +1987,11 @@ def update_thresholds(patch: dict):
 
 @app.route("/api/thresholds", methods=["GET", "POST"])
 def api_thresholds():
+    """Read the alert levels. Changing them asks for the owner's sign-in."""
     if request.method == "POST":
+        _user, error = _require_portfolio_owner()
+        if error:
+            return error
         data = request.get_json(silent=True) or {}
         applied, errors = update_thresholds(data)
         status_code = 200 if not errors else 400 if not applied else 207
@@ -4267,6 +4271,8 @@ def openapi_spec():
                         "200": {"description": "All updates applied"},
                         "207": {"description": "Partial success (some errors)"},
                         "400": {"description": "No valid keys applied"},
+                        "401": {"description": "Not signed in"},
+                        "403": {"description": "Not the portfolio owner"},
                     },
                 },
             },
@@ -4314,6 +4320,8 @@ def openapi_spec():
                             "description": "Some updates applied; some rejected (multi-status)"
                         },
                         "400": {"description": "All provided keys invalid / rejected"},
+                        "401": {"description": "Not signed in"},
+                        "403": {"description": "Not the portfolio owner"},
                     },
                 },
             },
@@ -7293,7 +7301,8 @@ def validate_config_patch(patch: dict):
 
 @app.route("/api/config", methods=["GET", "POST"])
 def api_config():
-    if request.method == "GET":
+    """Read the server's settings. Changing them asks for the owner's sign-in."""
+    if request.method != "POST":  # HEAD is a read too
         # Return JSON-serializable copies to avoid leaking Python types into JSON
         def _serialize_config(cfg):
             out = {}
@@ -7341,6 +7350,9 @@ def api_config():
                 **flattened,
             }
         )
+    _user, error = _require_portfolio_owner()
+    if error:
+        return error
     data = request.get_json(silent=True) or {}
     to_apply, errors = validate_config_patch(data)
     status = 200 if not errors else 400 if not to_apply else 207
@@ -16899,18 +16911,6 @@ def server_info():
         return jsonify({"status": "error", "error": str(e)}), 200
 
 
-@app.route("/api/clear-cache", methods=["POST"])
-def clear_cache():
-    """Clear all caches"""
-    global cache, price_history
-
-    cache = {"data": None, "timestamp": 0, "ttl": CONFIG["CACHE_TTL"]}
-    price_history.clear()
-
-    logging.info("Cache and price history cleared")
-    return jsonify({"message": "Cache cleared successfully"})
-
-
 @app.route("/api/technical-analysis/<symbol>")
 def get_technical_analysis_endpoint(symbol):
     """Get technical analysis for a specific cryptocurrency"""
@@ -19490,88 +19490,6 @@ def _mw_ensure_background_started():
 @app.before_request
 def _mw_bootstrap_background_once():
     _mw_ensure_background_started()
-
-
-# ---------------------------------------------------------------------------
-# Dev-only helper: force a snapshot recompute (guarded by env)
-# Set DEV_ALLOW_RECOMPUTE=1 to enable this endpoint in local dev only.
-# ---------------------------------------------------------------------------
-@app.route("/__dev/recompute_snapshots", methods=["POST", "GET"])
-def __dev_recompute_snapshots():
-    # Dev-only: allow recompute unconditionally in local dev. If you need
-    # stricter controls, set DEV_ALLOW_RECOMPUTE and update this guard.
-    try:
-        # Clear banner snapshot so recompute will prefer fresh candle/cache path
-        try:
-            with _MW_COMPONENT_SNAPSHOTS_LOCK:
-                _MW_COMPONENT_SNAPSHOTS.pop("banner_1h_volume", None)
-        except Exception:
-            pass
-
-        _compute_snapshots_from_cache()
-        # If banner still empty, compute directly from SQLite-backed compute
-        snap = _mw_get_component_snapshot("banner_1h_volume")
-        rows, ts = _wrap_rows_and_ts(snap)
-        if not (rows and len(rows) > 0):
-            try:
-                payload = _volume1h_build_payload_snapshot()
-                computed = _volume1h_compute_ranked(payload)
-                if isinstance(computed, list) and computed:
-                    out_rows = []
-                    for it in computed:
-                        pid = it.get("product_id") or it.get("id")
-                        sym = (
-                            it.get("symbol")
-                            or (
-                                pid.split("-")[0]
-                                if isinstance(pid, str) and "-" in pid
-                                else None
-                            )
-                            or ""
-                        ).upper()
-                        vol_now = it.get("volume_1h_now")
-                        vol_prev = it.get("volume_1h_prev")
-                        pct = it.get("volume_change_1h_pct")
-                        baseline_mode = it.get("baseline_mode")
-                        baseline_minutes = it.get("baseline_minutes")
-                        baseline_ready = (pct is not None) and (vol_prev is not None)
-                        out_rows.append(
-                            {
-                                "symbol": sym,
-                                "product_id": pid or (f"{sym}-USD" if sym else None),
-                                "volume_1h_now": (
-                                    float(vol_now) if vol_now is not None else None
-                                ),
-                                "volume_1h_prev": (
-                                    float(vol_prev) if vol_prev is not None else None
-                                ),
-                                "volume_change_1h_pct": (
-                                    float(pct) if pct is not None else None
-                                ),
-                                "baseline_ready": bool(baseline_ready),
-                                "baseline_mode": baseline_mode,
-                                "baseline_minutes": baseline_minutes,
-                                "baseline_missing_reason": (
-                                    None if baseline_ready else "warming_candles"
-                                ),
-                                "source": "volume1h_sqlite",
-                            }
-                        )
-                    banner_1h_volume = {
-                        "component": "banner_1h_volume",
-                        "data": out_rows[:20],
-                        "last_updated": datetime.now().isoformat(),
-                    }
-                    # Persist snapshot immediately
-                    _mw_set_component_snapshots(banner_1h_volume=banner_1h_volume)
-                    rows = out_rows
-                    ts = banner_1h_volume["last_updated"]
-            except Exception:
-                pass
-
-        return jsonify({"ok": True, "rows": len(rows or []), "last_updated": ts}), 200
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 # =============================================================================
