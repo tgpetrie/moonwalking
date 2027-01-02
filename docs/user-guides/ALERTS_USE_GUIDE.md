@@ -173,6 +173,8 @@ When confirmed, restart normally (no env vars):
 ## Live tuning via /api/config (no restart)
 
 `/api/config` is safe to use for runtime tuning:
+- Reading needs no sign-in. Changing a value asks for the portfolio owner's sign-in
+  (the account in `COINBASE_PORTFOLIO_OWNER_EMAIL`).
 - It validates bounds and rejects non-finite floats (NaN/Inf).
 - It returns the impulse keys both under `config` and also at the top-level (for easy one-liners).
 
@@ -185,21 +187,22 @@ print(d.get("ALERT_IMPULSE_1M_PCT"), d.get("ALERT_IMPULSE_3M_PCT"))
 '
 ```
 
-Temporarily lower the threshold (applies immediately):
+Temporarily lower the threshold (applies immediately). Sign in on the site as the
+owner, then run this in the browser's console on that page:
 
-```bash
-curl -sS -X POST http://127.0.0.1:5003/api/config \
-  -H 'Content-Type: application/json' \
-  -d '{"ALERT_IMPULSE_1M_PCT": 0.5}' | python3 -m json.tool
+```js
+await (await fetch("/api/config", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ ALERT_IMPULSE_1M_PCT: 0.5 }),
+})).json();
 ```
 
-Restore defaults:
+To restore the defaults, run it again with
+`{ ALERT_IMPULSE_1M_PCT: 1.25, ALERT_IMPULSE_3M_PCT: 2.0 }`.
 
-```bash
-curl -sS -X POST http://127.0.0.1:5003/api/config \
-  -H 'Content-Type: application/json' \
-  -d '{"ALERT_IMPULSE_1M_PCT": 1.25, "ALERT_IMPULSE_3M_PCT": 2.0}' | python3 -m json.tool
-```
+Without an owner account, set the values when you start the server, as in
+"Validation mode" above. `/api/thresholds` follows the same rule.
 
 ## How impulse alerts fire
 
