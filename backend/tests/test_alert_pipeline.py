@@ -158,8 +158,11 @@ class Pipeline(unittest.TestCase):
             65,
             corroborated=True,
         )
-        event = dict(kind="sharp_drop", symbol="SOL", tier="large")
+        event = dict(kind="sharp_drop", symbol="SOL", tier="medium")
         self.assertEqual(c.bundle(self.store, sender, event, 110), key)
+        # A large holding's sharp drop is never tucked into an older message.
+        event["tier"] = "large"
+        self.assertIsNone(c.bundle(self.store, sender, event, 110))
         self.assertIsNone(
             c.bundle(self.store, sender, dict(event, kind="stop_hit"), 110)
         )

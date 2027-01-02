@@ -14,6 +14,8 @@ from datetime import datetime
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
+import holding_limits as limits
+
 background = ThreadPoolExecutor(max_workers=3)
 gate = threading.Lock()
 EMPTY = "No matching wire, .gov, or vetted social catalyst found in last 15m"
@@ -188,6 +190,8 @@ def publish(
 
 def bundle(store, sender, event, now):
     if event["kind"] not in ("sharp_drop", "sharp_rise", "volume_spike"):
+        return
+    if limits.always_sent(event):  # an edit shows nothing new on the phone
         return
     with closing(store._connect()) as db:
         for row in db.execute(

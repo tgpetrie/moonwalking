@@ -1,66 +1,91 @@
-/* Alerts page: one calm list, colored by what fired. Colors and sizes are the
-   site's own tokens (design-tokens.css). */
+/* Alerts page: one loud alert at most, then quiet rows. Colors and sizes are
+   the site's own tokens (design-tokens.css). Only an alert that needs action
+   uses the danger color; every status is also written out. */
 
 .mw-alerts {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   width: 100%;
   max-width: 1040px;
   margin-inline: auto;
 }
 
-.mw-alerts__head h1 {
-  margin: var(--space-1) 0 var(--space-2);
-  font-size: var(--text-3xl);
-}
+/* Digits of one height and width. Browsers reset this inside controls. */
+.mw-alerts,
+.mw-alerts :is(button, input, select) { font-variant-numeric: lining-nums tabular-nums; }
 
-.mw-alerts__head > p:last-child,
-.mw-alerts__note {
-  margin: 0;
+.mw-alerts p { margin: 0; }
+.mw-alerts__head h1 { margin: var(--space-1) 0 0; font-size: var(--text-3xl); }
+
+.mw-alerts__note,
+.mw-alerts__quiet {
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
+
+.mw-alerts__note { display: grid; gap: var(--space-2); justify-items: start; }
+
+.mw-alerts__link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ── The most urgent alert, or none ────────── */
+
+.mw-alerts__top {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--mw-line, rgba(255, 255, 255, 0.12));
+  border-radius: var(--r-3);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.mw-alerts__top[data-status="act"] {
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  cursor: pointer;
+}
+
+.mw-alerts__top[data-status="act"]:hover { background: color-mix(in srgb, var(--danger) 11%, transparent); }
+
+.mw-alerts__calm,
+.mw-alerts__headline { font-size: var(--text-xl); line-height: 1.3; }
+.mw-alerts__headline strong { margin-right: var(--space-1); }
+
+.mw-alerts__facts,
+.mw-alerts__prices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+
+.mw-alerts__facts { column-gap: var(--space-5); color: var(--text-muted); font-size: var(--text-sm); }
+
+/* ── Filter and sort ───────────────────────── */
 
 .mw-alerts__bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-5);
 }
 
-.mw-alerts__views,
-.mw-alerts__options {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
+.mw-alerts__filters.bh-utabs > button { min-height: 40px; cursor: pointer; }
 
-.mw-alerts__bar button {
-  min-height: 34px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--mw-line, rgba(255, 255, 255, 0.14));
-  border-radius: var(--r-2);
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: var(--text-sm);
-}
-
-.mw-alerts__bar button span {
-  margin-left: var(--space-1);
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-}
-
-.mw-alerts__bar button[aria-pressed="true"] {
-  border-color: rgba(192, 132, 252, 0.38);
-  background: rgba(192, 132, 252, 0.14);
-  color: var(--text-primary);
-}
-
-.mw-alerts__options label {
+.mw-alerts__sort,
+.mw-alerts__more label {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -68,87 +93,140 @@
   font-size: var(--text-xs);
 }
 
-.mw-alerts__options select {
-  min-height: 34px;
+.mw-alerts select {
+  min-height: 36px;
+  max-width: 100%;
   padding: 0 var(--space-2);
-  border: 1px solid var(--mw-line, rgba(255, 255, 255, 0.14));
+  border: 1px solid var(--mw-line, rgba(255, 255, 255, 0.12));
   border-radius: var(--r-2);
   background: var(--surface-void);
   color: var(--text-primary);
   font-size: var(--text-sm);
 }
 
-.mw-alerts__list h2 {
-  margin: var(--space-5) 0 var(--space-2);
+.mw-alerts__more summary {
+  width: fit-content;
   color: var(--text-muted);
+  cursor: pointer;
   font-size: var(--text-xs);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
-.mw-alerts__list ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.mw-alerts__more summary small { margin-left: var(--space-2); font-size: var(--text-xs); }
+.mw-alerts__more > div { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); padding-top: var(--space-3); }
+.mw-alerts__more input { accent-color: var(--mw-accent, #c084fc); }
+
+/* ── My limits (phone messages only) ───────── */
+
+.mw-alerts__limits form {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 34rem;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 
-.mw-alerts__columns,
+.mw-alerts__limit {
+  display: grid;
+  grid-template-columns: 6rem 4.5rem minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.mw-alerts__limit label { color: var(--text-primary); font-size: inherit; }
+
+.mw-alerts__limit input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--mw-line, rgba(255, 255, 255, 0.12));
+  border-radius: var(--r-2);
+  background: var(--surface-void);
+  color: var(--text-primary);
+  font-size: 16px; /* An iPhone zooms in on anything smaller. */
+}
+
+.mw-alerts__limit input[aria-invalid] { border-color: var(--danger); }
+.mw-alerts__limit input[aria-invalid] + small,
+.mw-alerts__save [role="alert"] { color: var(--danger); }
+.mw-alerts__save { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+
+/* ── Rows ──────────────────────────────────── */
+
+.mw-alerts__list ul { margin: 0; padding: 0; list-style: none; }
+.mw-alerts__list > .mw-button { margin-top: var(--space-3); }
+
+.mw-alerts__heading,
 .mw-alerts__line {
   display: grid;
-  grid-template-columns: 8.5rem 5.5rem minmax(0, 1fr) 7rem 11rem;
+  grid-template-columns: 7.5rem 5rem minmax(0, 1fr) 8.5rem 6rem 6rem 4.25rem;
   gap: var(--space-3);
   align-items: baseline;
+  padding-inline: var(--space-3);
 }
 
-.mw-alerts__columns {
-  padding: 0 var(--space-3);
-  color: var(--text-faint);
-  font-size: var(--text-2xs);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.mw-alerts__heading {
+  margin: var(--space-5) 0 var(--space-1);
+  border-left: 3px solid transparent;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
 }
 
-.mw-alerts__columns span:nth-child(n + 4),
+.mw-alerts__list section:first-child .mw-alerts__heading { margin-top: 0; }
+
+.mw-alerts__heading h2 {
+  grid-column: 1 / 5;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.mw-alerts__heading span,
 .mw-alerts__then,
-.mw-alerts__after {
-  text-align: right;
-}
+.mw-alerts__later,
+.mw-alerts__move { text-align: right; white-space: nowrap; }
 
 .mw-alerts__line {
-  --tone: var(--text-faint);
   width: 100%;
-  padding: var(--space-2) var(--space-3);
+  padding-block: var(--space-2);
   border: 0;
-  border-bottom: 1px solid var(--mw-line, rgba(255, 255, 255, 0.08));
-  border-left: 3px solid var(--tone);
+  border-bottom: 1px solid var(--mw-line, rgba(255, 255, 255, 0.12));
+  border-left: 3px solid transparent;
   background: transparent;
   color: var(--text-primary);
   cursor: pointer;
   font-size: var(--text-sm);
   text-align: left;
-  font-variant-numeric: tabular-nums;
 }
 
-.mw-alerts__line:hover,
-.mw-alerts__line:focus-visible {
-  background: rgba(255, 255, 255, 0.04);
-}
+.mw-alerts__line:hover { background: rgba(255, 255, 255, 0.04); }
+.mw-alerts__line:focus-visible,
+.mw-alerts__top:focus-visible { outline: 1px solid rgba(255, 255, 255, 0.5); outline-offset: -1px; }
 
-/* Color by what fired: a jump or a level to take profit at reads as up, a drop
-   as down, and anything at a stop or support as a warning. */
-.mw-alerts__line:is([data-kind="sharp_rise"], [data-kind="trim_hit"], [data-kind="near_trim"]) { --tone: var(--signal-positive); }
-.mw-alerts__line[data-kind="sharp_drop"] { --tone: var(--signal-negative); }
-.mw-alerts__line:is([data-kind="near_stop"], [data-kind="stop_hit"], [data-kind="support_broken"], [data-kind="pair_halted"]) { --tone: var(--danger); }
-.mw-alerts__line[data-kind="support_held"] { --tone: var(--price-current); }
+.mw-alerts__status { color: var(--text-muted); font-size: var(--text-xs); }
+[data-status="act"] > .mw-alerts__status { color: var(--danger); font-weight: 700; }
+[data-status="watch"] > .mw-alerts__status { color: var(--text-primary); font-weight: 700; }
+.mw-alerts__line[data-status="act"] { border-left-color: var(--danger); }
+.mw-alerts__line[data-status="watch"] { border-left-color: var(--text-faint); }
 
+.mw-alerts__words { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); }
+.mw-alerts__words small { color: var(--text-muted); font-size: var(--text-xs); }
 .mw-alerts__line time { color: var(--text-muted); font-size: var(--text-xs); }
-.mw-alerts__words small { margin-left: var(--space-2); color: var(--text-faint); }
-.mw-alerts__prices { display: contents; }
-.mw-alerts__arrow { display: none; }
-.mw-alerts__then,
-.mw-alerts__later { white-space: nowrap; }
-.mw-alerts__label {
+
+.mw-alerts__line .mw-alerts__prices { display: contents; }
+.mw-alerts__line .mw-alerts__arrow { display: none; }
+.mw-alerts__move { font-weight: 700; }
+.mw-alerts__move[data-tone="up"] { color: var(--bh-gain); }
+.mw-alerts__move[data-tone="down"] { color: var(--bh-loss); }
+.mw-alerts__prices .is-none { color: var(--text-muted); }
+
+/* Older rows step back; the time stays readable. */
+.mw-alerts__line[data-old] { color: var(--text-muted); }
+.mw-alerts__line[data-old] :is(strong, .mw-alerts__move) { font-weight: 500; }
+
+/* Column headings say this on a wide screen; the row says it on a phone. */
+.mw-alerts__line .mw-alerts__label {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -157,52 +235,36 @@
   white-space: nowrap;
 }
 
-.mw-alerts__later b {
-  display: inline-block;
-  min-width: 4.5rem;
-  margin-left: var(--space-2);
-  font-weight: 700;
-}
-
-.mw-alerts__later b[data-tone="up"] { color: var(--signal-positive); }
-.mw-alerts__later b[data-tone="down"] { color: var(--signal-negative); }
-.mw-alerts__later.is-none { color: var(--text-faint); }
-
-.mw-alerts__list > .mw-button { margin-top: var(--space-3); }
-
-@media (max-width: 720px) {
-  .mw-alerts__columns { display: none; }
-
-  .mw-alerts__bar button {
-    min-height: 30px;
-    padding: 0 var(--space-2);
-    font-size: var(--text-xs);
-  }
+@media (max-width: 1100px) {
+  .mw-alerts__heading span { display: none; }
 
   .mw-alerts__line {
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
-      "coin words time"
+      "status status time"
+      "coin words words"
       "prices prices prices";
     gap: var(--space-1) var(--space-2);
   }
 
-  .mw-alerts__line time { grid-area: time; font-size: var(--text-2xs); }
+  .mw-alerts__line .mw-alerts__status { grid-area: status; }
   .mw-alerts__line strong { grid-area: coin; }
-  .mw-alerts__words { grid-area: words; }
+  .mw-alerts__line .mw-alerts__words { grid-area: words; }
+  .mw-alerts__line time { grid-area: time; }
 
-  .mw-alerts__prices {
+  .mw-alerts__line .mw-alerts__prices {
     display: flex;
     grid-area: prices;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--space-2);
     color: var(--text-muted);
     font-size: var(--text-xs);
   }
 
-  .mw-alerts__arrow { display: inline; color: var(--text-faint); }
-  .mw-alerts__then,
-  .mw-alerts__after { text-align: left; }
-  .mw-alerts__later b { min-width: 0; }
+  .mw-alerts__line .mw-alerts__arrow { display: inline; }
+  .mw-alerts__line .mw-alerts__label { position: static; width: auto; height: auto; clip-path: none; }
+}
+
+@media (max-width: 480px) {
+  .mw-alerts__top { padding: var(--space-3) var(--space-4); }
+  .mw-alerts__filters.bh-utabs { justify-content: space-between; width: 100%; gap: 0 var(--space-1) !important; }
+  .mw-alerts__filters.bh-utabs > button { letter-spacing: 0; }
 }

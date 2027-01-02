@@ -14552,6 +14552,33 @@ def get_holdings_brief():
     return response
 
 
+@app.route("/api/holdings-brief/alert-limits", methods=["GET", "PATCH"])
+def holdings_alert_limits():
+    """The owner's daily limits on sharp-move phone messages: read or save them."""
+    import holding_limits
+    import holdings_brief
+
+    _user, error = _holdings_brief_owner_or_error()
+    if error:
+        return error
+    store = holdings_brief.get_store()
+    now = time.time()
+    if request.method == "PATCH":
+        try:
+            holding_limits.save(store, request.get_json(silent=True), now)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except Exception as exc:
+            holding_limits.feed.warn("limits save", exc)
+            message = (
+                "Your limits could not be saved. The ones you had are still in use."
+            )
+            return jsonify({"error": message}), 503
+    response = jsonify(holding_limits.snapshot(store, now))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @app.post("/api/holdings-brief/test")
 def post_holdings_brief_test():
     """Send one Telegram test message to the configured chat."""

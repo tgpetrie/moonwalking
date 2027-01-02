@@ -227,6 +227,15 @@ def record(
     key = uuid.uuid4().hex
     symbol, kind = event["symbol"], event["kind"]
     chat, topic, message = receipt or (None, None, None)
+    if bundle:
+        # The group message saves its own row only after it is sent. Without one
+        # this alert is refused, and every later alert waits behind it.
+        db.execute(
+            """INSERT OR IGNORE INTO unified_alerts
+            (alert_id,stream_type,symbol,event_type,urgency,title_text,created_at_ms)
+            VALUES (?,'HOLDING','PORTFOLIO','DIP_DIGEST','MINOR','Portfolio dip',?)""",
+            (bundle, t),
+        )
     db.execute(
         """INSERT INTO unified_alerts
         (alert_id,stream_type,symbol,event_type,position_tier,urgency,is_shadow_only,
@@ -307,7 +316,8 @@ def past_alerts(store, now, days=7):
     """Alerts on held coins, newest first, with the price an hour after each.
 
     One coin's repeats of one alert within an hour are one line, counted, with
-    the price and the hour that followed taken from the first of them.
+    the price and the hour that followed taken from the first of them. ``last_ts``
+    is when the latest of them fired.
     """
     with closing(store._connect()) as db:
         found = db.execute(
@@ -330,11 +340,13 @@ def past_alerts(store, now, days=7):
         line = latest.get(key)
         if line and ts - line["ts"] < _FOLD_S:
             line["count"] += 1
+            line["last_ts"] = ts
             line["small"] = line["small"] and small
             continue
         price, after = row["price_at_trigger"], row["p_60m"]
         line = latest[key] = {
             "ts": ts,
+            "last_ts": ts,
             "symbol": row["symbol"],
             "kind": row["event_type"].lower(),
             "words": _alert_words(

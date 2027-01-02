@@ -59,6 +59,7 @@ import holding_feed as feed
 import holding_proximity as proximity
 import holding_breach as breach
 import holding_digest as digest
+import holding_limits as limits
 import holding_alert_context as alert_context
 import context_enrichment as context
 from contextlib import closing
@@ -115,15 +116,8 @@ def max_minor_per_day() -> int:
 
 
 # Each sharp move has a daily limit of its own: sharing one with the other minor
-# messages, they nearly always came after it was used up.
-MOVE_LIMITS = {
-    "sharp_rise": "MW_WATCH_MAX_RISE_PER_DAY",
-    "sharp_drop": "MW_WATCH_MAX_DROP_PER_DAY",
-}
-
-
-def max_move_per_day(kind: str) -> int:
-    return hb.env_int(MOVE_LIMITS[kind], 8, 0, 200)
+# messages, they nearly always came after it was used up. The owner sets them.
+MOVE_LIMITS = limits.SETTINGS
 
 
 def max_urgent_per_hour() -> int:
@@ -632,8 +626,10 @@ def at_cap(store, urgent, now, kind=None):
 
     saved = optional(
         "cap read",
-        lambda: store.alerts_sent_since(
-            since, urgent=urgent, kind=own, without=without
+        lambda: (
+            limits.used(store, own, since)
+            if own
+            else store.alerts_sent_since(since, urgent=urgent, without=without)
         ),
     )
     used = (
@@ -644,7 +640,8 @@ def at_cap(store, urgent, now, kind=None):
     if urgent:
         used += optional("external cap", lambda: context.external_urgent(store, now), 0)
         return used >= max_urgent_per_hour()
-    return used >= (max_move_per_day(own) if own else max_minor_per_day())
+    most = limits.per_day(store, own) if own else max_minor_per_day()
+    return most is None or used >= most
 
 
 def deliver(events, *, store, sender, now, market=None):
@@ -705,9 +702,14 @@ def deliver(events, *, store, sender, now, market=None):
                 results.append(dict(symbol=symbol, kind=kind, delivery=delivery))
                 continue
             queue.append((event, escalation))
+        drops_full = any(limits.falls_under(e) for e, _ in queue) and at_cap(
+            store, False, now, "sharp_drop"
+        )
         held, digest_id = optional(
             "dip digest",
-            lambda: digest.route(store, [e for e, _ in queue], now),
+            lambda: digest.route(
+                store, [e for e, _ in queue], now, cooldown_seconds(), drops_full
+            ),
             (set(), None),
         )
         for index, (event, escalation) in enumerate(queue):
@@ -731,11 +733,15 @@ def deliver(events, *, store, sender, now, market=None):
                 delivery = "SHOCK_BUNDLED"
             elif not sender.configured():
                 delivery = "skipped:not_configured"
-            elif not (
-                event.get("deep_structure_floor")
-                and kind in ("near_stop", "stop_hit")
-                and event.get("breach") != "deeper"  # a slide can send many
-            ) and at_cap(store, event["urgent"], now, kind):
+            elif (
+                not limits.always_sent(event)
+                and not (
+                    event.get("deep_structure_floor")
+                    and kind in ("near_stop", "stop_hit")
+                    and event.get("breach") != "deeper"  # a slide can send many
+                )
+                and at_cap(store, event["urgent"], now, kind)
+            ):
                 delivery = (
                     "skipped:urgent_hourly_cap"
                     if event["urgent"]
