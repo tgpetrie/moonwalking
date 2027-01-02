@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AlertsPage, { foldByDay, linesFor } from "./AlertsPage.jsx";
-import { fetchHoldingsBrief, fetchPastAlerts } from "./portfolioApi.js";
+import { fetchAlertLimits, fetchHoldingsBrief, fetchPastAlerts } from "./portfolioApi.js";
 
-vi.mock("./portfolioApi.js", () => ({ fetchPastAlerts: vi.fn(), fetchHoldingsBrief: vi.fn() }));
+vi.mock("./portfolioApi.js", () => ({ fetchPastAlerts: vi.fn(), fetchHoldingsBrief: vi.fn(), fetchAlertLimits: vi.fn(), saveAlertLimits: vi.fn() }));
 const openCoin = vi.fn();
 vi.mock("./CoinDetail.jsx", () => ({ useOpenCoin: () => openCoin }));
 
@@ -48,6 +48,14 @@ const show = async (alerts = ALERTS, coins = COINS) => {
   await ready();
   return page;
 };
+const phoneLimits = (sharp_rise, sharp_drop) => ({
+  limits: {
+    sharp_rise: { per_day: sharp_rise, saved: true, sent_24h: 0 },
+    sharp_drop: { per_day: sharp_drop, saved: true, sent_24h: 0 },
+  },
+  most: 200,
+  unreadable: false,
+});
 const nameOf = (button) => button.querySelector("strong").textContent;
 const rows = () => screen.queryAllByRole("listitem").map((item) => nameOf(within(item).getByRole("button")));
 const row = (name) => screen.getAllByRole("listitem").map((item) => within(item).getByRole("button")).find((button) => nameOf(button) === name);
@@ -61,6 +69,7 @@ beforeEach(() => {
   openCoin.mockClear();
   fetchPastAlerts.mockReset();
   fetchHoldingsBrief.mockReset();
+  fetchAlertLimits.mockReset().mockResolvedValue(phoneLimits(3, 8));
 });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -343,6 +352,31 @@ describe("refreshing", () => {
     fetchHoldingsBrief.mockReturnValue(new Promise(() => {}));
     await pass(90_000);
     expect(top().textContent).toContain("Can't tell right now");
+  });
+});
+
+describe("my limits", () => {
+  it("are about the phone: 0 hides no alert and changes no count", async () => {
+    const moves = [...ALERTS, line("FALL", "sharp_drop", { ts: NOON - 4 * HOUR })];
+    const seen = [];
+    for (const [rise, drop, words] of [[3, 8, "3 sharp rises"], [0, 0, "no sharp rises"]]) {
+      fetchAlertLimits.mockResolvedValue(phoneLimits(rise, drop));
+      const page = await show(moves);
+      expect(await screen.findByText(new RegExp(`^${words}, `))).toBeTruthy();
+      seen.push([rows(), ...["All", "Needs attention", "Watch", "Resolved"].map((name) => filter(name).textContent)]);
+      page.unmount();
+    }
+    expect(seen[0][0]).toEqual(expect.arrayContaining(["FAST", "FALL"]));
+    expect(seen[1]).toEqual(seen[0]);
+  });
+
+  it("stay out of the way: folded, and no trouble for the page when they can't be loaded", async () => {
+    fetchAlertLimits.mockRejectedValue(new Error("down"));
+    await show();
+    expect(await screen.findByText("can't be loaded right now")).toBeTruthy();
+    expect(screen.getByText("My limits").closest("details").open).toBe(false);
+    expect(rows().length).toBeGreaterThan(0);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

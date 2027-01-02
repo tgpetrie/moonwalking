@@ -3,6 +3,7 @@ import { useOpenCoin } from "./CoinDetail.jsx";
 import { PAGE_STATUS, judgeAlerts, needAction } from "./alertStatus.js";
 import { BRIEF_OFFLINE_AFTER_MS, heldFromBrief } from "./heldPosition.js";
 import { fetchHoldingsBrief, fetchPastAlerts } from "./portfolioApi.js";
+import PhoneLimits from "./PhoneLimits.jsx";
 import { unitPrice } from "./portfolioFormat.js";
 import { clockTime, dayName, formatMove, moveTone } from "../utils/outcomeFormat.js";
 import "../styles/alerts-page.css";
@@ -324,6 +325,8 @@ export default function AlertsPage() {
               </label>
             </div>
           </details>
+
+          <PhoneLimits />
 
           {lines.length ? (
             <div className="mw-alerts__list">

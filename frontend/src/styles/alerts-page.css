@@ -13,7 +13,7 @@
 
 /* Digits of one height and width. Browsers reset this inside controls. */
 .mw-alerts,
-.mw-alerts :is(button, select) { font-variant-numeric: lining-nums tabular-nums; }
+.mw-alerts :is(button, input, select) { font-variant-numeric: lining-nums tabular-nums; }
 
 .mw-alerts p { margin: 0; }
 .mw-alerts__head h1 { margin: var(--space-1) 0 0; font-size: var(--text-3xl); }
@@ -114,6 +114,42 @@
 .mw-alerts__more summary small { margin-left: var(--space-2); font-size: var(--text-xs); }
 .mw-alerts__more > div { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); padding-top: var(--space-3); }
 .mw-alerts__more input { accent-color: var(--mw-accent, #c084fc); }
+
+/* ── My limits (phone messages only) ───────── */
+
+.mw-alerts__limits form {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 34rem;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.mw-alerts__limit {
+  display: grid;
+  grid-template-columns: 6rem 4.5rem minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.mw-alerts__limit label { color: var(--text-primary); font-size: inherit; }
+
+.mw-alerts__limit input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--mw-line, rgba(255, 255, 255, 0.12));
+  border-radius: var(--r-2);
+  background: var(--surface-void);
+  color: var(--text-primary);
+  font-size: 16px; /* An iPhone zooms in on anything smaller. */
+}
+
+.mw-alerts__limit input[aria-invalid] { border-color: var(--danger); }
+.mw-alerts__limit input[aria-invalid] + small,
+.mw-alerts__save [role="alert"] { color: var(--danger); }
+.mw-alerts__save { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 
 /* ── Rows ──────────────────────────────────── */
 

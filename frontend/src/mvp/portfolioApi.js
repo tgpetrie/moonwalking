@@ -14,10 +14,11 @@ export class PortfolioApiError extends Error {
   }
 }
 
-async function jsonRequest(pathname) {
+async function jsonRequest(pathname, { method, body } = {}) {
   const response = await fetch(apiUrl(pathname), {
     credentials: "include",
-    headers: { Accept: "application/json" },
+    headers: { Accept: "application/json", ...(method && { "Content-Type": "application/json" }) },
+    ...(method && { method, body: JSON.stringify(body) }),
   });
   const contentType = response.headers.get("content-type") || "";
   const payload = contentType.includes("application/json") ? await response.json() : {};
@@ -46,6 +47,17 @@ export function fetchPastAlerts(days = 7) {
 export function fetchScorecardAlerts(days = 14) {
   return jsonRequest(`/api/holdings-brief/alerts?days=${days}&usual=1`);
 }
+
+// The owner's two daily limits on sharp-move phone messages (owner only).
+// A server without this address answers with the web page: that is no answer.
+async function limitsRequest(options) {
+  const payload = await jsonRequest("/api/holdings-brief/alert-limits", options);
+  if (!payload.limits) throw new PortfolioApiError("No limits in the answer");
+  return payload;
+}
+
+export const fetchAlertLimits = () => limitsRequest();
+export const saveAlertLimits = (limits) => limitsRequest({ method: "PATCH", body: limits });
 
 export async function sendHoldingsBriefTest() {
   const response = await fetch(apiUrl("/api/holdings-brief/test"), {
