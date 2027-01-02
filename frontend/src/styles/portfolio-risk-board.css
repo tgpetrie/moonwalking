@@ -13,8 +13,42 @@
 .prb-counts strong { color: #f0eaf6; font-size: 1.5rem; padding-right: 5px; font-weight: 500; }
 .prb-total { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-top: 18px; }
 .prb-total strong { color: #f2e4ca; font-size: 1.45rem; font-weight: 500; }
-/* dense: an expanded card takes a full row; later cards backfill the gap it leaves instead of stranding empty columns. */
+/* dense: a card whose chart is open takes a full row; later cards backfill the gap it leaves instead of stranding empty columns. */
 .prb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); grid-auto-flow: row dense; gap: 18px; align-items: start; }
+/* Lanes: a card sits right under the one above it in its own column, so opening it only moves the cards below.
+   The cards stay in one list, dealt left to right, so the eye, the Tab key and screen readers all follow the sort order.
+   Rows are 2px tall and a card takes as many as it needs (--prb-rows, set by RiskLevelCard).
+   The widths are where auto-fit above reaches 2, 3 and 4 columns: n x 320 + (n - 1) x 18. .prb-page has no room for a fifth. */
+.prb-lanes { container-type: inline-size; }
+@container (min-width: 658px) {
+  .prb-lanes .prb-grid { grid-auto-rows: 2px; row-gap: 0; }
+  .prb-lanes .prb-card { grid-row: span var(--prb-rows, 80); }
+  .prb-lanes .prb-card:nth-child(2n + 1) { grid-column: 1; }
+  .prb-lanes .prb-card:nth-child(2n + 2) { grid-column: 2; }
+}
+@container (min-width: 996px) {
+  .prb-lanes .prb-card:nth-child(3n + 1) { grid-column: 1; }
+  .prb-lanes .prb-card:nth-child(3n + 2) { grid-column: 2; }
+  .prb-lanes .prb-card:nth-child(3n + 3) { grid-column: 3; }
+}
+@container (min-width: 1334px) {
+  .prb-lanes .prb-card:nth-child(4n + 1) { grid-column: 1; }
+  .prb-lanes .prb-card:nth-child(4n + 2) { grid-column: 2; }
+  .prb-lanes .prb-card:nth-child(4n + 3) { grid-column: 3; }
+  .prb-lanes .prb-card:nth-child(4n + 4) { grid-column: 4; }
+}
+.prb-lanes .prb-card.prb-card--expanded { grid-column: 1 / -1; }
+/* Glide (utils/glide.js): cards move to their new places, and the clip lets an opening card unroll instead of covering the one below it.
+   Whatever takes part cannot be clicked until the glide is over, so the page itself (root) and the cards that will not move
+   (data-still) stay out of it. */
+:root { view-transition-name: none; }
+::view-transition { pointer-events: none; }
+::view-transition-group(*) { animation-duration: 220ms; animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+.prb-card { view-transition-class: prb-card; }
+.prb-card[data-still] { view-transition-name: none !important; }
+.prb-dust { view-transition-name: prb-dust; }
+::view-transition-group(.prb-card) { overflow: clip; }
+::view-transition-old(.prb-card), ::view-transition-new(.prb-card) { width: auto; height: auto; }
 .prb-card { padding: 20px; min-width: 0; border-top: 2px solid #70677e; }
 .prb-card--high { border-top-color: #e7959c; }
 .prb-card--watch { border-top-color: #dfba77; }
