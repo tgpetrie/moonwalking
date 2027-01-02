@@ -70,14 +70,37 @@ def per_day(store, kind: str) -> int | None:
     return _in_use(store, kind)
 
 
+def used(store, kind: str, since: float) -> int:
+    """Messages since then that took one of this limit.
+
+    A group message takes one when it was sent for a drop under the limit. Such a
+    drop that joined it later, by a silent edit, takes none.
+    """
+    own = store.alerts_sent_since(since, urgent=False, kind=kind)
+    if kind != "sharp_drop":
+        return own
+    start = int(since * 1000)
+    with closing(store._connect()) as db:
+        shared = db.execute(
+            """SELECT COUNT(*) FROM unified_alerts g
+            WHERE g.created_at_ms >= ? AND g.sent_at_ms >= ?
+            AND g.event_type = 'DIP_DIGEST' AND EXISTS (
+                SELECT 1 FROM unified_alerts m
+                WHERE m.created_at_ms BETWEEN g.created_at_ms AND g.sent_at_ms
+                AND m.bundled_into_alert_id = g.alert_id
+                AND m.event_type = 'SHARP_DROP' AND m.position_tier != 'LARGE')""",
+            (start - 86_400_000, start),  # the first bound only makes it quick
+        ).fetchone()[0]
+    return own + shared
+
+
 def snapshot(store, now: float) -> dict[str, Any]:
     """What the page shows: each number, whether it was saved, and its use."""
     readable = _read(store)
 
     def sent(kind):
         try:
-            since = hb.cap_since(now - 86_400)
-            return store.alerts_sent_since(since, urgent=False, kind=kind)
+            return used(store, kind, hb.cap_since(now - 86_400))
         except Exception as exc:
             feed.warn("limits count", exc)
             return None
@@ -103,6 +126,11 @@ def always_sent(event: dict[str, Any]) -> bool:
     message unless it gets much worse, and coins that fall together share one.
     """
     return event.get("kind") == "sharp_drop" and event.get("tier") == "large"
+
+
+def falls_under(event: dict[str, Any]) -> bool:
+    """A sharp drop that the owner's limit can hold back."""
+    return event.get("kind") == "sharp_drop" and not always_sent(event)
 
 
 def save(store, wanted: Any, now: float) -> None:

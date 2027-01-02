@@ -370,3 +370,115 @@ def test_another_warning_in_between_does_not_add_a_message(store, monkeypatch):
         ("BIG", "sharp_drop", "DIGEST_BUNDLED"),
     ]
     assert len(sender.sent) == 1 and len(sender.edits) == 2
+
+
+def drops_used(store, now=400):
+    return hl.snapshot(store, now)["limits"]["sharp_drop"]["sent_24h"]
+
+
+def fall(store, sender, coins, start=300):
+    """Mid-sized coins drop ten seconds apart: what came of each, in order."""
+    ticks = enumerate(coins)
+    sent = [send(store, sender, seen(s, FALL), start + 10 * i) for i, s in ticks]
+    return [[delivery for _, _, delivery in tick] for tick in sent]
+
+
+@pytest.mark.parametrize("together", [True, False])
+def test_zero_sends_no_group_message_either(store, monkeypatch, together):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = Sender()
+    hl.save(store, {"sharp_drop": 0}, 300)
+    coins = ["AAA", "BBB", "CCC", "DDD"]
+    if together:
+        send(store, sender, [e for s in coins for e in seen(s, FALL)], 300)
+    else:
+        assert fall(store, sender, coins) == [["skipped:daily_cap"]] * 4
+    assert sender.sent == sender.edits == []
+    assert drops_used(store) == 0
+    listed = [a["symbol"] for a in holding_levels.past_alerts(store, 400)]
+    assert sorted(listed) == coins
+
+
+def test_a_group_message_for_drops_takes_one_of_their_limit(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = Sender()
+    hl.save(store, {"sharp_drop": 3}, 300)
+    assert fall(store, sender, ["AAA", "BBB", "CCC", "DDD"]) == [
+        ["sent"],
+        ["sent"],
+        ["DIGEST_BUNDLED", "sent"],  # the group message, and the last one allowed
+        ["skipped:daily_cap"],
+    ]
+    assert len(sender.sent) == 3 and sender.edits == []
+    assert drops_used(store) == 3
+    assert drops_used(hb.HoldingsBriefStore(store.db_path)) == 3  # a restart too
+    assert hl.snapshot(store, 400)["limits"]["sharp_rise"]["sent_24h"] == 0
+
+
+def test_a_drop_added_to_the_group_by_an_edit_takes_none(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = Sender()
+    hl.save(store, {"sharp_drop": 4}, 300)
+    fall(store, sender, ["AAA", "BBB", "CCC", "DDD", "EEE"])
+    assert len(sender.sent) == 3 and len(sender.edits) == 2
+    assert drops_used(store) == 3
+    # That group has closed by now: one more message, and the limit is used up.
+    later = fall(store, sender, ["FFF", "GGG"], 2000)
+    assert later == [["sent"], ["skipped:daily_cap"]]
+    assert drops_used(store, 1000 + 86_400) == 1  # the group's is a day old
+
+
+def test_a_group_message_that_failed_takes_none(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = Sender()
+    fall(store, sender, ["AAA", "BBB"])
+    with monkeypatch.context() as down:
+        down.setattr(sender, "dispatch", lambda *_, **__: (False, "http500"))
+        failed = fall(store, sender, ["CCC"], 320)
+    assert failed == [["DIGEST_BUNDLED", "failed:http500"]]
+    assert drops_used(store) == 2
+    fall(store, sender, ["DDD"], 330)  # this time the group gets through
+    assert len(sender.sent) == 3 and "CCC" in sender.sent[-1]
+    assert drops_used(store) == 3
+
+
+def test_a_group_message_for_stops_takes_nothing_from_the_drops(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = Sender()
+    near = [e for s in ("AAA", "BBB", "CCC") for e in seen(s, 99.5, stop=99.0)]
+    send(store, sender, near, 300)
+    assert len(sender.sent) == 1 and drops_used(store) == 0
+    # A mid-sized drop joins it without a new message...
+    assert fall(store, sender, ["DDD"], 310) == [["DIGEST_BUNDLED", "edited"]]
+    assert "DDD" in sender.edits[-1][1] and drops_used(store) == 0
+    # ...but not once the owner wants none of them.
+    hl.save(store, {"sharp_drop": 0}, 320)
+    assert fall(store, sender, ["EEE"], 330) == [["skipped:daily_cap"]]
+    assert len(sender.sent) == len(sender.edits) == 1
+
+
+def test_with_the_limit_used_up_the_other_warnings_still_share_one(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = Sender()
+    hl.save(store, {"sharp_drop": 0}, 300)
+    near = [e for s in ("AAA", "BBB") for e in seen(s, 99.5, stop=99.0)]
+    together = [*near, *seen("MID", FALL), *seen("BIG", FALL, LARGE)]
+    assert set(send(store, sender, together, 300)) == {
+        ("AAA", "near_stop", "DIGEST_BUNDLED"),
+        ("BBB", "near_stop", "DIGEST_BUNDLED"),
+        ("MID", "sharp_drop", "skipped:daily_cap"),
+        ("BIG", "sharp_drop", "DIGEST_BUNDLED"),
+        ("PORTFOLIO", "dip_digest", "sent"),
+    }
+    assert len(sender.sent) == 1
+    assert "BIG" in sender.sent[0] and "MID" not in sender.sent[0]
+    assert drops_used(store) == 0  # a large holding's drop takes none
+
+
+def test_a_limit_never_read_starts_no_group_message(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = Sender()
+    monkeypatch.setattr(store, "_connect", broken)
+    coins = ["AAA", "BBB", "CCC"]
+    assert fall(store, sender, coins) == [["skipped:daily_cap"]] * 3
+    assert sender.sent == []

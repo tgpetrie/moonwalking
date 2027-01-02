@@ -223,6 +223,9 @@ When three or more holdings enter a downside warning (`support_broken`,
 - Further dips in the window edit that same message (an edit does not ping the
   phone) and each coin's own message is held back (`DIGEST_BUNDLED`, linked by
   `bundled_into_alert_id`; the coin's cooldown still starts).
+- A mid-sized holding's sharp drop neither opens nor joins a digest once the
+  owner's limit on sharp drops is used up. A digest sent for one takes one of
+  that limit.
 - A large holding's sharp drop sends the digest again instead, so it reaches the
   phone: once for each coin, then at most once per 30 minutes for all of them.
 - A stop hit always goes out on its own as well, immediately. If every coin in

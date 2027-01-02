@@ -626,8 +626,10 @@ def at_cap(store, urgent, now, kind=None):
 
     saved = optional(
         "cap read",
-        lambda: store.alerts_sent_since(
-            since, urgent=urgent, kind=own, without=without
+        lambda: (
+            limits.used(store, own, since)
+            if own
+            else store.alerts_sent_since(since, urgent=urgent, without=without)
         ),
     )
     used = (
@@ -700,9 +702,14 @@ def deliver(events, *, store, sender, now, market=None):
                 results.append(dict(symbol=symbol, kind=kind, delivery=delivery))
                 continue
             queue.append((event, escalation))
+        drops_full = any(limits.falls_under(e) for e, _ in queue) and at_cap(
+            store, False, now, "sharp_drop"
+        )
         held, digest_id = optional(
             "dip digest",
-            lambda: digest.route(store, [e for e, _ in queue], now, cooldown_seconds()),
+            lambda: digest.route(
+                store, [e for e, _ in queue], now, cooldown_seconds(), drops_full
+            ),
             (set(), None),
         )
         for index, (event, escalation) in enumerate(queue):

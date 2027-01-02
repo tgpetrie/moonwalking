@@ -11,6 +11,9 @@ minutes by default. Once that reaches three different coins:
 - further downside warnings in the window are folded into the digest by
   editing that same message (an edit does not ping the phone), and each
   coin's own message is held back;
+- a ``sharp_drop`` under the owner's daily limit (``holding_limits``) neither
+  opens nor joins a digest once that limit is used up, and a digest sent for
+  one takes one of the limit;
 - a large holding's ``sharp_drop`` sends the digest again instead of editing
   it, because an edit shows nothing new on the phone: once for each coin, then
   at most once per half hour for all of them together;
@@ -104,12 +107,15 @@ def _member(event, now, alone, prior=None) -> dict[str, Any]:
     )
 
 
-def route(store, events, now, quiet=1800) -> tuple[set[int], str | None]:
+def route(
+    store, events, now, quiet=1800, drops_full=False
+) -> tuple[set[int], str | None]:
     """Decide which of this tick's events fold into the digest.
 
     ``events`` are the ones that passed their cooldown and would otherwise be
-    sent. Returns the indexes to hold back and the digest id, or an empty set
-    when everything goes out on its own.
+    sent. ``drops_full`` says the owner's limit on sharp drops is used up.
+    Returns the indexes to hold back and the digest id, or an empty set when
+    everything goes out on its own.
     """
     if not enabled():
         return set(), None
@@ -117,7 +123,11 @@ def route(store, events, now, quiet=1800) -> tuple[set[int], str | None]:
     _prune(state, now)
     log = state["log"]
     dips = [
-        (i, e) for i, e in enumerate(events) if e["kind"] in DIP_KINDS and e["symbol"]
+        (i, e)
+        for i, e in enumerate(events)
+        if e["kind"] in DIP_KINDS
+        and e["symbol"]
+        and not (drops_full and limits.falls_under(e))
     ]
     if not dips:
         return set(), None
