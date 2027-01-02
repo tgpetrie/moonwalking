@@ -12,6 +12,8 @@ import "../styles/alerts-page.css";
 // true, then the last 7 days with the price when each fired and an hour later.
 
 const REFRESH_MS = 30_000;
+// Prices usually arrive with the alerts. Past this, the alerts show without them.
+const PRICES_WAIT_MS = 3_000;
 const LINES_AT_ONCE = 40;
 const CHOICE_KEY = "mw_alerts_choice";
 
@@ -190,18 +192,21 @@ export default function AlertsPage() {
 
   const load = useCallback(async () => {
     const asked = Date.now();
-    const [past, live] = await Promise.allSettled([fetchPastAlerts(), fetchHoldingsBrief()]);
+    // Each answer counts by itself: prices that never come must not hold up the alerts.
+    const prices = fetchHoldingsBrief().then((brief) => setState((kept) => (
+      asked < kept.briefAt ? kept : aged({ ...kept, brief, briefAt: asked }, Date.now())
+    )), () => { /* The old prices stay, and grow old. */ });
+    const past = await fetchPastAlerts().then(
+      (answer) => ({ alerts: answer.alerts || [], ahead: answer.server_now ? answer.server_now - Date.now() / 1000 : 0 }),
+      (error) => ({ error }),
+    );
+    if (!past.error) await Promise.race([prices, new Promise((done) => { window.setTimeout(done, PRICES_WAIT_MS); })]);
     setState((kept) => {
       if (asked < kept.asked) return kept;
-      const failed = past.status === "rejected";
-      if (failed && [401, 403].includes(past.reason?.status)) return { ...LOADING, status: "locked" };
+      if ([401, 403].includes(past.error?.status)) return { ...LOADING, status: "locked" };
       // A failed refresh keeps the lines already on screen.
-      if (failed && kept.status !== "ready") return { ...LOADING, status: "failed" };
-      return aged({
-        ...kept, status: "ready", asked,
-        ...(!failed && { alerts: past.value.alerts || [], ahead: past.value.server_now ? past.value.server_now - Date.now() / 1000 : 0 }),
-        ...(live.status === "fulfilled" && { brief: live.value, briefAt: asked }),
-      }, Date.now());
+      if (past.error) return kept.status === "ready" ? aged({ ...kept, asked }, Date.now()) : { ...LOADING, status: "failed" };
+      return aged({ ...kept, status: "ready", asked, ...past }, Date.now());
     });
   }, []);
 

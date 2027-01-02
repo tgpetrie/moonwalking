@@ -366,11 +366,71 @@ describe("refreshing", () => {
     expect(screen.queryByText(/Now \$/)).toBeNull();
   });
 
-  it("lets prices grow old while a request hangs", async () => {
+  it("shows the alerts without prices that do not come, and adds them when they do", async () => {
+    serve(ALERTS, COINS);
+    let answer;
+    fetchHoldingsBrief.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    render(<AlertsPage />);
+    // Prices are seldom far behind, so the page does not say it can't tell at once.
+    await pass(2_900);
+    expect(screen.getByRole("status").textContent).toBe("Loading alerts…");
+    await pass(200);
+    expect(top().textContent).toContain("Can't tell right now");
+    expect(rows()).toEqual(expect.arrayContaining(["BIG", "MID", "FAST"]));
+    expect(screen.queryByText(/Now \$/)).toBeNull();
+
+    await act(async () => { answer({ status: "ok", snapshot: { entries: COINS } }); });
+    expect(top().textContent).toContain("BIG");
+    expect(row("MID").textContent).toContain("Now $85.00");
+  });
+
+  it("goes on showing new alerts while the prices hang", async () => {
     serve(ALERTS, COINS);
     render(<AlertsPage />);
     await pass(0);
+    serve([line("NEW", "near_stop", { ts: NOON + 20 }), ...ALERTS], COINS);
     fetchHoldingsBrief.mockReturnValue(new Promise(() => {}));
+    await pass(33_000);
+    expect(rows()).toContain("NEW");
+    expect(row("MID").textContent).toContain("Now $85.00"); // Half a minute old is still fine.
+  });
+
+  it("goes on showing new prices while the alerts can't be loaded", async () => {
+    serve(ALERTS, COINS);
+    render(<AlertsPage />);
+    await pass(0);
+    serve(ALERTS, COINS.map((held) => (held.symbol === "MID" ? { ...held, price: 60 } : held)));
+    fetchPastAlerts.mockRejectedValue(new Error("down"));
+    await pass(90_000);
+    expect(row("MID").textContent).toContain("Now $60.00");
+  });
+
+  it("does not go back to older prices or alerts that arrive late", async () => {
+    serve(ALERTS, COINS);
+    render(<AlertsPage />);
+    await pass(0);
+    const late = {};
+    fetchPastAlerts.mockReturnValueOnce(new Promise((resolve) => { late.alerts = resolve; }));
+    fetchHoldingsBrief.mockReturnValueOnce(new Promise((resolve) => { late.prices = resolve; }));
+    await pass(30_000);
+    serve([line("NEW", "near_stop", { ts: NOON + 40 }), ...ALERTS], COINS.map((held) => (held.symbol === "MID" ? { ...held, price: 60 } : held)));
+    await pass(30_000);
+    await act(async () => {
+      late.prices({ status: "ok", snapshot: { entries: COINS } });
+      late.alerts({ alerts: ALERTS, server_now: NOON });
+    });
+    expect(row("MID").textContent).toContain("Now $60.00");
+    expect(rows()).toContain("NEW");
+  });
+
+  it.each([
+    ["the prices hang", [fetchHoldingsBrief]],
+    ["both requests hang", [fetchHoldingsBrief, fetchPastAlerts]],
+  ])("lets prices grow old while %s", async (_, hanging) => {
+    serve(ALERTS, COINS);
+    render(<AlertsPage />);
+    await pass(0);
+    hanging.forEach((request) => request.mockReturnValue(new Promise(() => {})));
     await pass(90_000);
     expect(top().textContent).toContain("Can't tell right now");
   });
