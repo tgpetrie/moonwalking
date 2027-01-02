@@ -113,6 +113,14 @@ def _coin(row: Any) -> dict[str, Any] | None:
     }
 
 
+def _reports_volume(row: Any) -> bool:
+    """Whether Coinbase said what this pair traded. Zero is an answer."""
+    return isinstance(row, dict) and any(
+        _number(row.get(field)) is not None
+        for field in ("approximate_quote_24h_volume", "volume_24h")
+    )
+
+
 def tradable_coins(products: Iterable[Any], floor: float) -> dict[str, dict[str, Any]]:
     """One entry per coin. A pair over the volume floor wins, then ``-USD``.
 
@@ -148,7 +156,9 @@ class DollarVolumes:
         self._volumes: dict[str, float] = {}
 
     def remember(self, products: Iterable[Any], now: float) -> None:
-        coins = tradable_coins(products, min_volume_usd())
+        # A pair without a volume stays unknown here. The scan reads it as zero.
+        reported = [row for row in products if _reports_volume(row)]
+        coins = tradable_coins(reported, min_volume_usd())
         if not coins:  # an empty answer says nothing about any coin
             return
         with self._lock:

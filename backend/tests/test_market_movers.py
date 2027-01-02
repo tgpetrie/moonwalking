@@ -422,6 +422,25 @@ def test_the_last_list_says_how_much_each_coin_trades():
     assert volumes.age(NOW + 60) == 60
 
 
+@pytest.mark.parametrize("floor", ["0", "200000"])
+def test_a_coin_without_a_reported_volume_stays_unknown(monkeypatch, floor):
+    """Unknown may never notify, so it must not turn into a zero that meets a zero floor."""
+    monkeypatch.setenv("MW_MOVER_MIN_VOLUME_USD", floor)
+    silent = {"approximate_quote_24h_volume": None}
+    volumes = mm.DollarVolumes()
+    volumes.remember(
+        [
+            product("AAA-USD", **silent),
+            product("BBB-USD", volume=0),
+            product("CCC-USD", price=2.0, **silent, volume_24h="500000"),
+            product("DDD-USD", **silent),
+            product("DDD-USDC", volume=7_000),
+        ],
+        NOW,
+    )
+    assert volumes.by_symbol(NOW) == {"BBB": 0, "CCC": 1_000_000, "DDD": 7_000}
+
+
 def test_a_coins_volume_is_unknown_without_a_recent_list():
     volumes = mm.DollarVolumes()
     assert volumes.age(NOW) is None

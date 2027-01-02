@@ -74,6 +74,18 @@ describe('getMarketPressure availability', () => {
     });
   });
 
+  it.each([
+    [{ index: 1, score01: 0.0061 }, 1],
+    [{ index: 0, score01: 0 }, 0],
+    [{ heat: 0.6 }, 0.6],
+    [{ score01: 0.25 }, 25],
+    [{ score01: 1 }, 100],
+  ])('reads %o as %d out of 100', (fields, index) => {
+    const pressure = getMarketPressure({ market_pressure: { ...fields, symbol_count: 12 } });
+    expect(pressure.index).toBe(index);
+    expect(pressure.heat).toBe(index);
+  });
+
   it('preserves present supportive breadth and canonical pressure values', () => {
     const pressure = getMarketPressure({
       market_pressure: {

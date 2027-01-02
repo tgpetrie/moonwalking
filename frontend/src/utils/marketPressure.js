@@ -13,11 +13,10 @@ const toRatio01 = (value) => {
   return clamp(n, 0, 1);
 };
 
+// index and heat run from 0 to 100, so a 1 is one point, not the whole scale.
 const toPercent100 = (value) => {
   const n = toFinite(value);
-  if (n === null) return null;
-  if (n >= 0 && n <= 1) return clamp(n * 100, 0, 100);
-  return clamp(n, 0, 100);
+  return n === null ? null : clamp(n, 0, 100);
 };
 
 const deriveLabelFromIndex = (index) => {
@@ -104,10 +103,10 @@ export function getMarketPressure(input) {
 
   const indexFromCanonical = toPercent100(raw.index);
   const indexFromHeat = toPercent100(raw.heat);
-  const indexFromScore = toPercent100(raw.score01);
+  const score01Raw = toRatio01(raw.score01);
+  const indexFromScore = score01Raw === null ? null : score01Raw * 100;
   const index = indexFromCanonical ?? indexFromHeat ?? indexFromScore;
 
-  const score01Raw = toRatio01(raw.score01);
   const score01 = score01Raw ?? (index !== null ? clamp(index / 100, 0, 1) : null);
 
   const label = typeof raw.label === "string" && raw.label.trim()

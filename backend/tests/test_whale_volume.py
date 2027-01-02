@@ -5,6 +5,7 @@ import math
 import pytest
 
 import alerts_engine
+from interpretation_engine import add_interpretation
 
 USUAL = 10_000.0
 # Log volumes 0.25 either side of the usual minute, so the MAD is 0.25 too.
@@ -96,6 +97,29 @@ def test_a_cluster_is_judged_by_the_hour_before_it(z, count):
     if found:
         assert found[0]["evidence"]["cluster_z"] == pytest.approx(z, abs=0.01)
         assert found[0]["evidence"]["z_vol"] < 1
+
+
+@pytest.mark.parametrize(
+    "minutes, window, flow, read",
+    [
+        # Any one of these three minutes alone is nothing special.
+        (
+            [2.9, 2.9, 2.5],
+            "3m",
+            "vol 2.8x median over 3 traded minutes (2.8\u03c3)",
+            "2.8\u03c3 over 3 traded minutes",
+        ),
+        ([0.0, 0.0, 3.1], "1m", "vol 3.2x median (3.1\u03c3)", "3.1\u03c3"),
+    ],
+)
+def test_an_alert_quotes_the_minutes_that_earned_it(minutes, window, flow, read):
+    (alert,) = whales(CALM + [volume_at(z) for z in minutes])
+    assert alert["window"] == alert["evidence"]["window"] == window
+    assert alert["message"] == f"AAA-USD +1.00% in 1m, {flow}"
+    assert (
+        f"volume surge ({read})"
+        in add_interpretation(alert)["interpretation"]["summary"]
+    )
 
 
 @pytest.mark.parametrize(

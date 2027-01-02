@@ -11,7 +11,10 @@ import json
 from math import isfinite
 from typing import Any
 
-from alert_events import shown_only
+try:
+    from alert_events import shown_only
+except ImportError:  # package-style imports from the repo root
+    from backend.alert_events import shown_only
 
 LIVE_RANKING_MODEL_VERSION = "live-strength-v1"
 LIVE_RANKING_SNAPSHOT_VERSION = "live-strength-v1-snapshot-v3"

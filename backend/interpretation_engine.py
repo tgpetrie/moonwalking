@@ -250,6 +250,9 @@ def _interpret_whale(direction: str, ev: dict) -> dict:
     else:
         accum = "accumulation" if direction == "up" else "distribution"
         z_text = f"{z_vol:.1f}σ" if z_vol is not None else "elevated"
+        if cluster_z is not None and ev.get("window") == "3m":
+            # Three minutes earned this one; the newest alone can look ordinary.
+            z_text = f"{cluster_z:.1f}σ over 3 traded minutes"
         summary = (
             f"Unusual volume surge ({z_text}) consistent with large-order {accum}."
         )

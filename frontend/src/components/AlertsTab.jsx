@@ -445,8 +445,9 @@ const pickWatchPrice = (a, latestBySymbol = {}) => {
 
 const moodFromHeat = (heat) => {
   if (!Number.isFinite(heat)) return { mood: "Unavailable", tone: "neutral", detail: "Market pressure has not been measured yet." };
-  if (heat >= 67) return { mood: "Bullish", tone: "bull", detail: "Buy pressure is leading right now." };
-  if (heat <= 33) return { mood: "Bearish", tone: "bear", detail: "Sell pressure is leading right now." };
+  // Neutral is 41 to 60, as on the front page and in the server's own label.
+  if (heat > 60) return { mood: "Bullish", tone: "bull", detail: "Buy pressure is leading right now." };
+  if (heat <= 40) return { mood: "Bearish", tone: "bear", detail: "Sell pressure is leading right now." };
   return { mood: "Neutral", tone: "neutral", detail: "Pressure is balanced. Signals may chop." };
 };
 

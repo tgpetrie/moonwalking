@@ -53,7 +53,10 @@ from enum import Enum
 from statistics import median
 from typing import Any
 
-from move_lines import move_threshold
+try:
+    from move_lines import move_threshold
+except ImportError:  # package-style imports from the repo root
+    from backend.move_lines import move_threshold
 
 logger = logging.getLogger(__name__)
 
@@ -595,12 +598,14 @@ def compute_market_pressure(
 
     # Direction (-1 all falling, +1 all rising): every coin votes, and a move of
     # pressure_full_vote_pct or more is one full vote. A quiet drift of a few
-    # hundredths of a percent therefore stays close to zero.
+    # hundredths of a percent therefore stays close to zero. A coin without a 3m
+    # return yet votes with its 1m return, so after a restart the few coins that
+    # have one already do not speak for all.
     full_vote_pct = max(1e-9, float(t.get("pressure_full_vote_pct", 0.25) or 0.25))
+    votes = {**returns_1m, **returns_3m}
     direction = (
-        sum(_clamp(v / full_vote_pct, -1.0, 1.0) for v in breadth_source.values())
-        / float(source_n)
-        if source_n
+        sum(_clamp(v / full_vote_pct, -1.0, 1.0) for v in votes.values()) / len(votes)
+        if votes
         else 0.0
     )
     # Strength (0.5..1) says how loudly to read that direction. Volume, impulses
@@ -899,8 +904,8 @@ def _detect_impulse_alerts(
 ) -> list[dict]:
     """Detect MOONSHOT / CRATER / BREAKOUT / DUMP from price returns.
 
-    Per symbol, picks the single strongest impulse window (max abs among 1m/3m)
-    to avoid duplicate alerts for the same move.
+    One window speaks for a symbol, to avoid duplicate alerts for the same move:
+    the one that reaches the higher level, and if both do, the larger move.
     """
     alerts: list[dict] = []
     t = thresholds
@@ -910,11 +915,7 @@ def _detect_impulse_alerts(
         if price is None:
             continue
 
-        # Pick the single strongest window per symbol
-        best_window = None
-        best_change = None
-        best_mag = 0.0
-
+        best = None
         for window, pct_key in [("1m", "pct_1m"), ("3m", "pct_3m")]:
             change = data.get(pct_key)
             if change is None:
@@ -924,24 +925,26 @@ def _detect_impulse_alerts(
             break_line = _move_line(
                 data, t.get(f"breakout_{window}_pct", t["breakout_1m_pct"]), window, t
             )
-            if mag >= break_line and mag > best_mag:
-                best_window = window
-                best_change = change
-                best_mag = mag
+            if mag < break_line:
+                continue
+            moon_line = _move_line(
+                data,
+                t.get(f"moonshot_{window}_pct", t["moonshot_1m_pct"]),
+                window,
+                t,
+                strong=True,
+            )
+            level = (mag >= moon_line, mag)
+            if best is None or level > best[0]:
+                best = (level, window, change)
 
-        if best_window is None:
+        if best is None:
             continue
 
+        (is_moon, best_mag), best_window, best_change = best
         direction = "up" if best_change >= 0 else "down"
-        moon_line = _move_line(
-            data,
-            t.get(f"moonshot_{best_window}_pct", t["moonshot_1m_pct"]),
-            best_window,
-            t,
-            strong=True,
-        )
 
-        if best_mag >= moon_line:
+        if is_moon:
             atype = AlertType.MOONSHOT if direction == "up" else AlertType.CRATER
             sev = AlertSeverity.CRITICAL
         else:
@@ -1081,7 +1084,11 @@ def _detect_whale_alerts(
             ]
 
             def baseline_before(newest: int):
-                """The hour of candles before the newest ones, which are on trial."""
+                """The 60 candles before the newest ones, which are on trial.
+
+                Coinbase sends none for a minute without trades, so for a quiet
+                coin they reach back further than an hour.
+                """
                 return _volume_baseline(minute_vols[-60 - newest : -newest])
 
             baseline = baseline_before(1)
@@ -1098,18 +1105,21 @@ def _detect_whale_alerts(
 
                 # 3-candle cluster
                 cluster_vol = sum(minute_vols[-3:])
-                cluster_z = _volume_z(cluster_vol / 3, baseline_before(3))
+                cluster_baseline = baseline_before(3)
+                cluster_z = _volume_z(cluster_vol / 3, cluster_baseline)
 
                 # WHALE MOVE: z >= 3.0 + price impact
-                if (
+                one_minute = (
                     z_vol >= t["whale_z_score"]
                     and abs(candle_pct) >= t["whale_candle_pct"]
                     and latest_vol >= t["whale_min_quote_1m_usd"]
-                ) or (
+                )
+                three_minutes = (
                     cluster_z >= t["whale_cluster_z"]
                     and abs(candle_pct) >= 0.4
                     and cluster_vol >= t["whale_min_quote_cluster_usd"]
-                ):
+                )
+                if one_minute or three_minutes:
                     direction = "up" if candle_pct > 0 else "down"
                     whale_score = z_vol * abs(candle_pct)
                     sev = (
@@ -1117,6 +1127,17 @@ def _detect_whale_alerts(
                         if z_vol >= 5.0 or whale_score >= 8
                         else AlertSeverity.HIGH
                     )
+                    # The alert quotes the minutes that earned it. When only the
+                    # three together did, the newest alone can look ordinary. They
+                    # are the last three with trades, so they can span longer.
+                    window = "1m" if one_minute else "3m"
+                    flow = f"vol {vol_ratio:.1f}x median ({z_vol:.1f}\u03c3)"
+                    if not one_minute:
+                        times = cluster_vol / 3 / math.exp(cluster_baseline[0])
+                        flow = (
+                            f"vol {times:.1f}x median over 3 traded minutes"
+                            f" ({cluster_z:.1f}\u03c3)"
+                        )
                     key = f"whale_move::{sym}"
                     if state.check_cooldown(
                         key,
@@ -1130,10 +1151,10 @@ def _detect_whale_alerts(
                             alert_type=AlertType.WHALE_MOVE,
                             severity=sev,
                             title=f"WHALE: {sym} flow spike",
-                            message=f"{sym} {candle_pct:+.2f}% in 1m, vol {vol_ratio:.1f}x median ({z_vol:.1f}\u03c3)",
+                            message=f"{sym} {candle_pct:+.2f}% in 1m, {flow}",
                             direction=direction,
                             evidence={
-                                "window": "1m",
+                                "window": window,
                                 # Contract fields (always numeric-or-None)
                                 "volume_change_1h_pct": _to_float_or_none(vol1h_pct),
                                 "vol1h_now": _to_float_or_none(vol1h_now),

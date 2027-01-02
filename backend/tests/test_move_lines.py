@@ -85,6 +85,30 @@ def test_a_coin_that_always_jumps_needs_a_bigger_jump(pct_1m, pct_3m, expected):
     assert {"breakout", "moonshot"} & set(fired(row(pct_1m, pct_3m, JUMPY))) == expected
 
 
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize(
+    "pct_1m, pct_3m, kind, window",
+    [
+        (1.5, 2.2, "moonshot", "1m"),  # only the minute is extreme
+        (0.7, 2.7, "moonshot", "3m"),  # only the three minutes are
+        (1.5, 2.7, "moonshot", "3m"),  # both are, so the larger move speaks
+        (0.7, 2.2, "breakout", "3m"),  # neither is
+        (0.7, 0.9, "breakout", "1m"),  # 0.9 in three minutes crosses no line
+    ],
+)
+def test_the_window_that_reaches_the_higher_level_speaks(
+    pct_1m, pct_3m, kind, window, sign
+):
+    alerts = fired(row(sign * pct_1m, sign * pct_3m))
+    if sign < 0:
+        kind = {"moonshot": "crater", "breakout": "dump"}[kind]
+    assert {"moonshot", "breakout", "crater", "dump"} & set(alerts) == {kind}
+    change = sign * (pct_1m if window == "1m" else pct_3m)
+    assert alerts[kind]["window"] == window
+    assert alerts[kind]["evidence"]["pct"] == change
+    assert alerts[kind]["message"] == f"{COIN} moved {change:+.2f}% in {window}"
+
+
 @pytest.mark.parametrize("unknown", [None, 0, "", float("nan")])
 def test_a_coin_nobody_measured_gets_the_stricter_line(unknown):
     facts = {**ORDINARY, "volatility_before_pct_hour": unknown}

@@ -87,6 +87,16 @@ describe("AlertsTab priority semantics", () => {
     expect(screen.queryByText(/hot right now/i)).not.toBeInTheDocument();
   });
 
+  it.each([[61, "Bullish"], [60, "Neutral"], [41, "Neutral"], [40, "Bearish"]])(
+    "calls a market pressure of %i %s, by the front page's limits", (index, mood) => {
+      const { alertsMeta } = dashboardData;
+      dashboardData.alertsMeta = { ...alertsMeta, market_pressure: { index } };
+      const { container } = render(<AlertsTab />);
+      dashboardData.alertsMeta = alertsMeta;
+      expect(container.querySelector(".bh-pressure-micro-mood")).toHaveTextContent(mood);
+    },
+  );
+
   it("keeps priority state stable while display filters change visible rows", () => {
     const { container } = render(<AlertsTab />);
     const baseline = prioritySnapshot();

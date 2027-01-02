@@ -128,7 +128,7 @@ function BoardRowLegend() {
       <div className="bh-board-help__popover" role="note">
         <div className="bh-board-help__title">How to read the row symbols</div>
         <div className="bh-board-help__note bh-board-help__note--lead">
-          These are v0.2 heuristic rules aligned with the running alert engine, not yet statistically calibrated. Each row can show one current cue, one recent-memory cue from the last few minutes, and one persistence marker.
+          These are v0.3 heuristic rules, not yet statistically calibrated. The moves named here are the lowest lines. The words on a row use them as they are; an alert asks more of a jumpy or thin coin. Each row can show one current cue, one recent-memory cue from the last few minutes, and one persistence marker.
         </div>
 
         <section className="bh-board-help__section" aria-label="Cue symbols">

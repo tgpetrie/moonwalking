@@ -77,6 +77,25 @@ def test_no_data_stays_neutral():
     assert (pressure.index, pressure.label) == (50, "Neutral")
 
 
+def test_a_coin_votes_with_its_three_minutes_before_its_last_one():
+    tape = _tape([1.0] * 100)
+    for coin in tape.values():
+        coin["pct_1m"] = -1.0
+    pressure = compute_market_pressure(tape, {}, state=AlertEngineState())
+    assert pressure.bias == "up"
+
+
+@pytest.mark.parametrize("way", [1, -1])
+def test_the_first_coins_with_a_three_minute_move_do_not_speak_for_all(way):
+    """After a restart most coins know only their last minute for a while."""
+    tape = _tape([way * 1.0] * 100)
+    for coin in tape.values():
+        coin["pct_3m"] = None
+    tape["C0-USD"]["pct_3m"] = -way * 5.0
+    pressure = compute_market_pressure(tape, _volume(1), state=AlertEngineState())
+    assert pressure.bias == ("up" if way > 0 else "down")
+
+
 @pytest.mark.parametrize("seed", range(5))
 def test_volume_only_pushes_a_reading_further_out(seed):
     rng = random.Random(seed)
