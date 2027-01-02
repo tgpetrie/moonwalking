@@ -441,3 +441,70 @@ def test_a_small_holdings_far_stop_is_shown_at_the_loss_limit(api, monkeypatch):
     assert rows["BIG"]["stop_trigger"] == 43
     # What is saved, and what the watcher reads, does not change.
     assert [e["stop_trigger"] for e in api.store.latest()["entries"]] == [43, 43]
+
+
+LIMITS = "/api/holdings-brief/alert-limits"
+
+
+def _phone_limits(api):
+    payload = api.get(LIMITS).get_json()
+    return {k: (v["per_day"], v["saved"]) for k, v in payload["limits"].items()}
+
+
+def test_phone_limits_are_the_owners_only(api, monkeypatch):
+    wanted = {"sharp_rise": 9}
+    assert api.get(LIMITS).status_code == 401
+    assert api.patch(LIMITS, json=wanted).status_code == 401
+    _sign_in(monkeypatch, owner=False)
+    assert api.get(LIMITS).status_code == 403
+    assert api.patch(LIMITS, json=wanted).status_code == 403
+    _sign_in(monkeypatch, owner=True)
+    assert _phone_limits(api) == {"sharp_rise": (3, False), "sharp_drop": (8, False)}
+
+
+def test_a_saved_phone_limit_is_shown_back(api, monkeypatch):
+    _sign_in(monkeypatch, owner=True)
+    answer = api.patch(LIMITS, json={"sharp_rise": 5, "sharp_drop": 0})
+    assert answer.status_code == 200
+    assert answer.headers["Cache-Control"] == "private, no-store"
+    assert answer.get_json() == {
+        "limits": {
+            "sharp_rise": {"per_day": 5, "saved": True, "sent_24h": 0},
+            "sharp_drop": {"per_day": 0, "saved": True, "sent_24h": 0},
+        },
+        "most": 200,
+        "unreadable": False,
+    }
+    assert api.get(LIMITS).get_json() == answer.get_json()
+
+
+@pytest.mark.parametrize(
+    "sent, words",
+    [
+        ({"json": {"sharp_rise": 2.5}}, "Sharp rises: use a whole number"),
+        ({"json": {"sharp_rise": 2, "sharp_drop": 201}}, "Sharp drops: use a whole"),
+        ({"json": {"stop_hit": 1}}, "Only sharp rises and sharp drops"),
+        ({"json": {}}, "Send a number"),
+        ({"data": "{broken", "content_type": "application/json"}, "Send a number"),
+        # A form on another site can send only text like this, never JSON.
+        ({"data": '{"sharp_rise": 2}', "content_type": "text/plain"}, "Send a number"),
+    ],
+)
+def test_a_bad_phone_limit_is_refused_in_plain_words(api, monkeypatch, sent, words):
+    _sign_in(monkeypatch, owner=True)
+    answer = api.patch(LIMITS, **sent)
+    assert answer.status_code == 400 and words in answer.get_json()["error"]
+    assert _phone_limits(api) == {"sharp_rise": (3, False), "sharp_drop": (8, False)}
+
+
+def test_a_phone_limit_that_cannot_be_saved_says_so(api, monkeypatch):
+    _sign_in(monkeypatch, owner=True)
+    assert api.patch(LIMITS, json={"sharp_rise": 5}).status_code == 200
+    with monkeypatch.context() as patch:
+        patch.setattr(api.store, "_connect", Mock(side_effect=OSError("full disk")))
+        answer = api.patch(LIMITS, json={"sharp_rise": 6})
+        assert answer.status_code == 503
+        assert "could not be saved" in answer.get_json()["error"]
+        kept = api.get(LIMITS).get_json()
+        assert kept["unreadable"] and kept["limits"]["sharp_rise"]["per_day"] == 5
+    assert _phone_limits(api)["sharp_rise"] == (5, True)

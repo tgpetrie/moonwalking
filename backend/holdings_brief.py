@@ -625,6 +625,7 @@ class HoldingsBriefStore:
         self.delivery_lock = threading.RLock()
         self.pending_alerts = deque()
         self.recent_dispatches = deque()
+        self.saved_limits = None  # holding_limits: None until they were read once
 
     def _connect(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)

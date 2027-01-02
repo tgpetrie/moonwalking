@@ -59,6 +59,7 @@ import holding_feed as feed
 import holding_proximity as proximity
 import holding_breach as breach
 import holding_digest as digest
+import holding_limits as limits
 import holding_alert_context as alert_context
 import context_enrichment as context
 from contextlib import closing
@@ -115,15 +116,8 @@ def max_minor_per_day() -> int:
 
 
 # Each sharp move has a daily limit of its own: sharing one with the other minor
-# messages, they nearly always came after it was used up.
-MOVE_LIMITS = {
-    "sharp_rise": "MW_WATCH_MAX_RISE_PER_DAY",
-    "sharp_drop": "MW_WATCH_MAX_DROP_PER_DAY",
-}
-
-
-def max_move_per_day(kind: str) -> int:
-    return hb.env_int(MOVE_LIMITS[kind], 8, 0, 200)
+# messages, they nearly always came after it was used up. The owner sets them.
+MOVE_LIMITS = limits.SETTINGS
 
 
 def max_urgent_per_hour() -> int:
@@ -644,7 +638,8 @@ def at_cap(store, urgent, now, kind=None):
     if urgent:
         used += optional("external cap", lambda: context.external_urgent(store, now), 0)
         return used >= max_urgent_per_hour()
-    return used >= (max_move_per_day(own) if own else max_minor_per_day())
+    most = limits.per_day(store, own) if own else max_minor_per_day()
+    return most is None or used >= most
 
 
 def deliver(events, *, store, sender, now, market=None):
