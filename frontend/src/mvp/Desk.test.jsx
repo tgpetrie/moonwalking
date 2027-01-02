@@ -31,6 +31,12 @@ describe("Telemetry", () => {
 
   const strip = () => screen.getByLabelText("Market telemetry");
 
+  it("calls a coin at the top of the live ranking extended, unproven", () => {
+    render(<Telemetry market={{ latest_by_symbol: { BTC: { live_label: "Leading" }, ETH: { live_label: "Strong" } } }} />);
+    expect(strip()).toHaveTextContent("BTC Extended, unproven");
+    expect(strip()).toHaveTextContent("ETH Strong");
+  });
+
   it("never calls live prices stale because the balances are old", () => {
     const { rerender } = render(<Telemetry snapshot={{ status: "live", cache: "background", age_seconds: 660 }}
       brief={{ freshness: { stale: false, price_feed_stale: false, price_feed_age_seconds: 4 } }} />);

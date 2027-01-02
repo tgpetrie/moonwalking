@@ -354,11 +354,14 @@ def derive_event_read(
         summary = "The available evidence is pointing in different directions."
     elif state == "Moonwalking":
         if confidence >= 85 and effective_family_count >= 2:
+            # Graded signals are grouped by this name, so it stays as it is.
+            # People are shown "Extended, unproven" (signalWords.js).
             label = "CONTINUATION FAVORED"
-            tone = "favorable"
-            condition = "while the move keeps independent confirmation"
+            tone = "neutral"
+            condition = None
             summary = (
-                "The move is unusually strong and more than one signal source agrees."
+                "The price has already made a big move. "
+                "Nothing yet shows it will keep going."
             )
         else:
             label = "STRONG · STILL UNPROVEN"
@@ -367,10 +370,13 @@ def derive_event_read(
             summary = "The price move is strong, but confirmation is still limited."
     elif state == "Breakout":
         if confidence >= 78 and effective_family_count >= 2:
-            label = "CONTINUATION FAVORED"
-            tone = "favorable"
-            condition = "while the breakout remains confirmed"
-            summary = "Price momentum and independent activity are confirming the move."
+            label = "CONTINUATION FAVORED"  # shown as "Extended, unproven" too
+            tone = "neutral"
+            condition = None
+            summary = (
+                "The price has already broken out. "
+                "Nothing yet shows it will keep going."
+            )
         else:
             label = "EARLY — WATCH FOR CONFIRMATION"
             tone = "watch"
@@ -463,11 +469,11 @@ def derive_event_read(
 # because it often wasn't.
 _PLAIN_READS = {
     "Moonwalking": {
-        "CONTINUATION FAVORED": "Very strong rise, several signs agree",
+        "CONTINUATION FAVORED": "Very strong rise, extended and unproven",
         "STRONG · STILL UNPROVEN": "Very strong rise, little to back it up yet",
     },
     "Breakout": {
-        "CONTINUATION FAVORED": "Start of a rise, several signs agree",
+        "CONTINUATION FAVORED": "Start of a rise, extended and unproven",
         "EARLY — WATCH FOR CONFIRMATION": "Start of a rise, little to back it up yet",
     },
     "Building": {
@@ -478,7 +484,7 @@ _PLAIN_READS = {
     },
     "Reversal Risk": {
         "DOWNSIDE PRESSURE BUILDING": "Selling getting stronger",
-        "BREAKDOWN CONFIRMED": "Strong selling, several signs agree",
+        "BREAKDOWN CONFIRMED": "Strong selling",
         "REVERSAL RISK RISING": "The move may be turning around",
     },
 }

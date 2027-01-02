@@ -48,9 +48,11 @@ The canonical `/api/alerts` response retains `active` and `recent` for compatibi
 
 ## The Read
 
-Every grouped Signal includes a `the_read` object that compresses the evidence into a conditional, plain-language market interpretation. It contains a label, condition, summary, tone, confirmations, and historical-result status. It never emits buy/sell instructions, never invents an invalidation price, and reports comparable-event history as `collecting` until a measured sample is actually attached.
+Every grouped Signal includes a `the_read` object that compresses the evidence into a conditional, plain-language market interpretation. It contains a label, condition (empty when there is nothing to wait for), summary, tone, confirmations, and historical-result status. It never emits buy/sell instructions, never invents an invalidation price, and reports comparable-event history as `collecting` until a measured sample is actually attached.
 
 Examples include `EARLY — WATCH FOR CONFIRMATION`, `CONTINUATION FAVORED`, `MIXED — NO CLEAR EDGE`, `REVERSAL RISK RISING`, and `BREAKDOWN CONFIRMED`.
+
+These are stored names. Graded outcomes are grouped by state, direction and label, so a stored name never changes: a new one would split the track record in two. A name that says too much is given other words where people read it, in `frontend/src/utils/signalWords.js` and in `_PLAIN_READS`. `CONTINUATION FAVORED` is shown as "Extended, unproven", and so is the live ranking's top label, `Leading`.
 
 ### Context tags
 

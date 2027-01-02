@@ -259,6 +259,14 @@ describe("SignalRow – the_read demotion", () => {
     expect(screen.getByText("THE READ")).toBeInTheDocument();
   });
 
+  it("shows the strongest read as extended, unproven, without a condition to wait for", () => {
+    const the_read = { label: "CONTINUATION FAVORED", condition: null, summary: "The price has already broken out." };
+    const { container } = render(<SignalRow a={{ ...base, the_read }} nowMs={NOW_MS} />);
+    expect(screen.getByText("Extended, unproven")).toBeInTheDocument();
+    expect(screen.queryByText(/continuation favored/i)).not.toBeInTheDocument();
+    expect(container.querySelector(".bh-event-read__condition")).toBeNull();
+  });
+
   it("the_read renders at top level when support_level is none", () => {
     const a = {
       ...base,

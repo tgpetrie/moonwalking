@@ -217,7 +217,7 @@ def test_signals_that_read_alike_share_a_line_and_others_do_not(store):
     add(store, T0 + 2 * MINUTE, SELLING_DOWN)
 
     assert [(line["words"], line["count"]) for line in recent(store)] == [
-        ("Strong selling, several signs agree", 1),
+        ("Strong selling", 1),
         ("Heavy trading, price barely moving", 2),
     ]
 
@@ -335,16 +335,17 @@ def test_every_label_a_signal_can_carry_has_plain_words():
         )["label"]
         words = plain_read(state, direction, label)
         assert words.lower() != label.lower(), f"{state} / {label} has no words yet"
+        assert "agree" not in words and "confirm" not in words
         said.add(words)
 
     assert len(said) > 10
 
 
 def test_a_breakout_or_moonshot_that_pointed_down_is_called_a_fall():
-    assert plain_read(*BREAKOUT_UP) == "Start of a rise, several signs agree"
+    assert plain_read(*BREAKOUT_UP) == "Start of a rise, extended and unproven"
     assert (
         plain_read("Breakout", "down", "CONTINUATION FAVORED")
-        == "Start of a fall, several signs agree"
+        == "Start of a fall, extended and unproven"
     )
     assert (
         plain_read("Moonwalking", "down", "STRONG · STILL UNPROVEN")

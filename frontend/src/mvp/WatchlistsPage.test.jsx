@@ -7,7 +7,7 @@ import { CoinDetailProvider } from "./CoinDetail.jsx";
 vi.mock("../context/DataContext.jsx", () => ({ DataProvider: ({ children }) => children, useData: () => ({
   connectionStatus: "LIVE", loading: false,
   data: { latest_by_symbol: {
-    BTC: { price: 100, pct_1m: 0, pct_3m: 2, pct_1h: -3, sample_ts: Date.now()/1000, live_score: 80 },
+    BTC: { price: 100, pct_1m: 0, pct_3m: 2, pct_1h: -3, sample_ts: Date.now()/1000, live_score: 80, live_label: "Leading" },
     ETH: { price: 50, pct_1m: -1, pct_3m: null, pct_1h: 4, sample_ts: Date.now()/1000, live_score: 40 },
   } },
 }) }));
@@ -41,6 +41,12 @@ test("each period displays its own change and All displays all four", async () =
   expect(card("ETH").textContent).toContain("Unavailable");
   expect(screen.queryByText("Crypto", { exact: true })).toBeNull();
   expect(document.body.textContent).not.toContain("Auto-added from portfolio");
+});
+
+test("a coin at the top of the live ranking reads extended, unproven", async () => {
+  render(<WatchlistsPage {...props()} />);
+  await waitFor(() => expect(card("BTC")).toHaveTextContent("Extended, unproven"));
+  expect(card("BTC")).not.toHaveTextContent("Leading");
 });
 
 test("performance sorting keeps missing data last for both directions", async () => {

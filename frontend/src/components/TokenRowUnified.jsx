@@ -5,6 +5,7 @@ import { formatPct, formatPrice } from "../utils/format.js";
 import { baselineOrNull } from "../utils/num.js";
 import { deriveRowCue } from "../utils/rowCue.js";
 import { getMoveStatus, getMoveStatusLabel } from "../utils/moveStatus.js";
+import { liveLabelWords } from "../utils/signalWords.js";
 
 /**
  * Plain, non-animated BHABIT token row.
@@ -179,7 +180,7 @@ export function TokenRowUnified({
     ? `${token.observed_inputs}/${token.expected_inputs || 6} inputs live`
     : `${dataQuality}% input coverage`;
   const liveRankTitle = hasLiveRank
-    ? `${moveStatusLabel} move · live strength #${liveRank}${Number.isFinite(liveUniverse) ? ` of ${liveUniverse}` : ""} · ${liveScore}/100 ${token?.live_label || ""} · ${liveInputRead}${liveEvidence ? ` · ${liveEvidence}` : ""}${liveRisks.length ? ` · risk: ${liveRisks.join(" · ")}` : ""}`
+    ? `${moveStatusLabel} move · live strength #${liveRank}${Number.isFinite(liveUniverse) ? ` of ${liveUniverse}` : ""} · ${liveScore}/100 ${liveLabelWords(token?.live_label) || ""} · ${liveInputRead}${liveEvidence ? ` · ${liveEvidence}` : ""}${liveRisks.length ? ` · risk: ${liveRisks.join(" · ")}` : ""}`
     : "";
 
   const renderCells = () => (

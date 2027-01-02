@@ -262,7 +262,7 @@
   font-family: "Raleway", system-ui, sans-serif;
 }
 
-.lb-label--leading { color: var(--brand-teal, #10ae9b); }
+.lb-label--leading { color: rgba(255, 255, 255, 0.72); }
 .lb-label--strong { color: var(--brand-teal, #10ae9b); opacity: 0.7; }
 .lb-label--building { color: var(--brand-amber, #ffb347); }
 .lb-label--mixed { color: rgba(255, 255, 255, 0.4); }

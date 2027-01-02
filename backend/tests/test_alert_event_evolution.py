@@ -106,18 +106,24 @@ def test_notification_slice_only_contains_eligible_events():
     assert candidates[0]["delivery_tier"] == "notify"
 
 
-def test_the_read_favors_confirmed_continuation_without_calling_buy_or_sell():
+@pytest.mark.parametrize("state", ["Breakout", "Moonwalking"])
+def test_the_strongest_read_keeps_its_stored_name_but_promises_nothing(state):
     read = derive_event_read(
-        state="Breakout",
-        confidence=84,
+        state=state,
+        confidence=92,
         direction="up",
         families=["price", "flow"],
         modifiers=["Flow"],
         evidence={"pct_1m": 0.9},
     )
 
+    # Graded signals are grouped by this name, so it must never change.
     assert read["label"] == "CONTINUATION FAVORED"
-    assert read["tone"] == "favorable"
+    assert read["tone"] == "neutral"
+    assert read["condition"] is None
+    assert read["summary"].endswith("Nothing yet shows it will keep going.")
+    said = str(read["summary"]).lower()
+    assert not any(word in said for word in ("agree", "confirm", "favor", "strong"))
     assert read["is_directional_advice"] is False
     assert "buy" not in str(read).lower()
     assert "sell" not in str(read).lower()

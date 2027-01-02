@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { liveLabelWords } from "../utils/signalWords.js";
 import "../styles/desk.css";
 
 // One honest vocabulary for every feed on the member pages. The strongest
@@ -54,7 +55,7 @@ function Regime({ market, symbol }) {
   const row = market?.quotes?.[symbol] ?? market?.quotes?.[symbol + "-USD"]
     ?? market?.latest_by_symbol?.[symbol] ?? market?.latest_by_symbol?.[symbol + "-USD"];
   const change = row?.pct_24h ?? row?.change_24h_pct;
-  const label = row?.regime?.label ?? row?.regime ?? row?.live_label;
+  const label = row?.regime?.label ?? row?.regime ?? liveLabelWords(row?.live_label);
   const direction = change > 0 ? "Up" : change < 0 ? "Down" : "Flat";
   return <span className="desk-regime" data-up={change > 0}>
     {symbol} {typeof label === "string" ? label : change == null ? "—" : direction}

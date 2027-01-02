@@ -52,6 +52,13 @@ describe("TokenRowUnified live-rank badge", () => {
     expect(screen.getByText("Tape confirmed")).toBeTruthy();
   });
 
+  it("explains the top of the live ranking as extended, unproven", () => {
+    const { container } = renderRow({ ...confirmedToken, live_score: 83, live_label: "Leading" });
+    const title = container.querySelector(".bh-live-rank").getAttribute("title");
+    expect(title).toContain("83/100 Extended, unproven");
+    expect(title).not.toContain("Leading");
+  });
+
   it("shows 'Tape confirmed down' for losers while retaining the confirmed class", () => {
     const { container } = renderRow({ ...confirmedToken, live_score: 28 }, "loser");
     expect(screen.getByText("Tape confirmed down")).toBeTruthy();

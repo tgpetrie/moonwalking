@@ -17,6 +17,7 @@ import GainersTable3Min from "./GainersTable3Min.jsx";
 import LosersTable3Min from "./LosersTable3Min.jsx";
 import WatchlistPanel from "./WatchlistPanel.jsx";
 import { ROW_CUE_LEGEND } from "../utils/rowCue.js";
+import { liveLabelWords } from "../utils/signalWords.js";
 import LiveLeaderboard from "./LiveLeaderboard.jsx";
 import IndustryPulse from "./IndustryPulse.jsx";
 import { useMacroCycleScan } from "../hooks/useMacroCycleScan.js";
@@ -229,7 +230,7 @@ function LiveRankingRail({ items = [], onInfo, onExpand }) {
           const inputRead = Number.isFinite(Number(item?.observed_inputs))
             ? `${item.observed_inputs}/${item.expected_inputs || 6} inputs live`
             : `${item.data_quality ?? 0}% input coverage`;
-          const title = `#${item.live_rank} of ${item.universe_size} · ${item.live_score}/100 ${item.live_label || ""} · ${inputRead}${evidence ? ` · ${evidence}` : ""}`;
+          const title = `#${item.live_rank} of ${item.universe_size} · ${item.live_score}/100 ${liveLabelWords(item.live_label) || ""} · ${inputRead}${evidence ? ` · ${evidence}` : ""}`;
           return (
             <button
               type="button"
@@ -241,7 +242,7 @@ function LiveRankingRail({ items = [], onInfo, onExpand }) {
               <span className="bh-live-leader__rank">{item.live_rank}</span>
               <span className="bh-live-leader__symbol">{item.symbol}</span>
               <span className="bh-live-leader__score">{item.live_score}</span>
-              <span className="bh-live-leader__label">{item.live_label}</span>
+              <span className="bh-live-leader__label">{liveLabelWords(item.live_label)}</span>
             </button>
           );
         })}

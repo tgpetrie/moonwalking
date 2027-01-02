@@ -83,6 +83,20 @@ describe("DashboardShell market status", () => {
     expect(screen.getByTitle("Market Pressure: 72")).toHaveTextContent("HOT 72");
     expect(screen.queryByText("Unsupported market verdict")).not.toBeInTheDocument();
   });
+
+  it("calls the top of the live ranking extended, unproven", () => {
+    mockDashboard.overrides = { liveRankings: [{
+      symbol: "AAA", live_rank: 1, universe_size: 300, live_score: 84, live_label: "Leading",
+      observed_inputs: 6, expected_inputs: 6, live_reasons: [],
+    }] };
+    render(<DashboardShell />);
+    fireEvent.click(screen.getByRole("button", { name: "Cycle Atlas & Pulse" }));
+    const coin = screen.getByRole("button", { name: /AAA/ });
+    expect(coin).toHaveTextContent("Extended, unproven");
+    expect(coin.title).toContain("84/100 Extended, unproven");
+    expect(screen.queryByText("Leading")).not.toBeInTheDocument();
+    mockDashboard.overrides = {};
+  });
 });
 
 describe("DashboardShell brand alignment", () => {

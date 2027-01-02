@@ -62,7 +62,7 @@ vi.mock("../context/WatchlistContext.jsx", () => ({
 import AlertsTab from "./AlertsTab.jsx";
 
 const prioritySnapshot = () => {
-  const region = screen.getByRole("region", { name: "Hot right now" });
+  const region = screen.getByRole("region", { name: "Extended, unproven" });
   const row = within(region).getByText("BTC").closest("button");
   return {
     label: row.querySelector(".bh-priority-row__label")?.textContent,
@@ -78,6 +78,13 @@ describe("AlertsTab priority semantics", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("names the top strip for what it is, not as a tip", () => {
+    render(<AlertsTab />);
+    const strip = screen.getByRole("region", { name: "Extended, unproven" });
+    expect(within(strip).getByRole("button", { name: /^.?\s*Extended, unproven/ })).toBeInTheDocument();
+    expect(screen.queryByText(/hot right now/i)).not.toBeInTheDocument();
   });
 
   it("keeps priority state stable while display filters change visible rows", () => {
