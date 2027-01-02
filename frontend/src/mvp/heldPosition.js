@@ -50,6 +50,19 @@ export function heldPosition(holding, { brief, market, plan, portfolio }) {
   return merged;
 }
 
+/** Every coin in the brief as a holding, for a page that does not read balances. Null until there is a brief. */
+export function heldFromBrief(brief) {
+  const read = brief?.snapshot?.entries;
+  if (!Array.isArray(read)) return null;
+  // Too long without a read makes every price old, and a halt may be over by now.
+  const entries = brief.offline ? read.map((entry) => ({ ...entry, feed_state: "OFFLINE" })) : read;
+  return entries.map((entry) => heldPosition({
+    symbol: entry.symbol, quantity: entry.quantity, price_usd: entry.price, market_value_usd: entry.value_usd,
+    orders_known: entry.orders_known,
+    open_orders: (entry.stop_orders ?? []).map((order) => ({ ...order, side: "SELL", protects_downside: true })),
+  }, { brief: { ...brief, snapshot: { ...brief.snapshot, entries } } }));
+}
+
 function positionOf(symbol, owner, portfolio, brief) {
   const holdings = Array.isArray(portfolio?.holdings) ? portfolio.holdings : [];
   const cash = holdings.filter((holding) => holding.is_cash);
