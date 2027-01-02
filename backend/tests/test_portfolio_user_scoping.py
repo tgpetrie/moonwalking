@@ -89,11 +89,32 @@ def test_user_a_never_receives_user_b_holdings(db, monkeypatch):
         lambda token: _FakeService(holdings_by_token[token]),
     )
 
-    assert portfolio_mode.held_symbols_for_user(a) == {"AAA"}
-    assert portfolio_mode.held_symbols_for_user(b) == {"BBB"}
+    assert portfolio_mode.held_symbols_for_user(a, fetch=True) == {"AAA"}
+    assert portfolio_mode.held_symbols_for_user(b, fetch=True) == {"BBB"}
     # Neither call leaked into the other.
-    assert "BBB" not in portfolio_mode.held_symbols_for_user(a)
-    assert "AAA" not in portfolio_mode.held_symbols_for_user(b)
+    assert "BBB" not in portfolio_mode.held_symbols_for_user(a, fetch=True)
+    assert "AAA" not in portfolio_mode.held_symbols_for_user(b, fetch=True)
+
+
+def test_a_linked_account_is_only_read_with_fetch(db, monkeypatch):
+    """Its holdings are not in memory, so without fetch it is left alone."""
+    user = _mk_user("a@example.com", "alice", oauth_token="made-up")
+    _add_cost_basis(user, "AAA")
+    asked = []
+
+    def fake_client(user_id):
+        asked.append(user_id)
+        return "client"
+
+    monkeypatch.setattr(portfolio_mode, "_oauth_client_for_user", fake_client)
+    monkeypatch.setattr(
+        portfolio_mode, "PortfolioService", lambda _client: _FakeService({"BBB"})
+    )
+
+    assert portfolio_mode.held_symbols_for_user(user) == {"AAA"}
+    assert asked == []
+    assert portfolio_mode.held_symbols_for_user(user, fetch=True) == {"AAA", "BBB"}
+    assert asked == [user]
 
 
 def test_unlinked_non_owner_never_reaches_the_global_owner_service(db, monkeypatch):
@@ -168,7 +189,7 @@ def test_never_raises_when_the_portfolio_backend_fails(db, monkeypatch):
     monkeypatch.setattr(portfolio_mode, "PortfolioService", exploding)
 
     # Degrades to the signals that still work rather than raising.
-    assert portfolio_mode.held_symbols_for_user(user) == {"ADA"}
+    assert portfolio_mode.held_symbols_for_user(user, fetch=True) == {"ADA"}
 
 
 def test_oauth_client_returns_none_without_a_linked_account(db):
