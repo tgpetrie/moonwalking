@@ -2503,7 +2503,7 @@ def _market_confluence_legs(
 def _market_extreme_gate(pressure: MarketPressure, t: dict) -> str | None:
     """Return FOMO/FEAR if market is at an extreme, else None."""
     heat_raw = _to_float_or_none(getattr(pressure, "heat", 0.0)) or 0.0
-    heat = heat_raw / 100.0 if heat_raw > 1.0 else heat_raw
+    heat = heat_raw / 100.0  # 0 to 100, so a 1 is one point, not the whole scale
     heat_min = float(t.get("market_siren_extreme_heat_min", 0.75) or 0.75)
     fear_max = float(t.get("market_siren_extreme_fear_max", -0.75) or -0.75)
     if heat >= heat_min:
