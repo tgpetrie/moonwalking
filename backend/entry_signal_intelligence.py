@@ -100,8 +100,7 @@ def _signal_flags(signal_context: dict[str, Any] | None) -> dict[str, Any]:
     spot_pressure = str(context.get("spot_pressure") or "").strip().lower()
     confidence = _number(context.get("confidence"))
     alert_types = {
-        str(value or "").strip().lower()
-        for value in context.get("alert_types") or []
+        str(value or "").strip().lower() for value in context.get("alert_types") or []
     }
     words = " ".join([primary_state, read_label, *sorted(alert_types)]).lower()
     return {
@@ -160,9 +159,7 @@ def build_entry_read(
     source_levels = levels if isinstance(levels, dict) else {}
     plan = sell_plan if isinstance(sell_plan, dict) else {}
     if price is None or price <= 0:
-        return _unavailable(
-            product_id, None, "A current positive price is required."
-        )
+        return _unavailable(product_id, None, "A current positive price is required.")
 
     support = _number(source_levels.get("support"))
     resistance = _number(source_levels.get("resistance"))
@@ -267,7 +264,11 @@ def build_entry_read(
             "The structure or the live signal is against an entry here. Wait for "
             "the level to be reclaimed or the warning to clear."
         )
-    elif (at_or_above_resistance or near_resistance) and above_baseline_volume and momentum_up:
+    elif (
+        (at_or_above_resistance or near_resistance)
+        and above_baseline_volume
+        and momentum_up
+    ):
         label, status, tone = "Breakout watch", "breakout", "positive"
         if at_or_above_resistance:
             reasons.append(
@@ -282,18 +283,14 @@ def build_entry_read(
             f"The latest measured candle carried {volume_ratio}x the median "
             "volume of the measured window."
         )
-        reasons.append(
-            f"The latest measured hourly candle gained {momentum}%."
-        )
+        reasons.append(f"The latest measured hourly candle gained {momentum}%.")
         if flags["confirmed_up"]:
             reasons.append(
                 f"The live signal layer reads {flags['primary_state'] or 'up'} "
                 f"at priority {int(flags['confidence'])}."
             )
         if flags["buying_pressure"]:
-            reasons.append(
-                "The sampled Coinbase tape is showing spot buying pressure."
-            )
+            reasons.append("The sampled Coinbase tape is showing spot buying pressure.")
         action = (
             (
                 "Watch whether the breakout holds the level it cleared. A breakout "
@@ -311,9 +308,7 @@ def build_entry_read(
             "Price is in the bottom 15% of its recent candle range, just above "
             f"the structural support at {rounded_support}."
         )
-        reasons.append(
-            f"The latest measured hourly candle turned up by {momentum}%."
-        )
+        reasons.append(f"The latest measured hourly candle turned up by {momentum}%.")
         if above_baseline_volume:
             reasons.append(
                 f"The turn arrived on {volume_ratio}x the median volume of the "
@@ -333,9 +328,7 @@ def build_entry_read(
             f"Price has eased back to {round(range_position, 1)}% of its recent "
             "candle range."
         )
-        reasons.append(
-            f"The latest measured hourly candle gave back {abs(momentum)}%."
-        )
+        reasons.append(f"The latest measured hourly candle gave back {abs(momentum)}%.")
         reasons.append(
             f"The live signal layer still reads {flags['primary_state']} rather "
             "than a reversal."
@@ -438,13 +431,11 @@ def build_entry_read(
     else:
         invalidation_price = entry_invalidation_reference
         invalidation_why = (
-            (
-                "Price is at or below the measured support; that broken level "
-                "is the entry invalidation reference."
-                if structure_broken
-                else "A completed candle below the measured structural support "
-                "removes the level structure this read is built on."
-            )
+            "Price is at or below the measured support; that broken level "
+            "is the entry invalidation reference."
+            if structure_broken
+            else "A completed candle below the measured structural support "
+            "removes the level structure this read is built on."
         )
 
     # Entry zone. Only the two structural reads get a band, and both bands are

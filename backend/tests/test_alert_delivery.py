@@ -62,6 +62,7 @@ def test_dispatch_respects_global_hourly_budget(monkeypatch):
     second = {**_event("event-2", ts_ms=int((now + 5) * 1000)), "symbol": "BTC-USD"}
     assert dispatcher.dispatch([second], now=now + 5) == 0
 
+
 def test_dispatch_budget_includes_events_that_are_still_sending(monkeypatch):
     monkeypatch.setenv("MW_ALERT_NOTIFY_ENABLED", "1")
     monkeypatch.setenv("MW_DISCORD_WEBHOOK_URL", "https://example.invalid/webhook")
@@ -83,7 +84,10 @@ def test_dispatch_budget_includes_events_that_are_still_sending(monkeypatch):
         first = pool.submit(dispatcher.dispatch, [_event()], now=now)
         try:
             assert started.wait(5)
-            assert dispatcher.dispatch([{**_event("other"), "symbol": "ETH"}], now=now) == 0
+            assert (
+                dispatcher.dispatch([{**_event("other"), "symbol": "ETH"}], now=now)
+                == 0
+            )
         finally:
             release.set()
         assert first.result() == 1

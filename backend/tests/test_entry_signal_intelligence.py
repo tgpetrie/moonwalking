@@ -219,7 +219,11 @@ def test_momentum_wording_matches_the_measured_bucket_without_changing_branching
         {"range_position_pct": 8, "range_zone": "near_support", "momentum_1h_pct": 0.9}
     )
     down = read(
-        {"range_position_pct": 35, "range_zone": "lower_range", "momentum_1h_pct": -0.8},
+        {
+            "range_position_pct": 35,
+            "range_zone": "lower_range",
+            "momentum_1h_pct": -0.8,
+        },
         signal_context={"primary_state": "Building", "direction": "up"},
     )
     flat = read({"momentum_1h_pct": 0})
@@ -333,7 +337,9 @@ def test_the_no_chase_label_matches_the_reason_it_gives():
     assert mid_range["entry_signal"]["status"] == "extended"
     assert "reward" in mid_range["entry_signal"]["action"]
     # The first reason is the one the label was decided on.
-    assert "Reward to the measured resistance" in mid_range["entry_signal"]["reasons"][0]
+    assert (
+        "Reward to the measured resistance" in mid_range["entry_signal"]["reasons"][0]
+    )
     assert "top 15%" in at_the_top["entry_signal"]["reasons"][0]
     assert at_the_top["entry_signal"]["label"] == "Too extended"
     assert "top of the measured range" in at_the_top["entry_signal"]["action"]
@@ -397,9 +403,10 @@ def test_board_row_carries_both_reads_off_one_quote():
     assert row["plan"]["available"] is True
     assert row["entry"]["available"] is True
     assert row["entry"]["current_price"] == row["plan"]["current_price"]
-    assert row["entry"]["invalidation"]["price"] == row["plan"]["stop"][
-        "invalidation_price"
-    ]
+    assert (
+        row["entry"]["invalidation"]["price"]
+        == row["plan"]["stop"]["invalidation_price"]
+    )
     assert row["entry_status"] == row["entry"]["entry_signal"]["status"]
     assert result["summary"]["entry_counts"][row["entry_status"]] == 1
 
