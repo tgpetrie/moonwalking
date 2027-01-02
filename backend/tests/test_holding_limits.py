@@ -14,7 +14,7 @@ import holdings_brief as hb
 import holdings_watch as hw
 
 RISE, FALL = 104.0, 96.0
-MEDIUM = 10  # coins held, at about $100 each
+MEDIUM, LARGE = 10, 100  # coins held, at about $100 each
 
 
 @pytest.fixture(autouse=True)
@@ -29,7 +29,7 @@ def _env(monkeypatch):
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("MW_WATCH_PROXIMITY_MODE", "legacy")
-    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "0")
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "0")  # the last tests turn it on
 
 
 @pytest.fixture
@@ -249,3 +249,124 @@ def test_a_slow_read_does_not_bring_back_the_old_number(store, monkeypatch):
     saved.set()
     reader.join()
     assert store.saved_limits["sharp_rise"] == 9
+
+
+def test_a_large_holdings_sharp_drop_passes_every_limit(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_MAX_URGENT_PER_HOUR", "1")
+    sender = Sender()
+    hl.save(store, {"sharp_rise": 0, "sharp_drop": 0}, 300)
+    assert send(store, sender, seen("AAA", 99.0, stop=99.5), 300) == [
+        ("AAA", "stop_hit", "sent")
+    ]
+    # That was this hour's only urgent message for every other alert.
+    assert send(store, sender, seen("BBB", 99.0, stop=99.5), 310) == [
+        ("BBB", "stop_hit", "skipped:urgent_hourly_cap")
+    ]
+    assert send(store, sender, seen("BIG", FALL, LARGE), 320) == [
+        ("BIG", "sharp_drop", "sent")
+    ]
+    assert send(store, sender, seen("MID", FALL), 330) == [
+        ("MID", "sharp_drop", "skipped:daily_cap")
+    ]
+    # Only the drop: a large holding's sharp rise keeps to the owner's number.
+    assert send(store, sender, seen("UP", RISE, LARGE), 340) == [
+        ("UP", "sharp_rise", "skipped:daily_cap")
+    ]
+    # It took nothing from the limit it does not fall under.
+    assert hl.snapshot(store, 350)["limits"]["sharp_drop"]["sent_24h"] == 0
+
+
+def test_a_large_drop_goes_out_while_the_limits_cannot_be_read(store, monkeypatch):
+    sender = Sender()
+    monkeypatch.setattr(store, "_connect", broken)
+    assert send(store, sender, seen("BIG", FALL, LARGE), 300) == [
+        ("BIG", "sharp_drop", "sent")
+    ]
+
+
+def test_one_large_holding_falling_does_not_pile_up(store):
+    sender = Sender()
+    sent = [("BIG", "sharp_drop", "sent")]
+    assert send(store, sender, seen("BIG", FALL, LARGE), 300) == sent
+    for later in (308, 600, 2000):  # the same fall, seen again and again
+        assert send(store, sender, seen("BIG", FALL, LARGE), later) == []
+    assert send(store, sender, seen("BIG", 92.0, LARGE), 2010) == sent  # much worse
+    assert send(store, sender, seen("BIG", 92.0, LARGE), 2020) == []
+    assert send(store, sender, seen("BIG", FALL, LARGE), 2010 + 1801) == sent
+    assert len(sender.sent) == 3
+
+
+def test_a_large_drop_joining_a_group_message_sends_it_again(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = Sender()
+    together = [*seen("AAA", FALL), *seen("BBB", FALL), *seen("BIG", FALL, LARGE)]
+    send(store, sender, together, 300)
+    assert len(sender.sent) == 1  # three coins at once still share one message
+    send(store, sender, seen("CCC", FALL), 310)
+    assert len(sender.sent) == 1 and sender.edits[-1][0] == 1
+    send(store, sender, seen("HUGE", FALL, LARGE), 320)
+    assert len(sender.sent) == 2
+    assert "HUGE" in sender.sent[-1] and "5 holdings" in sender.sent[-1]
+    send(store, sender, seen("DDD", FALL), 330)
+    assert len(sender.sent) == 2
+    assert sender.edits[-1][0] == 2 and "DDD" in sender.edits[-1][1]
+
+
+def test_large_holdings_crashing_together_share_their_messages(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = Sender()
+    coins = ("AAA", "BBB", "CCC", "DDD")
+
+    def fall(price, now):
+        for at, symbol in enumerate(coins):
+            send(store, sender, seen(symbol, price, LARGE), now + 10 * at)
+
+    fall(FALL, 300)
+    # Two on their own, the group at the third, and again for the fourth.
+    assert len(sender.sent) == 4 and len(sender.edits) == 0
+    fall(92.0, 400)  # every one of them gets much worse
+    fall(84.0, 900)
+    assert len(sender.sent) == 4 and len(sender.edits) == 8
+    # The sell-off goes on: mid-sized coins keep the group open, by edits.
+    send(store, sender, seen("M1", FALL), 1500)
+    send(store, sender, seen("M2", FALL), 2200)
+    assert len(sender.sent) == 4
+    fall(FALL, 2800)  # over half an hour later: one more for all four
+    assert len(sender.sent) == 5 and "6 holdings" in sender.sent[-1]
+
+
+def test_a_large_drop_is_not_lost_when_every_coin_had_its_own_message(
+    store, monkeypatch
+):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = Sender()
+    send(store, sender, seen("BIG", FALL, LARGE), 300)
+    for symbol, now in (("AAA", 310), ("BBB", 320)):
+        send(store, sender, seen(symbol, 99.0, stop=99.5), now)
+    assert len(sender.sent) == 3  # one each, and no group message on top
+    send(store, sender, seen("BIG", 92.0, LARGE), 330)
+    assert len(sender.sent) == 4 and "BIG" in sender.sent[-1]
+
+
+def test_a_coin_that_becomes_large_in_an_open_group_is_sent(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = Sender()
+    for at, symbol in enumerate(("AAA", "BBB", "CCC")):
+        send(store, sender, seen(symbol, FALL), 300 + 10 * at)
+    before = len(sender.sent)
+    send(store, sender, seen("AAA", 84.0, LARGE), 400)
+    assert len(sender.sent) == before + 1
+
+
+def test_another_warning_in_between_does_not_add_a_message(store, monkeypatch):
+    monkeypatch.setenv("MW_WATCH_DIGEST_ENABLED", "1")
+    sender = Sender()
+    together = [*seen("AAA", FALL), *seen("BBB", FALL), *seen("BIG", FALL, LARGE)]
+    send(store, sender, together, 300)
+    near = send(store, sender, seen("BIG", 99.5, LARGE, stop=99.0), 400)
+    worse = send(store, sender, seen("BIG", 92.0, LARGE), 500)
+    assert [near[0], worse[0]] == [
+        ("BIG", "near_stop", "DIGEST_BUNDLED"),
+        ("BIG", "sharp_drop", "DIGEST_BUNDLED"),
+    ]
+    assert len(sender.sent) == 1 and len(sender.edits) == 2

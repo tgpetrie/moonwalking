@@ -11,6 +11,9 @@ minutes by default. Once that reaches three different coins:
 - further downside warnings in the window are folded into the digest by
   editing that same message (an edit does not ping the phone), and each
   coin's own message is held back;
+- a large holding's ``sharp_drop`` sends the digest again instead of editing
+  it, because an edit shows nothing new on the phone: once for each coin, then
+  at most once per half hour for all of them together;
 - a ``stop_hit`` always goes out on its own as well, immediately: a stop is
   never delayed or hidden inside a digest.
 
@@ -33,6 +36,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any
 
+import holding_limits as limits
 import holdings_brief as hb
 
 DIP_KINDS = ("stop_hit", "support_broken", "near_stop", "sharp_drop")
@@ -84,8 +88,9 @@ def _prune(state, now) -> None:
             del log[symbol]
 
 
-def _member(event, now, alone) -> dict[str, Any]:
+def _member(event, now, alone, prior=None) -> dict[str, Any]:
     return dict(
+        dropped=limits.always_sent(event) or bool(prior and prior["dropped"]),
         symbol=event["symbol"],
         kind=event["kind"],
         ts=now,
@@ -99,7 +104,7 @@ def _member(event, now, alone) -> dict[str, Any]:
     )
 
 
-def route(store, events, now) -> tuple[set[int], str | None]:
+def route(store, events, now, quiet=1800) -> tuple[set[int], str | None]:
     """Decide which of this tick's events fold into the digest.
 
     ``events`` are the ones that passed their cooldown and would otherwise be
@@ -120,7 +125,8 @@ def route(store, events, now) -> tuple[set[int], str | None]:
     active = state["active"]
     if not active and len(coins) < min_coins():
         for _, event in dips:
-            log[event["symbol"]] = _member(event, now, alone=True)
+            prior = log.get(event["symbol"])
+            log[event["symbol"]] = _member(event, now, True, prior)
         return set(), None
     if not active:
         active = state["active"] = dict(
@@ -129,6 +135,7 @@ def route(store, events, now) -> tuple[set[int], str | None]:
             last_ts=now,
             members=list(log),
             receipt=None,
+            sent_ts=None,
             holds=False,
             changed=True,
         )
@@ -142,7 +149,15 @@ def route(store, events, now) -> tuple[set[int], str | None]:
             held.add(i)
             active["holds"] = True
         prior = log.get(symbol)
-        log[symbol] = _member(event, now, alone=alone or bool(prior and prior["alone"]))
+        if limits.always_sent(event) and not (
+            prior
+            and prior["dropped"]
+            and active["sent_ts"] is not None
+            and now - active["sent_ts"] < quiet
+        ):
+            active["send_again"] = True
+        alone = alone or bool(prior and prior["alone"])
+        log[symbol] = _member(event, now, alone, prior)
         if symbol not in active["members"]:
             active["members"].append(symbol)
         active["last_ts"] = now
@@ -284,9 +299,10 @@ def publish(store, sender, now, market=None) -> str | None:
         # Only stop hits so far, each sent on its own: a digest would only add
         # one more. Wait until it holds a warning back.
         return None
+    again = active.pop("send_again", False)
     active["changed"] = False
     text = format_digest(store, now, market)
-    receipt = active.get("receipt")
+    receipt = None if again else active.get("receipt")
     if not sender.configured():
         delivery = "skipped:not_configured"
     elif hasattr(sender, "dispatch"):
@@ -305,6 +321,8 @@ def publish(store, sender, now, market=None) -> str | None:
     else:
         ok, detail = sender.send_html(text)
         delivery = "sent" if ok else f"failed:{detail}"
+    if delivery in ("sent", "queued"):
+        active["sent_ts"] = now
     _save(store, active, members, now, delivery, active.get("receipt"))
     active.setdefault("deliveries", []).append(delivery)
     return delivery

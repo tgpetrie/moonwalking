@@ -702,7 +702,7 @@ def deliver(events, *, store, sender, now, market=None):
             queue.append((event, escalation))
         held, digest_id = optional(
             "dip digest",
-            lambda: digest.route(store, [e for e, _ in queue], now),
+            lambda: digest.route(store, [e for e, _ in queue], now, cooldown_seconds()),
             (set(), None),
         )
         for index, (event, escalation) in enumerate(queue):
@@ -726,11 +726,15 @@ def deliver(events, *, store, sender, now, market=None):
                 delivery = "SHOCK_BUNDLED"
             elif not sender.configured():
                 delivery = "skipped:not_configured"
-            elif not (
-                event.get("deep_structure_floor")
-                and kind in ("near_stop", "stop_hit")
-                and event.get("breach") != "deeper"  # a slide can send many
-            ) and at_cap(store, event["urgent"], now, kind):
+            elif (
+                not limits.always_sent(event)
+                and not (
+                    event.get("deep_structure_floor")
+                    and kind in ("near_stop", "stop_hit")
+                    and event.get("breach") != "deeper"  # a slide can send many
+                )
+                and at_cap(store, event["urgent"], now, kind)
+            ):
                 delivery = (
                     "skipped:urgent_hourly_cap"
                     if event["urgent"]

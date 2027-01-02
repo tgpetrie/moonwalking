@@ -96,6 +96,15 @@ def snapshot(store, now: float) -> dict[str, Any]:
     }
 
 
+def always_sent(event: dict[str, Any]) -> bool:
+    """A large holding's sharp drop reaches the phone whatever the limits say.
+
+    Repeats stay down without them: a coin is quiet for half an hour after its
+    message unless it gets much worse, and coins that fall together share one.
+    """
+    return event.get("kind") == "sharp_drop" and event.get("tier") == "large"
+
+
 def save(store, wanted: Any, now: float) -> None:
     """Save the numbers, all of them or none. A ValueError says what is wrong."""
     if not isinstance(wanted, dict) or not wanted:

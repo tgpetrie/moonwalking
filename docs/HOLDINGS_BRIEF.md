@@ -86,7 +86,7 @@ portfolio, whichever qualifies first:
 
 | Tier | Rule (defaults) | Alerts |
 | --- | --- | --- |
-| Large | ≥ $5,000 or ≥ 10% of the portfolio | Everything below, widest bands, lowest move and volume lines. Stop hit, near stop, trim hit and sharp drops are **urgent**. |
+| Large | ≥ $5,000 or ≥ 10% of the portfolio | Everything below, widest bands, lowest move and volume lines. Stop hit, near stop, trim hit and sharp drops are **urgent**. A sharp drop is always sent. |
 | Medium | ≥ $500 or ≥ 2% of the portfolio | Narrower bands, higher lines. Only a stop hit is urgent. |
 | Small | anything smaller | Page only: no message, unless the coin cannot be traded. `MW_WATCH_SMALL_TELEGRAM=1` sends them again. |
 
@@ -223,6 +223,8 @@ When three or more holdings enter a downside warning (`support_broken`,
 - Further dips in the window edit that same message (an edit does not ping the
   phone) and each coin's own message is held back (`DIGEST_BUNDLED`, linked by
   `bundled_into_alert_id`; the coin's cooldown still starts).
+- A large holding's sharp drop sends the digest again instead, so it reaches the
+  phone: once for each coin, then at most once per 30 minutes for all of them.
 - A stop hit always goes out on its own as well, immediately. If every coin in
   the window was a stop hit, no digest is added on top until another warning is
   held back.
@@ -275,6 +277,10 @@ alerts on half the move, 0.5 needs twice the move.
   net (`MW_WATCH_MAX_URGENT_PER_HOUR`).
   The brief's own level-move messages stop after 6 a day
   (`MW_HOLDINGS_BRIEF_MAX_PER_DAY`).
+- **Never held back**: a large holding's sharp drop ignores every limit here,
+  the hourly one included, and is never tucked into an older news message. The
+  cooldown and the dip digest above still keep repeats down. Only snoozing the
+  coin silences it.
 - Every alert, sent or not, is listed on the page under **Live alerts** with
   what happened to it.
 
@@ -296,7 +302,8 @@ decide what is sent, never what the page lists.
   and 8 drops.
 - While the database can't be read, the last numbers read stay in use and the
   page says so. If none was read since the start, these messages are held back.
-  Stop hits and coins that cannot be sold still go out.
+  Stop hits, coins that cannot be sold and a large holding's sharp drop still go
+  out.
 - `GET /api/holdings-brief/alert-limits` shows them and `PATCH` saves one or
   both (`{"sharp_rise": 3, "sharp_drop": 8}`), for the owner only. Anything but a
   whole number from 0 to 200 is refused and changes nothing.
@@ -374,8 +381,8 @@ in the same chat.
 | `MW_WATCH_STOP_COOLDOWN_SECONDS` | `2700` | Quiet time after a stop hit, between `1800` and `3600` |
 | `MW_WATCH_MAX_MINOR_PER_DAY` | `10` | Daily cap for minor alerts other than sharp moves |
 | `MW_WATCH_MAX_RISE_PER_DAY` | `3` | Daily limit for sharp-rise messages until the owner saves one on the Alerts page |
-| `MW_WATCH_MAX_DROP_PER_DAY` | `8` | The same for sharp drops |
-| `MW_WATCH_MAX_URGENT_PER_HOUR` | `12` | Hourly ceiling for urgent alerts |
+| `MW_WATCH_MAX_DROP_PER_DAY` | `8` | The same for sharp drops, except on large holdings |
+| `MW_WATCH_MAX_URGENT_PER_HOUR` | `12` | Hourly ceiling for urgent alerts, except a large holding's sharp drop |
 | `MW_HOLDINGS_BRIEF_NOTIFY_KINDS` | `stop_moved` | Brief changes that message you |
 | `MW_HOLDINGS_BRIEF_MAX_PER_DAY` | `6` | Daily cap for brief messages |
 | `MW_ALERT_CAP_RESET_TS` | unset | Epoch seconds. Every Telegram cap (brief per day, minor per day, urgent per hour, news) counts only sends after this moment. Restarts spent caps without deleting rows; harmless once 24 h have passed. |
