@@ -12,6 +12,9 @@ from importlib.util import module_from_spec, spec_from_file_location
 
 import pytest
 
+import alerts_engine
+import app
+
 
 @pytest.fixture()
 def price_db(tmp_path):
@@ -75,8 +78,10 @@ def test_unavailable_is_distinguishable_from_low_volatility(price_db):
     # A genuinely flat coin has zero volatility and no reason.
     assert results["FLAT"]["volatility_pct_hour"] == 0.0
     assert results["FLAT"]["reason"] is None
+    assert results["FLAT"]["volatility_before_pct_hour"] == 0.0
     # A coin without data has no volatility and a reason saying why.
     assert results["THIN"]["volatility_pct_hour"] is None
+    assert results["THIN"]["volatility_before_pct_hour"] is None
     assert results["THIN"]["reason"] == "insufficient_observations"
 
 
@@ -91,3 +96,57 @@ def test_duplicate_key_forms_do_not_split_a_symbol(price_db):
     assert "AAVE-USD" not in results
     assert results["AAVE"]["volatility_pct_hour"] is not None
     assert results["AAVE"]["observations"] == 59
+
+
+def _wobble(minutes):
+    return [100.0 + (0.05 if i % 2 else -0.05) for i in range(minutes)]
+
+
+@pytest.mark.parametrize("minutes_ago, counted", [(0, False), (2, False), (4, True)])
+def test_a_jump_counts_only_after_the_last_three_minutes(
+    price_db, minutes_ago, counted
+):
+    now = 1_700_003_640  # a whole minute, so the newest close is one second old
+    jump = [102.0] * (minutes_ago + 1)
+    prices = _wobble(60 - len(jump)) + jump
+    _fill(price_db, "AAA", now - 3600 + 59, prices)
+
+    quiet, lively = 0.8, 2.0
+    result = price_db.realized_volatility_by_product(now)["AAA"]
+    assert result["volatility_pct_hour"] > lively
+    if counted:
+        assert result["volatility_before_pct_hour"] > lively
+    else:
+        assert 0 < result["volatility_before_pct_hour"] < quiet
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_a_turn_is_judged_by_the_hour_before_the_jump(price_db, sign):
+    """A calm coin jumps 3% in a minute and gives back a third of it."""
+    now = 1_700_003_640
+    prices = _wobble(57) + [100.0, 100.0 + 3 * sign, 100.0 + 2 * sign]
+    _fill(price_db, "AAA", now - 3600 + 59, prices)
+    measured = price_db.realized_volatility_by_product(now)
+    move = {
+        "price": prices[-1],
+        "pct_1m": (prices[-1] / prices[-2] - 1) * 100,
+        "pct_3m": (prices[-1] / prices[-4] - 1) * 100,
+    }
+
+    def kinds(volatility):
+        alerts, _, _ = alerts_engine.compute_alerts(
+            price_snapshot=app.mw_add_coin_facts(
+                {"AAA": move}, volatility=volatility, volume_24h_usd={"AAA": 5e6}
+            ),
+            volume_snapshot={},
+            minute_volumes={},
+            state=alerts_engine.AlertEngineState(),
+        )
+        return {alert["type"] for alert in alerts}
+
+    turns = {"coin_fakeout", "coin_reversal_down" if sign > 0 else "coin_reversal_up"}
+    assert turns & kinds(measured)
+    # With the jump in the measure, the line would rise above the turn.
+    whole = measured["AAA"]["volatility_pct_hour"]
+    with_the_jump = {"AAA": {**measured["AAA"], "volatility_before_pct_hour": whole}}
+    assert not turns & kinds(with_the_jump)

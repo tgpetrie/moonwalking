@@ -17,6 +17,7 @@ import GainersTable3Min from "./GainersTable3Min.jsx";
 import LosersTable3Min from "./LosersTable3Min.jsx";
 import WatchlistPanel from "./WatchlistPanel.jsx";
 import { ROW_CUE_LEGEND } from "../utils/rowCue.js";
+import { liveLabelWords } from "../utils/signalWords.js";
 import LiveLeaderboard from "./LiveLeaderboard.jsx";
 import IndustryPulse from "./IndustryPulse.jsx";
 import { useMacroCycleScan } from "../hooks/useMacroCycleScan.js";
@@ -127,7 +128,7 @@ function BoardRowLegend() {
       <div className="bh-board-help__popover" role="note">
         <div className="bh-board-help__title">How to read the row symbols</div>
         <div className="bh-board-help__note bh-board-help__note--lead">
-          These are v0.2 heuristic rules aligned with the running alert engine, not yet statistically calibrated. Each row can show one current cue, one recent-memory cue from the last few minutes, and one persistence marker.
+          These are v0.3 heuristic rules, not yet statistically calibrated. The moves named here are the lowest lines. The words on a row use them as they are; an alert asks more of a jumpy or thin coin. Each row can show one current cue, one recent-memory cue from the last few minutes, and one persistence marker.
         </div>
 
         <section className="bh-board-help__section" aria-label="Cue symbols">
@@ -229,7 +230,7 @@ function LiveRankingRail({ items = [], onInfo, onExpand }) {
           const inputRead = Number.isFinite(Number(item?.observed_inputs))
             ? `${item.observed_inputs}/${item.expected_inputs || 6} inputs live`
             : `${item.data_quality ?? 0}% input coverage`;
-          const title = `#${item.live_rank} of ${item.universe_size} · ${item.live_score}/100 ${item.live_label || ""} · ${inputRead}${evidence ? ` · ${evidence}` : ""}`;
+          const title = `#${item.live_rank} of ${item.universe_size} · ${item.live_score}/100 ${liveLabelWords(item.live_label) || ""} · ${inputRead}${evidence ? ` · ${evidence}` : ""}`;
           return (
             <button
               type="button"
@@ -241,7 +242,7 @@ function LiveRankingRail({ items = [], onInfo, onExpand }) {
               <span className="bh-live-leader__rank">{item.live_rank}</span>
               <span className="bh-live-leader__symbol">{item.symbol}</span>
               <span className="bh-live-leader__score">{item.live_score}</span>
-              <span className="bh-live-leader__label">{item.live_label}</span>
+              <span className="bh-live-leader__label">{liveLabelWords(item.live_label)}</span>
             </button>
           );
         })}
@@ -485,8 +486,9 @@ export default function DashboardShell({ onInfo }) {
   const pressurePill = useMemo(() => {
     const mp = getMarketPressure({ market_pressure: alertsMeta?.market_pressure });
     const h = Number(mp.index ?? 50);
-    const tone = h >= 65 ? "hot" : h >= 45 ? "warm" : "cold";
-    const label = h >= 80 ? "EXTREME" : h >= 65 ? "HOT" : h >= 45 ? "WARM" : h >= 25 ? "COOL" : "COLD";
+    // 41 to 60 is what the server calls Neutral: no side is leading.
+    const tone = h >= 65 ? "hot" : h > 60 ? "warm" : h > 40 ? "neutral" : "cold";
+    const label = h >= 80 ? "EXTREME" : h >= 65 ? "HOT" : h > 60 ? "WARM" : h > 40 ? "NEUTRAL" : h >= 25 ? "COOL" : "COLD";
     return { value: h, tone, label };
   }, [alertsMeta?.market_pressure]);
 

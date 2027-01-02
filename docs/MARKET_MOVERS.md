@@ -37,7 +37,7 @@ again on the next scan; a send that timed out is tried three times at most.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `MW_MARKET_MOVERS_ENABLED` | `1` | `0` stops the scanner and its messages |
-| `MW_MOVER_MIN_VOLUME_USD` | `1000000` | 24h dollar-volume floor |
+| `MW_MOVER_MIN_VOLUME_USD` | `1000000` | 24h dollar-volume floor; market signals under it cannot notify either |
 | `MW_MOVER_INTERVAL_SECONDS` | `150` | Seconds between scans (60 to 900) |
 | `MW_MOVER_DB` | `backend/data/market_movers.sqlite` | Prices, tiers and sent alerts |
 | `TELEGRAM_TOPIC_MOVERS_ID` | unset | Topic in a forum supergroup; General when unset |

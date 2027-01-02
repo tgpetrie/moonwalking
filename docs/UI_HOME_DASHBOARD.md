@@ -43,13 +43,13 @@ Classes to keep present and validated: `token-row table-row`, `token-pct-gain`, 
 ### 2.1 Row cue transparency
 
 - The expandable control is named `Legend`; clicking outside it or pressing Escape closes it.
-- The Legend identifies the executable rules as `v0 heuristic` and states that alignment does not imply statistical calibration.
-- Every cue lists its exact current trigger and whether it comes from the backend alert engine, a frontend board fallback, or both.
-- Backend impulse thresholds are canonical: Breakout/Dump at `0.55%` (1m) or `1.90%` (3m); Moonshot/Crater at `1.00%` (1m) or `2.60%` (3m).
-- Whale means aggregated Coinbase volume, not a detected person or single trade: `3σ` one-minute quote flow with at least `0.3%` price impact and `$25k` notional; a `2.5σ` three-candle cluster with at least `0.4%` impact and `$50k` notional; an absorption pattern; or `+150%` 1h quote volume versus the prior hour with at least `$250k` current notional.
+- The Legend identifies the rules as `v0.3 heuristic`, says they are not statistically calibrated, and says that the moves it names are the lowest lines.
+- Every cue lists its lowest trigger and whether it comes from the backend alert engine, a frontend board fallback, or both.
+- The lowest impulse lines are canonical: Breakout/Dump at `0.55%` (1m) or `1.90%` (3m); Moonshot/Crater at `1.00%` (1m) or `2.60%` (3m). An alert asks more of a jumpy or thin coin: see "Lines per coin" in `docs/alerts_engine_spec.md`.
+- Whale means aggregated Coinbase volume, not a detected person or single trade: one-minute quote flow `3σ` above the coin's usual minute (its median, on a log scale) with at least `0.3%` price impact and `$25k` notional; a `2.5σ` three-candle cluster with at least `0.4%` impact and `$50k` notional; an absorption pattern; or `+150%` 1h quote volume versus the prior hour with at least `$250k` current notional.
 - Stealth requires a ready volume baseline and means at least `+110%` 1h volume while absolute 3m price movement is at most `1.2%`.
-- Divergence means 1m and 3m move in opposite directions with both absolute moves above `0.65%`.
-- Frontend price fallbacks must align to the backend impulse thresholds. `Building` remains an explicitly labeled display-only early state at `+0.25%` (1m) or `+0.80%` (3m).
+- Divergence means 1m and 3m move in opposite directions with both absolute moves above `0.65%`, or the coin's own lines if those are higher.
+- Frontend price fallbacks use the lowest impulse lines as they are, because a board row does not carry the coin's volatility. A row can therefore say Moonwalking or Breakout without an alert. `Building` remains an explicitly labeled display-only early state at `+0.25%` (1m) or `+0.80%` (3m).
 - Persistence appears after two repeated presences/streak observations; a count appears from three onward. Rank shift is board position change, not price change.
 
 ### 2.2 Alert event evolution
@@ -57,7 +57,7 @@ Classes to keep present and validated: `token-row table-row`, `token-pct-gain`, 
 - The Alerts control counts grouped signal transitions, not every raw detector firing.
 - The Alerts Center opens on `Signals`, where one coin owns one evolving event.
 - Users can switch to `Pulse` to inspect raw detector output without losing the fast scanner.
-- Each evolving event exposes its state path, current modifier, confidence, contributing detector count, and latest evidence.
+- Each evolving event exposes its state path, current modifier, priority, contributing detector count, and latest evidence.
 - Browser notifications require an explicit user gesture and are sent only for the backend `notify` slice.
 
 ---

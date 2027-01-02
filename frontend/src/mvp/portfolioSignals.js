@@ -1,3 +1,5 @@
+import { readLabelWords } from "../utils/signalWords.js";
+
 function finite(value) {
   if (value === null || value === undefined || value === "" || typeof value === "boolean") {
     return null;
@@ -154,7 +156,7 @@ export function describePosture(intel) {
   // board non-movers still get a short line under the chip.
   const shortRead =
     intel?.signal?.short_read ||
-    intel?.signal?.label ||
+    readLabelWords(intel?.signal?.label) ||
     intel?.read?.short ||
     null;
   return {

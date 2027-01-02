@@ -3404,11 +3404,6 @@ a.news-item-title:hover {
     background: rgba(241, 180, 58, 0.06);
 }
 
-.mw-alert-banner[data-tone="favorable"] {
-    border-left-color: var(--sentiment-pos, #45ffb3);
-    background: rgba(69, 255, 179, 0.05);
-}
-
 .mw-alert-banner[data-tone="risk"] {
     border-left-color: var(--sentiment-neg, #ff6b6b);
     background: rgba(255, 107, 107, 0.05);

@@ -12,7 +12,7 @@ const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getT
 const line = (overrides = {}) => {
   const firstTs = overrides.first_ts ?? at(30, 18);
   return {
-    words: "Start of a rise, several signs agree",
+    words: "Start of a rise, extended and unproven",
     running: false,
     count: 1,
     first_ts: firstTs,
@@ -73,7 +73,7 @@ describe("a finished signal", () => {
 
     const [row] = rows();
     expect(within(row).getByText("9:10 PM")).toBeInTheDocument();
-    expect(within(row).getByText("Start of a rise, several signs agree")).toBeInTheDocument();
+    expect(within(row).getByText("Start of a rise, extended and unproven")).toBeInTheDocument();
     expect(figures(row)).toEqual([
       "Price then $412.5",
       "Next hour +1.50%",
@@ -83,9 +83,9 @@ describe("a finished signal", () => {
   });
 
   it.each([
-    ["Strong selling, several signs agree", -2, "-2.00%", "down"],
-    ["Strong selling, several signs agree", 2, "+2.00%", "up"],
-    ["Start of a rise, several signs agree", -2, "-2.00%", "down"],
+    ["Strong selling", -2, "-2.00%", "down"],
+    ["Strong selling", 2, "+2.00%", "up"],
+    ["Start of a rise, extended and unproven", -2, "-2.00%", "down"],
   ])("%s, then %d%%: shows where the price went, not whether the signal was right", async (words, pct, text, tone) => {
     await show([line({ words, move_pct: pct })]);
 

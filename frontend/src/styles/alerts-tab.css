@@ -920,11 +920,6 @@
   background: linear-gradient(90deg, rgba(93, 64, 129, 0.13), transparent 86%);
 }
 
-.bh-event-read[data-tone="favorable"] {
-  border-left-color: rgba(255, 172, 86, 0.88);
-  background: linear-gradient(90deg, rgba(255, 139, 54, 0.12), transparent 86%);
-}
-
 .bh-event-read[data-tone="watch"] {
   border-left-color: rgba(0, 226, 209, 0.68);
   background: linear-gradient(90deg, rgba(0, 180, 170, 0.09), transparent 86%);

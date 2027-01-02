@@ -11,6 +11,10 @@ import json
 from math import isfinite
 from typing import Any
 
+try:
+    from alert_events import shown_only
+except ImportError:  # package-style imports from the repo root
+    from backend.alert_events import shown_only
 
 LIVE_RANKING_MODEL_VERSION = "live-strength-v1"
 LIVE_RANKING_SNAPSHOT_VERSION = "live-strength-v1-snapshot-v3"
@@ -200,7 +204,7 @@ def build_live_rankings(
 
     alert_counts: dict[str, dict[str, int]] = {}
     for alert in alert_rows:
-        if not isinstance(alert, dict):
+        if not isinstance(alert, dict) or shown_only(alert):
             continue
         sym = _symbol(alert.get("symbol") or alert.get("product_id"))
         if not sym:

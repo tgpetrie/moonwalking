@@ -114,10 +114,10 @@ Actions look like controls; statuses look like indicators.
 
 ## 8. Alerts tab (`AlertsTab.jsx`)
 
-- **HOT RIGHT NOW** has a two-line header: the title line, then
+- **EXTENDED, UNPROVEN** (the top strip) has a two-line header: the title line, then
   `Tape: <state> · Fresh n · Leaders n · Weakening n`. No large controls, no pills.
 - **Three sections**, each independently collapsible with `aria-expanded` and
-  `aria-controls`: HOT RIGHT NOW, Evolving Events and Watchlist Attention.
+  `aria-controls`: EXTENDED, UNPROVEN, Evolving Events and Watchlist Attention.
 - **Order is decided once**, when the first alerts payload arrives: EVOLVING goes
   above an empty WATCHLIST, and WATCHLIST goes first when it has attention. The
   order is then **frozen** for the life of the tab, so later polls never make

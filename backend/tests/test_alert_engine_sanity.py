@@ -133,6 +133,20 @@ def test_breadth_intensity_stays_positive_in_red_tape():
     assert pressure.label in {"Fear", "Cautious"}
 
 
+def test_an_empty_volume_row_does_not_stop_the_scan():
+    def scan(volume_snapshot):
+        alerts, _, pressure = compute_alerts(
+            price_snapshot={"AAA": {"price": 1.0, "pct_1m": 2.0, "pct_3m": 3.0}},
+            volume_snapshot=volume_snapshot,
+            minute_volumes={},
+            state=AlertEngineState(),
+        )
+        return pressure.index, sorted(alert["type"] for alert in alerts)
+
+    assert scan({"AAA": None}) == scan({}) == scan(None)
+    assert scan({})[1]
+
+
 def test_prune_is_deterministic_for_same_input():
     alerts = [
         _mk_alert("AAA-USD", "coin_reversal_down", "high", pct_1m=-1.2),

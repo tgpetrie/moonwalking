@@ -44,12 +44,12 @@ def format_delivery(event: dict[str, Any]) -> tuple[str, str]:
     )
     state = str(event.get("primary_state") or event.get("title") or "Signal")
     modifier = str(event.get("modifier") or "").strip()
-    confidence = event.get("confidence")
+    priority = event.get("confidence")  # hand-added points, not a probability
     path = str((event.get("evidence") or {}).get("event_path") or state)
     subject = f"Moonwalkings: {symbol} {state}"
     lines = [
         f"{symbol} · {state}" + (f" · {modifier}" if modifier else ""),
-        f"Confidence: {confidence if confidence is not None else 'unavailable'}",
+        f"Priority: {priority if priority is not None else 'unavailable'}",
         f"Evolution: {path}",
         f"Detections: {int(event.get('alert_count') or 0)}",
         str(event.get("message") or "Signal event updated."),

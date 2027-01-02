@@ -3,6 +3,7 @@ import { CoinOpen } from "../mvp/CoinDetail.jsx";
 import { getBackendBase } from "../config/api.js";
 import { StatusChip, feedStatus } from "../mvp/Desk.jsx";
 import { describeEvidenceTier } from "../mvp/portfolioSignals.js";
+import { TOP_BAND_WORDS } from "../utils/signalWords.js";
 import "../styles/scorecard-redesign.css";
 
 const API_BASE = getBackendBase();
@@ -92,6 +93,7 @@ const SETUP_NAMES = {
   STRONG_SELL: "Strong Sell",
   SELL_WATCH: "Sell Watch",
   UNCLASSIFIED: "Unnamed setup",
+  "CONTINUATION FAVORED": TOP_BAND_WORDS,
   CAUTION: "Caution",
   NEUTRAL: "Neutral",
   WATCH: "Watch",

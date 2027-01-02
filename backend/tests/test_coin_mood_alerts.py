@@ -17,6 +17,10 @@ def _types(alerts: list[dict]) -> set[str]:
     return out
 
 
+# What the engine is told about a coin that moves and trades like most.
+ORDINARY_COIN = {"volatility_before_pct_hour": 0.8, "volume_24h_usd": 5_000_000.0}
+
+
 def _assert_no_market_symbols(alerts: list[dict]) -> None:
     for a in alerts or []:
         sym = str(a.get("symbol") or "").upper()
@@ -238,12 +242,19 @@ def test_coin_persistence_gainer_emits_after_streak():
     last_alerts: list[dict] = []
     for _ in range(4):
         prices = {
-            "BTC-USD": {"price": 50000.0, "pct_1m": 0.3, "pct_3m": 2.2, "pct_1h": 3.5},
+            "BTC-USD": {
+                "price": 50000.0,
+                "pct_1m": 0.3,
+                "pct_3m": 2.2,
+                "pct_1h": 3.5,
+                **ORDINARY_COIN,
+            },
             "ETH-USD": {
                 "price": 3000.0,
                 "pct_1m": -0.2,
                 "pct_3m": -1.8,
                 "pct_1h": -2.1,
+                **ORDINARY_COIN,
             },
         }
         last_alerts, state, _ = compute_alerts(
@@ -547,7 +558,13 @@ def test_coin_exhaustion_top_emits_after_persistent_run_and_flip():
     # Build persistent upside streak.
     for _ in range(4):
         prices = {
-            "BTC-USD": {"price": 50000.0, "pct_1m": 0.35, "pct_3m": 2.3, "pct_1h": 2.8}
+            "BTC-USD": {
+                "price": 50000.0,
+                "pct_1m": 0.35,
+                "pct_3m": 2.3,
+                "pct_1h": 2.8,
+                **ORDINARY_COIN,
+            }
         }
         compute_alerts(
             price_snapshot=prices,
@@ -564,7 +581,13 @@ def test_coin_exhaustion_top_emits_after_persistent_run_and_flip():
 
     # Flip down while 3m context still up -> fakeout + exhaustion top.
     flip_prices = {
-        "BTC-USD": {"price": 49900.0, "pct_1m": -1.25, "pct_3m": 2.4, "pct_1h": 2.5}
+        "BTC-USD": {
+            "price": 49900.0,
+            "pct_1m": -1.25,
+            "pct_3m": 2.4,
+            "pct_1h": 2.5,
+            **ORDINARY_COIN,
+        }
     }
     alerts, _, _ = compute_alerts(
         price_snapshot=flip_prices,

@@ -102,7 +102,7 @@ describe("shared priority engine", () => {
         ...deterministicInput.alerts,
         alert({
           id: "current-risk",
-          type_key: "social_divergence",
+          type_key: "divergence",
           ts_ms: NOW - 20_000,
           evidence: {
             pct_3m: 2,
@@ -123,7 +123,7 @@ describe("shared priority engine", () => {
   it("transitions stale risk to Fading and lets current bullish evidence win", () => {
     const currentRisk = alert({
       id: "current-risk-boundary",
-      type_key: "social_divergence",
+      type_key: "divergence",
       ts_ms: NOW - PRIORITY_FADING_MS + 1,
     });
     expect(buildPriorityItems({ alerts: [currentRisk], nowMs: NOW })[0]).toMatchObject({
@@ -133,7 +133,7 @@ describe("shared priority engine", () => {
 
     const staleRisk = alert({
       id: "stale-risk",
-      type_key: "social_divergence",
+      type_key: "divergence",
       ts_ms: NOW - PRIORITY_FADING_MS,
       evidence: {
         pct_3m: 2,
@@ -198,6 +198,18 @@ describe("shared priority engine", () => {
 
     expect(evidence).toEqual([live]);
     expect(buildPriorityItems({ alerts: evidence, nowMs: NOW })).toHaveLength(1);
+  });
+
+  it("never counts social alerts, which are only shown", () => {
+    const social = ["social_divergence", "sentiment_spike", "engagement_surge_1h"].map(
+      (type_key) => alert({ id: type_key, type_key, severity: "critical" })
+    );
+    const withSocial = [...deterministicInput.alerts, ...social];
+
+    expect(buildPriorityItems({ ...deterministicInput, alerts: withSocial })).toEqual(
+      buildPriorityItems(deterministicInput)
+    );
+    expect(buildPriorityItems({ ...deterministicInput, alerts: social })).toEqual([]);
   });
 
   it("keeps semantic output invariant when display-only subsets change", () => {

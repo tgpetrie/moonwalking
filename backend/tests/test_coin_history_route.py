@@ -130,7 +130,7 @@ def test_coin_history_route_returns_what_has_been_graded(tmp_path, monkeypatch):
         for line in data["recent_signals"]
     ] == [
         ("Building signal", True, 1),
-        ("Start of a rise, several signs agree", False, 3),
+        ("Start of a rise, extended and unproven", False, 3),
     ]
     assert data["older_signals_left_out"] is False
 

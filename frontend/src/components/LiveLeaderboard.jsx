@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { TOP_BAND_WORDS, liveLabelWords } from "../utils/signalWords.js";
 import "../styles/live-leaderboard.css";
 
 const COMPONENT_LABELS = {
@@ -11,7 +12,7 @@ const COMPONENT_LABELS = {
 };
 
 const FRIENDLY_LABELS = {
-  Leading: "Hot right now",
+  Leading: TOP_BAND_WORDS,
   Strong: "Looking good",
   Building: "Warming up",
   Mixed: "No clear direction",
@@ -110,7 +111,7 @@ function LeaderRow({ item, expanded, onToggle, onInfo }) {
           {item.live_score}
         </span>
         <span className={`lb-row__label ${labelClass(item.live_label)}`}>
-          {item.live_label}
+          {liveLabelWords(item.live_label)}
         </span>
         <span className="lb-row__quality" title={`${item.observed_inputs} of ${item.expected_inputs} data sources available — more sources = more reliable score`}>
           {item.observed_inputs}/{item.expected_inputs}

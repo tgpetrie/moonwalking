@@ -87,7 +87,7 @@ export const ROW_CUE_LEGEND = [
     tone: "neutral",
     label: "Whale / Volume",
     source: "Alert + board",
-    detail: "Aggregated USD flow: 3σ 1m volume with ≥0.3% impact and $25k notional; a 2.5σ three-candle cluster with ≥0.4% impact and $50k; absorption; or +150% 1h volume with ≥$250k. Not a single trader.",
+    detail: "Aggregated USD flow: 1m volume 3σ above the coin's usual minute with ≥0.3% impact and $25k notional; a 2.5σ three-candle cluster with ≥0.4% impact and $50k; absorption; or +150% 1h volume with ≥$250k. Not a single trader.",
   },
   {
     key: "stealth",

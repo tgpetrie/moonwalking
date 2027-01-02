@@ -51,6 +51,7 @@ def started(monkeypatch, real_startup):
         "_alert_rules_evaluator_loop",
         "_owner_portfolio_refresh_loop",
         "_backfill_1h_baseline_thread",
+        "_spot_volume_loop",
     ],
 )
 def test_the_first_request_to_the_server_starts_each_loop_once(started, loop):

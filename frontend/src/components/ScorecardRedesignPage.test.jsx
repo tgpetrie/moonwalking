@@ -336,6 +336,10 @@ describe("humanizeLabel", () => {
   });
 
   // These are the labels the live backend actually returns.
+  it("calls the strongest stored read extended and unproven", () => {
+    expect(humanizeLabel("CONTINUATION FAVORED")).toBe("Extended, unproven");
+  });
+
   it("stops unmapped internal constants from shouting", () => {
     expect(humanizeLabel("BREAKDOWN CONFIRMED")).toBe("Breakdown confirmed");
     expect(humanizeLabel("MIXED — NO CLEAR EDGE")).toBe("Mixed — no clear edge");

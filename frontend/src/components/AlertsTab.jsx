@@ -5,6 +5,7 @@ import { coinbaseSpotUrl, getExternalAlertSourceUrl } from "../utils/coinbaseUrl
 import { getMarketPressure } from "../utils/marketPressure";
 import { stripLeadingSymbol } from "../utils/alertText";
 import { normalizeEventType } from "../utils/alerts_normalize.js";
+import { TOP_BAND_WORDS, readLabelWords } from "../utils/signalWords.js";
 import {
   PRIORITY_FADING_MS,
   buildPriorityEvidence,
@@ -444,8 +445,9 @@ const pickWatchPrice = (a, latestBySymbol = {}) => {
 
 const moodFromHeat = (heat) => {
   if (!Number.isFinite(heat)) return { mood: "Unavailable", tone: "neutral", detail: "Market pressure has not been measured yet." };
-  if (heat >= 67) return { mood: "Bullish", tone: "bull", detail: "Buy pressure is leading right now." };
-  if (heat <= 33) return { mood: "Bearish", tone: "bear", detail: "Sell pressure is leading right now." };
+  // Neutral is 41 to 60, as on the front page and in the server's own label.
+  if (heat > 60) return { mood: "Bullish", tone: "bull", detail: "Buy pressure is leading right now." };
+  if (heat <= 40) return { mood: "Bearish", tone: "bear", detail: "Sell pressure is leading right now." };
   return { mood: "Neutral", tone: "neutral", detail: "Pressure is balanced. Signals may chop." };
 };
 
@@ -561,7 +563,7 @@ function PriorityStrip({ items = [], nowMs, onOpenCoinSentiment = null, marketPr
   const summary = deriveTapeState(items, marketPressure);
 
   return (
-    <section className="bh-priority-strip" aria-label="Hot right now">
+    <section className="bh-priority-strip" aria-label={TOP_BAND_WORDS}>
       <div className="bh-priority-strip__head">
         <button
           type="button"
@@ -571,7 +573,7 @@ function PriorityStrip({ items = [], nowMs, onOpenCoinSentiment = null, marketPr
           aria-controls="bh-priority-body"
         >
           <span className="bh-section-chevron" aria-hidden="true">{open ? "▾" : "▶"}</span>
-          <span className="bh-priority-strip__title">Hot Right Now</span>
+          <span className="bh-priority-strip__title">{TOP_BAND_WORDS}</span>
           <span className="bh-priority-strip__sub">Live shortlist</span>
         </button>
         <div className="bh-priority-strip__meta">7m model</div>
@@ -739,7 +741,7 @@ function EventReadContent({ eventRead, whyText, readHistory }) {
     <>
       <div className="bh-event-read__eyebrow">THE READ</div>
       <div className="bh-event-read__line">
-        <span className="bh-event-read__label">{eventRead.label}</span>
+        <span className="bh-event-read__label">{readLabelWords(eventRead.label)}</span>
         {eventRead.condition ? <span className="bh-event-read__condition">{eventRead.condition}</span> : null}
       </div>
       {eventRead.summary ? <div className="bh-event-read__summary">{eventRead.summary}</div> : null}
@@ -1017,7 +1019,7 @@ export default function AlertsTab({
   const [coinFilter, setCoinFilter] = useState(() => forcedCoin || "ALL");
 
   // Section disclosure state — all three live here so they share one architecture.
-  // HOT RIGHT NOW always starts expanded. Watchlist + Evolving are set once after
+  // The top strip always starts expanded. Watchlist + Evolving are set once after
   // alert data first arrives (alertsMeta gate) and frozen for the mount lifetime.
   const [sectionOrder, setSectionOrder] = useState("watchlist-first");
   const [priorityOpen, setPriorityOpen] = useState(true);

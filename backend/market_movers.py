@@ -113,6 +113,14 @@ def _coin(row: Any) -> dict[str, Any] | None:
     }
 
 
+def _reports_volume(row: Any) -> bool:
+    """Whether Coinbase said what this pair traded. Zero is an answer."""
+    return isinstance(row, dict) and any(
+        _number(row.get(field)) is not None
+        for field in ("approximate_quote_24h_volume", "volume_24h")
+    )
+
+
 def tradable_coins(products: Iterable[Any], floor: float) -> dict[str, dict[str, Any]]:
     """One entry per coin. A pair over the volume floor wins, then ``-USD``.
 
@@ -130,6 +138,49 @@ def tradable_coins(products: Iterable[Any], floor: float) -> dict[str, dict[str,
         if kept is None or rank > kept[0]:
             best[coin["symbol"]] = (rank, coin)
     return {symbol: coin for symbol, (_, coin) in best.items()}
+
+
+class DollarVolumes:
+    """Each coin's 24-hour dollar volume, from the last product list anyone read.
+
+    The list is one request for every coin. Whoever reads it hands it over here,
+    and whoever needs a coin's volume asks here, so nothing has to ask Coinbase
+    about one coin at a time.
+    """
+
+    MAX_AGE_SECONDS = HOUR
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._read_at: float | None = None
+        self._volumes: dict[str, float] = {}
+
+    def remember(self, products: Iterable[Any], now: float) -> None:
+        # A pair without a volume stays unknown here. The scan reads it as zero.
+        reported = [row for row in products if _reports_volume(row)]
+        coins = tradable_coins(reported, min_volume_usd())
+        if not coins:  # an empty answer says nothing about any coin
+            return
+        with self._lock:
+            self._read_at = now
+            self._volumes = {
+                symbol: coin["volume_usd"] for symbol, coin in coins.items()
+            }
+
+    def age(self, now: float) -> float | None:
+        """Seconds since the list was read. None when it never was."""
+        with self._lock:
+            return None if self._read_at is None else now - self._read_at
+
+    def by_symbol(self, now: float) -> dict[str, float]:
+        """Volume by coin. Empty when the last list is too old to speak for today."""
+        with self._lock:
+            if self._read_at is None or now - self._read_at > self.MAX_AGE_SECONDS:
+                return {}
+            return dict(self._volumes)
+
+
+volumes = DollarVolumes()
 
 
 # ------------------------------------------------------------------ decisions

@@ -8,9 +8,12 @@ from portfolio_mode import PortfolioService, get_held_symbols
 
 
 def _event(symbol, confidence, notify_eligible=False):
+    """Two separate sources and a coin people trade: only the points decide."""
     return {
         "symbol": symbol,
         "confidence": confidence,
+        "families": ["derivatives", "price"],
+        "evidence": {"volume_floor_met": True},
         "notify_eligible": notify_eligible,
         "delivery_tier": "notify" if notify_eligible else "signal",
     }

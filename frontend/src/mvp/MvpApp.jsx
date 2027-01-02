@@ -23,6 +23,7 @@ import bhabitRabbitStencil from "../assets/brand/moon-rabbit-silhouette.svg";
 import PasswordField from "./PasswordField.jsx";
 import { Activity, Bell, ClipboardCheck, LayoutDashboard, ListChecks, LogOut, Pin, PinOff, Settings, ShieldAlert, UserRound, Wallet } from "lucide-react";
 import { CoinDetailProvider, CoinOpen } from "./CoinDetail.jsx";
+import { liveLabelWords } from "../utils/signalWords.js";
 import "../styles/mvp-shell.css";
 // Cockpit design layer for every member route; last so it wins the cascade.
 import "../styles/cockpit.css";
@@ -1598,7 +1599,7 @@ export function WatchlistsPage({
                   {holdings ? <ResultCell result={resultFor(item)} /> : null}
                   {showScore ? <div className="mw-watchlist-asset__meta">
                     {market?.score !== null && market?.score !== undefined ? <span>Live score {Math.round(market.score)}</span> : null}
-                    {market?.label ? <span>{market.label}</span> : null}
+                    {market?.label ? <span>{liveLabelWords(market.label)}</span> : null}
                   </div> : null}
                   {showNotes ? <input
                     type="text"

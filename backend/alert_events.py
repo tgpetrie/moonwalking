@@ -10,7 +10,7 @@ import math
 import time
 
 
-EVENT_RULE_VERSION = "event-evolution-v1-2026-07-14"
+EVENT_RULE_VERSION = "event-evolution-v2-2027-01-02"
 DEFAULT_EVENT_GAP_SECONDS = 10 * 60
 DEFAULT_EVENT_RETENTION_SECONDS = 20 * 60
 
@@ -148,14 +148,58 @@ def _family(alert: dict[str, Any]) -> str:
     return key or "unknown"
 
 
+# Families that do not come from the Coinbase tape. Price, momentum, flow and
+# structure are all worked out from the same trades, so when they agree it is one
+# source saying one thing in several ways. A type with no family of its own counts
+# with the tape too: everything that raises alerts today reads it, and a name
+# nobody has placed yet must not pass for a second source.
+_SOURCES_BESIDE_THE_TAPE = frozenset({"derivatives"})
+# Shown, never counted: it has not beaten a price-only baseline in the outcome log.
+_NEVER_A_SOURCE = frozenset({"social"})
+MIN_SOURCES_TO_NOTIFY = 2
+
+
+def shown_only(alert: dict[str, Any]) -> bool:
+    """True for an alert people may see but no score or decision may use."""
+    return _family(alert) in _NEVER_A_SOURCE
+
+
+def independent_sources(families: Iterable[str]) -> int:
+    """How many separate sources of information stand behind an event."""
+    counted = {str(item).lower() for item in families or []} - _NEVER_A_SOURCE
+    beside = counted & _SOURCES_BESIDE_THE_TAPE
+    return len(beside) + (1 if counted - beside else 0)
+
+
+def _volume_floor_met(alerts: list[dict[str, Any]]) -> bool | None:
+    """Whether the coin trades enough in 24 hours to be worth a message.
+
+    The engine writes the answer into every alert, and the newest answer speaks
+    for the event. None means nobody knew, which also covers an event whose
+    alerts were all saved before this rule existed.
+    """
+    for alert in reversed(alerts):
+        evidence = alert.get("evidence")
+        if isinstance(evidence, dict) and "volume_floor_met" in evidence:
+            met = evidence["volume_floor_met"]
+            return met if isinstance(met, bool) else None
+    return None
+
+
+def _may_notify(families: Iterable[str], volume_floor_met: Any) -> bool:
+    """The gate in front of every notification bar, whatever the points say."""
+    return (
+        independent_sources(families) >= MIN_SOURCES_TO_NOTIFY
+        and volume_floor_met is True
+    )
+
+
 def _modifiers(alerts: list[dict[str, Any]]) -> list[str]:
     families = {_family(alert) for alert in alerts}
     types = {_type_key(alert) for alert in alerts}
     out: list[str] = []
     if "flow" in families:
         out.append("Flow")
-    if "social" in families:
-        out.append("Social")
     if "derivatives" in families:
         out.append("Derivatives")
     if any(
@@ -173,6 +217,16 @@ def _modifiers(alerts: list[dict[str, Any]]) -> list[str]:
     ):
         out.append("Heating")
     return out
+
+
+# What a modifier adds to an event's message. It says what was seen, and never
+# calls it confirmation: most of it comes from the same trades as the move.
+_MODIFIER_WORDS = {
+    "Flow": "on heavy trading",
+    "Social": "with social attention",
+    "Derivatives": "with futures activity",
+    "Heating": "still heating up",
+}
 
 
 def _next_state(current: str | None, candidate: str, alert: dict[str, Any]) -> str:
@@ -195,6 +249,14 @@ def _event_id(symbol: str, first_ts_ms: int) -> str:
 def _event_confidence(
     state: str, alerts: list[dict[str, Any]], modifiers: list[str]
 ) -> tuple[int, dict[str, int]]:
+    """Hand-added points, 0 to 99. Not a probability; people read it as "priority".
+
+    Several kinds of detector still add points here although they share one
+    source. The stored label depends on this number, and graded signals are
+    grouped by that label, so the sum stays as it was. What the points may no
+    longer do on their own is make an event critical or send it: see
+    independent_sources.
+    """
     families = {_family(alert) for alert in alerts}
     highest_severity = max(
         (
@@ -217,8 +279,10 @@ def _event_confidence(
     return min(99, sum(components.values())), components
 
 
-def _severity_for(confidence: int, state: str) -> str:
-    if confidence >= 90 or (state == "Reversal Risk" and confidence >= 84):
+def _severity_for(confidence: int, state: str, sources: int) -> str:
+    if sources >= MIN_SOURCES_TO_NOTIFY and (
+        confidence >= 90 or (state == "Reversal Risk" and confidence >= 84)
+    ):
         return "critical"
     if confidence >= 78:
         return "high"
@@ -307,7 +371,7 @@ def derive_event_read(
     """Create a concise market interpretation without issuing a trade command."""
     evidence = evidence if isinstance(evidence, dict) else {}
     context = context if isinstance(context, dict) else {}
-    family_set = {str(item).lower() for item in families or []}
+    family_set = {str(item).lower() for item in families or []} - _NEVER_A_SOURCE
     modifier_set = {str(item).lower() for item in modifiers or []}
     family_count = len(family_set)
     pct = _read_pct(evidence)
@@ -335,7 +399,7 @@ def derive_event_read(
         ):
             label = "BREAKDOWN CONFIRMED"
             tone = "risk"
-            summary = "Selling pressure has multiple confirmations and the earlier move is failing."
+            summary = "Selling is strong and the earlier move is failing."
         elif resolved_direction == "down":
             label = "DOWNSIDE PRESSURE BUILDING"
             tone = "risk"
@@ -354,11 +418,14 @@ def derive_event_read(
         summary = "The available evidence is pointing in different directions."
     elif state == "Moonwalking":
         if confidence >= 85 and effective_family_count >= 2:
+            # Graded signals are grouped by this name, so it stays as it is.
+            # People are shown "Extended, unproven" (signalWords.js).
             label = "CONTINUATION FAVORED"
-            tone = "favorable"
-            condition = "while the move keeps independent confirmation"
+            tone = "neutral"
+            condition = None
             summary = (
-                "The move is unusually strong and more than one signal source agrees."
+                "The price has already made a big move. "
+                "Nothing yet shows it will keep going."
             )
         else:
             label = "STRONG · STILL UNPROVEN"
@@ -367,10 +434,13 @@ def derive_event_read(
             summary = "The price move is strong, but confirmation is still limited."
     elif state == "Breakout":
         if confidence >= 78 and effective_family_count >= 2:
-            label = "CONTINUATION FAVORED"
-            tone = "favorable"
-            condition = "while the breakout remains confirmed"
-            summary = "Price momentum and independent activity are confirming the move."
+            label = "CONTINUATION FAVORED"  # shown as "Extended, unproven" too
+            tone = "neutral"
+            condition = None
+            summary = (
+                "The price has already broken out. "
+                "Nothing yet shows it will keep going."
+            )
         else:
             label = "EARLY — WATCH FOR CONFIRMATION"
             tone = "watch"
@@ -414,8 +484,6 @@ def derive_event_read(
     confirmations: list[str] = []
     if "flow" in family_set or "flow" in modifier_set:
         confirmations.append("heavy flow")
-    if "social" in family_set or "social" in modifier_set:
-        confirmations.append("social attention")
     if "derivatives" in family_set or "derivatives" in modifier_set:
         confirmations.append("derivatives activity")
     if "momentum" in family_set:
@@ -463,11 +531,11 @@ def derive_event_read(
 # because it often wasn't.
 _PLAIN_READS = {
     "Moonwalking": {
-        "CONTINUATION FAVORED": "Very strong rise, several signs agree",
+        "CONTINUATION FAVORED": "Very strong rise, extended and unproven",
         "STRONG · STILL UNPROVEN": "Very strong rise, little to back it up yet",
     },
     "Breakout": {
-        "CONTINUATION FAVORED": "Start of a rise, several signs agree",
+        "CONTINUATION FAVORED": "Start of a rise, extended and unproven",
         "EARLY — WATCH FOR CONFIRMATION": "Start of a rise, little to back it up yet",
     },
     "Building": {
@@ -478,7 +546,7 @@ _PLAIN_READS = {
     },
     "Reversal Risk": {
         "DOWNSIDE PRESSURE BUILDING": "Selling getting stronger",
-        "BREAKDOWN CONFIRMED": "Strong selling, several signs agree",
+        "BREAKDOWN CONFIRMED": "Strong selling",
         "REVERSAL RISK RISING": "The move may be turning around",
     },
 }
@@ -533,7 +601,11 @@ def _transition_path(transitions: list[dict[str, Any]]) -> str:
 
 
 def _build_event(
-    symbol: str, alerts: list[dict[str, Any]], retention_seconds: int
+    symbol: str,
+    alerts: list[dict[str, Any]],
+    retention_seconds: int,
+    *,
+    social_attention: bool = False,
 ) -> dict[str, Any]:
     alerts = sorted(alerts, key=lambda item: _ts_ms(item) or 0)
     first_ts = _ts_ms(alerts[0]) or int(time.time() * 1000)
@@ -558,6 +630,8 @@ def _build_event(
     state = current_state or "Building"
     modifiers = _modifiers(alerts)
     confidence, confidence_components = _event_confidence(state, alerts, modifiers)
+    if social_attention:
+        modifiers.append("Social")  # after the points, so it can only be read
     event_id = _event_id(symbol, first_ts)
     transition_ts = int(transitions[-1]["ts_ms"] if transitions else last_ts)
     primary_alert = alerts[-1]
@@ -567,6 +641,8 @@ def _build_event(
         else {}
     )
     families = sorted({_family(alert) for alert in alerts})
+    sources = independent_sources(families)
+    volume_floor_met = _volume_floor_met(alerts)
     detector_types = sorted({_type_key(alert) for alert in alerts})
     direction = _direction(primary_alert)
     if state == "Reversal Risk" and direction == "neutral":
@@ -591,11 +667,11 @@ def _build_event(
     base_symbol = symbol.split("-")[0]
     message = f"{base_symbol} {path or state}"
     if modifier:
-        message += f" with {modifier.lower()} confirmation"
-    message += f" ({len(alerts)} detection{'s' if len(alerts) != 1 else ''}, confidence {confidence})"
+        message += f", {_MODIFIER_WORDS[modifier]}"
+    message += f" ({len(alerts)} detection{'s' if len(alerts) != 1 else ''}, priority {confidence})"
 
-    notify_eligible = confidence >= 85 or (
-        state == "Reversal Risk" and confidence >= 80
+    notify_eligible = _may_notify(families, volume_floor_met) and (
+        confidence >= 85 or (state == "Reversal Risk" and confidence >= 80)
     )
     expires_ms = last_ts + (int(retention_seconds) * 1000)
     expires_at = datetime.fromtimestamp(
@@ -615,7 +691,7 @@ def _build_event(
         "modifiers": modifiers,
         "confidence": confidence,
         "confidence_components": confidence_components,
-        "severity": _severity_for(confidence, state),
+        "severity": _severity_for(confidence, state, sources),
         "direction": direction,
         "title": f"{state.upper()}: {base_symbol}",
         "message": message,
@@ -638,7 +714,8 @@ def _build_event(
             "event_modifier": modifier,
             "event_path": path,
             "detector_count": len(alerts),
-            "independent_families": len(families),
+            "independent_families": sources,
+            "volume_floor_met": volume_floor_met,
             "conflicting_directions": conflicting_directions,
         },
         "trade_url": primary_alert.get("trade_url")
@@ -656,10 +733,15 @@ def build_event_evolution(
     gap_seconds: int = DEFAULT_EVENT_GAP_SECONDS,
     retention_seconds: int = DEFAULT_EVENT_RETENTION_SECONDS,
 ) -> list[dict[str, Any]]:
-    """Build the latest grouped event for each symbol from raw alert history."""
+    """Build the latest grouped event for each symbol from raw alert history.
+
+    Social alerts are set aside before anything is worked out. An event only
+    says that there was some, and social alerts alone make no event.
+    """
     now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
     cutoff_ms = now_ms - (max(60, int(retention_seconds)) * 1000)
     by_symbol: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    social_attention: set[str] = set()
     for raw in alerts or []:
         if not isinstance(raw, dict):
             continue
@@ -667,7 +749,10 @@ def build_event_evolution(
         symbol = _product_id(raw)
         if ts is None or ts < cutoff_ms or not symbol:
             continue
-        by_symbol[symbol].append(raw)
+        if shown_only(raw):
+            social_attention.add(symbol)
+        else:
+            by_symbol[symbol].append(raw)
 
     events: list[dict[str, Any]] = []
     gap_ms = max(60, int(gap_seconds)) * 1000
@@ -687,7 +772,14 @@ def build_event_evolution(
         if current:
             groups.append(current)
         if groups:
-            events.append(_build_event(symbol, groups[-1], retention_seconds))
+            events.append(
+                _build_event(
+                    symbol,
+                    groups[-1],
+                    retention_seconds,
+                    social_attention=symbol in social_attention,
+                )
+            )
 
     events.sort(
         key=lambda item: (
@@ -710,7 +802,9 @@ def notification_candidates(
     Symbols in priority_symbols (user's portfolio holdings and watchlist)
     qualify at the lower Alerts-Center confidence bar instead of the
     standard notify bar, and are tagged so delivery/UI can surface that the
-    event concerns something the user actually holds.
+    event concerns something the user actually holds. Both bars are about
+    points only: an event also needs a second independent source and a coin
+    known to trade enough, or nobody is told.
     """
     priority = {
         str(sym).split("-")[0].upper() for sym in (priority_symbols or []) if sym
@@ -718,6 +812,9 @@ def notification_candidates(
     out: list[dict[str, Any]] = []
     for event in events or []:
         row = dict(event)
+        evidence = row.get("evidence") or {}
+        if not _may_notify(row.get("families"), evidence.get("volume_floor_met")):
+            continue
         base = str(row.get("symbol") or "").split("-")[0].upper()
         is_priority = base in priority
         if is_priority:

@@ -313,11 +313,21 @@ class SignalOutcomeStore:
                     "feature_schema_version TEXT",
                     "feature_snapshot_json TEXT",
                     "methodology_version TEXT",
+                    # Which rules raised the signal. NULL means it was stored
+                    # before the rules were written down with each result.
+                    "rule_version TEXT",
+                    "event_rule_version TEXT",
                 ):
-                    if col_def.split()[0] not in existing:
+                    if col_def.split()[0] in existing:
+                        continue
+                    try:
                         conn.execute(
                             f"ALTER TABLE signal_outcomes ADD COLUMN {col_def}"
                         )
+                    except sqlite3.OperationalError as exc:
+                        # Another server starting now added it a moment ago.
+                        if "duplicate column" not in str(exc):
+                            raise
                 # Existing rows were graded without a control group.  Label them
                 # rather than deleting them: they remain useful for research and
                 # for measuring attrition, and are simply never publishable.
@@ -410,8 +420,9 @@ class SignalOutcomeStore:
                     INSERT OR IGNORE INTO signal_outcomes (
                         signal_id, event_id, product_id, primary_state, read_label,
                         direction, confidence, started_ts, start_price, last_ts, last_price,
-                        feature_schema_version, feature_snapshot_json, methodology_version
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        feature_schema_version, feature_snapshot_json, methodology_version,
+                        rule_version, event_rule_version
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         str(event["id"]),
@@ -428,6 +439,8 @@ class SignalOutcomeStore:
                         feat_ver,
                         feat_json,
                         self.collection_methodology,
+                        event.get("rule_version"),
+                        event.get("event_rule_version"),
                     ),
                 )
 

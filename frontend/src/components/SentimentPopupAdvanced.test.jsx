@@ -142,7 +142,7 @@ describe("SentimentPopupAdvanced - Track Record", () => {
     market_period_minutes: 120,
     older_signals_left_out: false,
     recent_signals: [{
-      words: "Strong selling, several signs agree", running: false, count: 1,
+      words: "Strong selling", running: false, count: 1,
       first_ts: 1_800_000_000, last_ts: 1_800_000_000,
       price: 1234.5, move_pct: -1.5, high_pct: 0.25, low_pct: -2,
     }],
@@ -156,13 +156,13 @@ describe("SentimentPopupAdvanced - Track Record", () => {
     vi.mocked(fetchData).mockImplementation(async (url) => (String(url).includes("/coin-history/") ? signals : null));
     render(<SentimentPopupAdvanced isOpen onClose={vi.fn()} symbol="BTC" />);
 
-    expect(await within(record()).findByText("Strong selling, several signs agree")).toBeInTheDocument();
+    expect(await within(record()).findByText("Strong selling")).toBeInTheDocument();
     expect(within(record()).getByText("$1,234.5")).toBeInTheDocument();
     expect(asked("BTC")).toBe(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Refresh data" }));
     await waitFor(() => expect(asked("BTC")).toBe(2));
-    expect(within(record()).getByText("Strong selling, several signs agree")).toBeInTheDocument();
+    expect(within(record()).getByText("Strong selling")).toBeInTheDocument();
   });
 
   it("never shows one coin's signals under another", async () => {
@@ -172,12 +172,12 @@ describe("SentimentPopupAdvanced - Track Record", () => {
       return Promise.resolve(null);
     });
     const { rerender } = render(<SentimentPopupAdvanced isOpen onClose={vi.fn()} symbol="BTC" />);
-    expect(await within(record()).findByText("Strong selling, several signs agree")).toBeInTheDocument();
+    expect(await within(record()).findByText("Strong selling")).toBeInTheDocument();
 
     rerender(<SentimentPopupAdvanced isOpen onClose={vi.fn()} symbol="SOL" />);
     await waitFor(() => expect(asked("SOL")).toBe(1));
     expect(within(record()).getByText("Loading track record…")).toBeInTheDocument();
-    expect(within(record()).queryByText("Strong selling, several signs agree")).not.toBeInTheDocument();
+    expect(within(record()).queryByText("Strong selling")).not.toBeInTheDocument();
   });
 });
 
@@ -258,9 +258,9 @@ describe("SentimentPopupAdvanced - rendered semantic consistency", () => {
     vi.mocked(useData).mockReturnValue({
       activeAlerts: [
         {
-          id: "btc-social-divergence",
+          id: "btc-divergence",
           symbol: "BTC-USD",
-          type_key: "social_divergence",
+          type_key: "divergence",
           severity: "high",
           ts_ms: nowMs - 30_000,
           expires_at: new Date(nowMs + 5 * 60_000).toISOString(),

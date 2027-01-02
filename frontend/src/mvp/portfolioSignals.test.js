@@ -3,6 +3,7 @@ import {
   concentrationLabel,
   deriveHoldingRead,
   describeEvidenceTier,
+  describePosture,
   indexLiveRankings,
 } from "./portfolioSignals.js";
 
@@ -12,6 +13,13 @@ const holding = {
 };
 
 describe("Portfolio Mode holding reads", () => {
+  it("does not pass on a stored name that promises more", () => {
+    const shortRead = (signal) => describePosture({ posture: "developing", signal }).shortRead;
+    expect(shortRead({ label: "CONTINUATION FAVORED" })).toBe("Extended, unproven");
+    expect(shortRead({ label: "REVERSAL RISK RISING" })).toBe("REVERSAL RISK RISING");
+    expect(shortRead({})).toBeNull();
+  });
+
   it("requires adequate live evidence", () => {
     expect(deriveHoldingRead(holding, null).label).toBe("NOT ENOUGH PROOF");
     expect(
