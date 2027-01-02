@@ -318,10 +318,16 @@ class SignalOutcomeStore:
                     "rule_version TEXT",
                     "event_rule_version TEXT",
                 ):
-                    if col_def.split()[0] not in existing:
+                    if col_def.split()[0] in existing:
+                        continue
+                    try:
                         conn.execute(
                             f"ALTER TABLE signal_outcomes ADD COLUMN {col_def}"
                         )
+                    except sqlite3.OperationalError as exc:
+                        # Another server starting now added it a moment ago.
+                        if "duplicate column" not in str(exc):
+                            raise
                 # Existing rows were graded without a control group.  Label them
                 # rather than deleting them: they remain useful for research and
                 # for measuring attrition, and are simply never publishable.

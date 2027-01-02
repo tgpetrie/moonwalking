@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import functools
+import sqlite3
+
 import pytest
 
 
@@ -388,6 +391,40 @@ def test_results_from_before_the_rules_were_stored_are_left_alone(tmp_path):
     assert _row(reopened, "old")["rule_version"] is None
     assert _row(reopened, "old")["read_label"] == "CONTINUATION FAVORED"
     assert _row(reopened, "new")["rule_version"] == "rules-b"
+
+
+def _store_that_sees_no_columns(path, monkeypatch, failure=None):
+    """Open the store as a server that looked before another one added them."""
+
+    class LookedTooEarly(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.startswith("PRAGMA table_info"):
+                sql = "SELECT 1 WHERE 0"
+            elif sql.startswith("ALTER TABLE") and failure:
+                raise sqlite3.OperationalError(failure)
+            return super().execute(sql, *args)
+
+    connect = functools.partial(sqlite3.connect, factory=LookedTooEarly)
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    return SignalOutcomeStore(path)
+
+
+def test_two_servers_can_add_the_new_columns_at_once(tmp_path, monkeypatch):
+    path = tmp_path / "outcomes.sqlite"
+    SignalOutcomeStore(path).observe([_event()], {"KITE": 100}, now_ts=1000)
+
+    second = _store_that_sees_no_columns(path, monkeypatch)
+
+    event = {**_event("signal-2"), "rule_version": "rules-b"}
+    second.observe([event], {"KITE": 100}, now_ts=1010)
+    assert _row(second, "signal-1")["rule_version"] is None
+    assert _row(second, "signal-2")["rule_version"] == "rules-b"
+
+
+def test_any_other_failure_to_add_a_column_is_not_hidden(tmp_path, monkeypatch):
+    path = tmp_path / "outcomes.sqlite"
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+        _store_that_sees_no_columns(path, monkeypatch, failure="disk I/O error")
 
 
 def test_complete_count_matches_status_complete(tmp_path):

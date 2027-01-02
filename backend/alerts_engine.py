@@ -753,10 +753,10 @@ def _move_line(
     alerts use. "Normally" is the hour before the last three minutes, so a jump
     does not raise the line that it, or the turn after it, is held to.
 
-    Without a measured volatility the stricter fallback applies. It
-    also applies to a thin coin, and to one whose 24-hour volume is unknown: one
-    small trade can move such a price by a percent, and between trades the coin
-    looks calmer than it is.
+    Without a measured volatility the stricter fallback applies. It also applies
+    to a thin coin, and to one whose 24-hour volume is unknown: one small trade
+    can move such a price by a percent, and between trades the coin looks calmer
+    than it is.
     """
     seconds = _WINDOW_SECONDS[window]
     k = thresholds["strong_move_line_k" if strong else "move_line_k"]
@@ -2800,6 +2800,10 @@ def compute_alerts(
         (alerts, updated_state, market_pressure)
     """
     t = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
+    # A coin with an empty volume row is one whose volume nobody knows.
+    volume_snapshot = {
+        sym: row for sym, row in (volume_snapshot or {}).items() if row is not None
+    }
     _warm_return_hist(state, price_snapshot, t)
 
     all_alerts: list[dict] = []

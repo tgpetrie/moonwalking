@@ -17895,11 +17895,12 @@ def _compute_snapshots_from_cache():
             try:
                 _signal_features_ts = int(time.time())
                 # Control-matching inputs, gathered universe-wide in the same
-                # scan as the ranking they describe. The volatility is the one
-                # the engine judged these moves by, read moments ago. Failures
-                # here degrade the snapshot rather than the signal path: a
-                # missing volatility map means peers cannot be matched later,
-                # not that the scan stops.
+                # scan as the ranking they describe. The volatility is the whole
+                # last hour, from the same read the engine used; the engine's
+                # lines leave out the newest three minutes. Failures here
+                # degrade the snapshot rather than the signal path: a missing
+                # volatility map means peers cannot be matched later, not that
+                # the scan stops.
                 try:
                     _signal_liquidity = latest_quote_volume_by_product(
                         _signal_features_ts
