@@ -12176,9 +12176,26 @@ def get_coin_alerts():
         )
 
 
+def _signed_in_user_id():
+    """The signed-in person's id, or None when nobody is signed in or the
+    sign-in cannot be read."""
+    try:
+        from watchlist import get_authenticated_user
+
+        user = get_authenticated_user()
+        return int(user["id"]) if user else None
+    except Exception:
+        logging.debug("Sign-in lookup failed", exc_info=True)
+        return None
+
+
 @app.route("/api/alerts")
 def get_alerts_contract():
-    """Canonical alerts endpoint: active (deduped) + recent + meta."""
+    """Canonical alerts endpoint: active (deduped) + recent + meta.
+
+    ``notify`` uses the signed-in person's own coins. With nobody signed in it
+    is the plain list, the same for everyone.
+    """
     try:
         limit = int(request.args.get("limit", 50))
     except Exception:
@@ -12224,8 +12241,14 @@ def get_alerts_contract():
         ]
         signals = _enrich_signal_events(build_event_evolution(event_source))[:limit]
         # Request path: cached holdings only (never a network call here).
+        user_id = _signed_in_user_id()
         notify = notification_candidates(
-            signals, priority_symbols=_notification_priority_symbols(fetch=False)
+            signals,
+            priority_symbols=(
+                _notification_priority_symbols(user_id=user_id, fetch=False)
+                if user_id
+                else None
+            ),
         )
         active_meta = {
             "pre_family_cap_count": len(active_raw),
@@ -12261,7 +12284,9 @@ def get_alerts_contract():
         }
 
         try:
-            return jsonify(_json_sanitize_for_api(payload))
+            body = _json_sanitize_for_api(payload)
+            # An answer made for one person is never cached for another.
+            return _private_json(body) if user_id else jsonify(body)
         except Exception as ser_err:
             logging.exception(
                 "Error serializing canonical alerts endpoint payload "

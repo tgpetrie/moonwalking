@@ -1404,10 +1404,15 @@ def held_symbols_for_user(user_id, *, fetch: bool = False) -> set[str]:
 
     Resolution order, each strictly scoped to ``user_id``:
 
-    1. The user's own linked Coinbase account (their OAuth token).
+    1. The user's own linked Coinbase account (their OAuth token), only with
+       ``fetch=True``: its holdings are not kept in memory, so reading them
+       always goes over the network.
     2. The env-key account — only when this user *is* the configured owner,
        which preserves existing owner behaviour unchanged.
     3. Manual cost-basis rows the user entered themselves.
+
+    With ``fetch=False`` nothing here touches the network, so it is safe on
+    request paths.
 
     A signed-in user who is neither linked nor the owner gets an empty set; the
     process-global owner service is never consulted on their behalf. Never
@@ -1418,7 +1423,7 @@ def held_symbols_for_user(user_id, *, fetch: bool = False) -> set[str]:
 
     symbols: set[str] = set()
 
-    client = _oauth_client_for_user(user_id)
+    client = _oauth_client_for_user(user_id) if fetch else None
     if client is not None:
         try:
             symbols |= PortfolioService(client).held_symbols(fetch=True)
