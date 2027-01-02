@@ -17146,7 +17146,9 @@ def _notification_priority_symbols(*, user_id=None, fetch=False):
         try:
             from alert_rules import user_watchlist_symbols
 
-            symbols |= user_watchlist_symbols(user_id)
+            saved = user_watchlist_symbols(user_id)
+            # Saving drops the dash, so a starred AAA-USD is kept as AAAUSD.
+            symbols |= saved | {_coin_scope_symbol(sym) for sym in saved}
         except Exception:
             pass
         return symbols

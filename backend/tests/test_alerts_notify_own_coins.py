@@ -23,7 +23,7 @@ import watchlist
 # Made-up coins. A LOUD signal is strong enough to notify everybody. The others
 # only reach the notify list of someone who follows that coin.
 LOUD = {"ALOUD", "BLOUD", "SLOUD", "NLOUD"}
-QUIET = {"AHELD", "AWATCH", "BHELD", "BWATCH", "SHELD", "SWATCH", "NQUIET"}
+QUIET = {"AHELD", "AWATCH", "BHELD", "BWATCH", "SHELD", "SWATCH", "NQUIET", "NUSD"}
 
 
 def _alert(symbol):
@@ -95,7 +95,9 @@ def people(tmp_path, monkeypatch):
     monkeypatch.setattr(portfolio_mode, "_SERVICE", service)
     monkeypatch.setenv("COINBASE_PORTFOLIO_OWNER_EMAIL", "owner@example.test")
     # The global watchlist set, which the background pass also uses.
-    monkeypatch.setattr(backend_app, "watchlist_db", {"AWATCH", "BWATCH", "SWATCH"})
+    everyone = {"AWATCH", "BWATCH", "SWATCH"}
+    monkeypatch.setattr(watchlist, "watchlist_db", everyone)
+    monkeypatch.setattr(backend_app, "watchlist_db", everyone)
 
     alerts = deque(_alert(symbol) for symbol in sorted(LOUD | QUIET))
     monkeypatch.setattr(backend_app, "alerts_log_main", alerts)
@@ -110,12 +112,16 @@ def people(tmp_path, monkeypatch):
     )
 
 
-def _ask(user_id=None):
+def _browser(user_id=None):
     client = backend_app.app.test_client()
     if user_id:
         with client.session_transaction() as session:
             session[watchlist._SESSION_USER_KEY] = user_id
-    response = client.get("/api/alerts")
+    return client
+
+
+def _ask(user_id=None):
+    response = _browser(user_id).get("/api/alerts")
     assert response.status_code == 200
     return response
 
@@ -163,6 +169,21 @@ def test_a_signed_in_person_gets_only_their_own_coins(people):
 
     # Somebody else's answer is not left over for the next visitor.
     assert _marked(_ask().json) == set()
+
+
+@pytest.mark.parametrize(
+    ("saved_as", "coin"),
+    [("NQUIET-USD", "NQUIET"), ("NQUIET", "NQUIET"), ("NUSD", "NUSD")],
+)
+def test_a_saved_coin_counts_however_it_was_saved(people, saved_as, coin):
+    """Starring a coin saves it as AAA-USD, typing it in saves plain AAA."""
+    user_id = _person("saver")
+    saved = _browser(user_id).post(
+        "/api/watchlists/list-saver/items", json={"itemKey": saved_as}
+    )
+    assert saved.status_code == 201
+
+    assert _marked(_ask(user_id).json) == {coin}
 
 
 def test_a_sign_in_that_cannot_be_read_counts_as_nobody(people, monkeypatch):
