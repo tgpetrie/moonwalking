@@ -526,3 +526,38 @@ remains unavailable until a stock feed is connected.
 Verification: 10 targeted backend tests and 4 watchlist frontend tests pass;
 the full frontend suite passes (`40 files, 495 tests`). A live authenticated
 browser pass returned `81/81 matched` quotes for the current list.
+
+### P3.2 Agents page narrator (local model briefing)
+
+Status: Open - deferred until the paper trading loop settles and the host is chosen
+
+The Agents page has a narrator hook (`backend/local_ai/client.py`,
+`summarize_observations`), but nothing calls it: no route, no runner step and
+no panel. `BHABIT_LLM_ENABLED=1` today only changes the on/off label. It was
+committed as found on 2026-10-12 and never finished; no decision dropped it.
+
+Build it this way:
+
+- Use the chart-worker pattern (`scripts/chart_narration.py` on
+  `codex/macro-chart-20261018`): the model only picks which observation IDs to
+  mention and in what order; trusted code writes every sentence. Reject any ID
+  not in the input. Free model text never reaches the page.
+- Model: `qwen3:14b` first. In the 2026-10-26 source-audit pilot
+  (`docs/research/LOCAL_AI_SOURCE_PILOT.md` on
+  `codex/local-ai-source-pilot-20261026`), Qwen 3.5 9B passed all checks on
+  7/20 cases and Qwen 3 14B on 13/20. The 9B failures were mostly made-up
+  evidence IDs (valid ID sets 11/20 vs 17/20). That pilot tested source
+  extraction, not narration.
+- Add a read-only route and a cached briefing panel. Ollama calls took 11-19 s
+  on the PC, so never call the model on page load.
+- Before the panel shows anything, add the eval cases from
+  `docs/developer/LOCAL_AGENTS.md`: uses only supplied observations, keeps
+  missing data missing, no buy/sell instructions, required format, no success
+  rates while the track record is unmeasured.
+
+Open question - where it runs: the public site runs on the MacBook Air
+(Apple M3, 8 GB unified memory, Ollama installed). `qwen3:14b` (Q4_K_M,
+9.3 GB) and `bonsai-2:27b` (Q2_0, 8.3 GB with its vision projector) both
+exceed 8 GB and will not run there alongside the site. Options: run it on the
+PC and publish the cached briefing, use a smaller model on the Mac and
+re-run the evals, or move hosting to a machine with more memory.
