@@ -332,6 +332,13 @@ def test_whale_high_zscore_high_confidence():
     assert any("5." in f or "σ" in f for f in result["supportingFactors"])
 
 
+@pytest.mark.parametrize("z_vol", [3.2, 5.5])
+def test_whale_volume_is_compared_with_the_usual_minute(z_vol):
+    """The engine compares with the median minute, so "average" would be wrong."""
+    factors = _interp("WHALE_MOVE", "up", {"z_vol": z_vol})["supportingFactors"]
+    assert any(f"{z_vol}σ above its usual minute" in factor for factor in factors)
+
+
 def test_whale_baseline_not_ready_lowers_confidence():
     ev_warm = {"z_vol": 3.5, "candle_pct": 1.5, "baseline_ready": True}
     ev_cold = {"z_vol": 3.5, "candle_pct": 1.5, "baseline_ready": False}

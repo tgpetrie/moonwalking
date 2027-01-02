@@ -46,7 +46,7 @@ Classes to keep present and validated: `token-row table-row`, `token-pct-gain`, 
 - The Legend identifies the executable rules as `v0 heuristic` and states that alignment does not imply statistical calibration.
 - Every cue lists its exact current trigger and whether it comes from the backend alert engine, a frontend board fallback, or both.
 - Backend impulse thresholds are canonical: Breakout/Dump at `0.55%` (1m) or `1.90%` (3m); Moonshot/Crater at `1.00%` (1m) or `2.60%` (3m).
-- Whale means aggregated Coinbase volume, not a detected person or single trade: `3σ` one-minute quote flow with at least `0.3%` price impact and `$25k` notional; a `2.5σ` three-candle cluster with at least `0.4%` impact and `$50k` notional; an absorption pattern; or `+150%` 1h quote volume versus the prior hour with at least `$250k` current notional.
+- Whale means aggregated Coinbase volume, not a detected person or single trade: one-minute quote flow `3σ` above the coin's usual minute (its median, on a log scale) with at least `0.3%` price impact and `$25k` notional; a `2.5σ` three-candle cluster with at least `0.4%` impact and `$50k` notional; an absorption pattern; or `+150%` 1h quote volume versus the prior hour with at least `$250k` current notional.
 - Stealth requires a ready volume baseline and means at least `+110%` 1h volume while absolute 3m price movement is at most `1.2%`.
 - Divergence means 1m and 3m move in opposite directions with both absolute moves above `0.65%`.
 - Frontend price fallbacks must align to the backend impulse thresholds. `Building` remains an explicitly labeled display-only early state at `+0.25%` (1m) or `+0.80%` (3m).

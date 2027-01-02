@@ -193,11 +193,13 @@ def _interpret_whale(direction: str, ev: dict) -> dict:
     if z_vol is not None:
         if z_vol >= 5.0:
             score += 25
-            supporting.append(f"Volume deviation extreme: {z_vol:.1f}σ above average")
+            supporting.append(
+                f"Volume deviation extreme: {z_vol:.1f}σ above its usual minute"
+            )
         elif z_vol >= 3.0:
             score += 18
             supporting.append(
-                f"Volume deviation significant: {z_vol:.1f}σ above average"
+                f"Volume deviation significant: {z_vol:.1f}σ above its usual minute"
             )
         elif z_vol >= 2.0:
             score += 10

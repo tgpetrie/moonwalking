@@ -43,7 +43,7 @@ These defaults come from `DEFAULT_THRESHOLDS` in `backend/alerts_engine.py`.
 | Moonshot / crater | `abs(1m) >= 1.00%` or `abs(3m) >= 2.60%` |
 | Breakout / dump | `abs(1m) >= 0.55%` or `abs(3m) >= 1.90%` |
 | Generic impulse consideration | `1m >= 1.25%` or `3m >= 2.0%` |
-| Whale move | minute-volume z-score `>= 3.0`, 3-candle cluster z-score `>= 2.5`, candle move `>= 0.3%`, or 1h volume surge `>= 150%`; minimum absolute volume `500` |
+| Whale move | one minute's dollar volume `3.0` or more spreads above the coin's usual minute, with a candle move `>= 0.3%` and `$25,000`; three candles at `2.5` or more, with `>= 0.4%` and `$50,000`; or 1h volume surge `>= 150%` with `$250,000` |
 | Stealth move | 1h volume change `> 110%` while `abs(3m price) < 1.2%` |
 | Divergence | opposite/disagreeing 1m and 3m moves with each side `>= 0.65%` |
 | Coin FOMO | MPI `>= 72`, MPI delta over 60s `>= 6`, 3m `>= 1.8%`, 1m `>= 0.6%`, acceleration `>= 0.9` |

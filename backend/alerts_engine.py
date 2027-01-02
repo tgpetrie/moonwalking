@@ -57,6 +57,10 @@ from move_lines import move_threshold
 
 logger = logging.getLogger(__name__)
 
+# The least a minute's log volume is taken to vary (about a quarter more or less),
+# so a coin whose minutes are all alike does not turn every wobble into a whale.
+MIN_LOG_VOLUME_SPREAD = 0.25
+
 
 # ---------------------------------------------------------------------------
 # Alert taxonomy
@@ -126,7 +130,9 @@ DEFAULT_THRESHOLDS = {
     "breakout_3m_pct": 1.90,  # >= this on 3m -> breakout/dump
     "impulse_1m_pct": 1.25,  # minimum to even consider 1m impulse
     "impulse_3m_pct": 2.0,  # minimum to even consider 3m impulse
-    # Whale (volume surge)
+    # Whale (volume surge). The z-scores compare log volume with its median: see
+    # _volume_baseline. 3.0, 2.5, 5.0 and the other z cutoffs in
+    # _detect_whale_alerts were set when they compared it with a plain mean.
     "whale_z_score": 3.0,  # single-candle z-score vs rolling baseline
     "whale_cluster_z": 2.5,  # 3-candle cluster z-score
     "whale_candle_pct": 0.3,  # min abs(candle_pct) for whale move
@@ -971,6 +977,31 @@ def _detect_impulse_alerts(
     return alerts
 
 
+def _volume_baseline(volumes: list[float]) -> tuple[float, float] | None:
+    """The usual log volume of a minute and its spread, from the traded minutes.
+
+    Volume is lopsided: one huge minute lifts a mean, and a standard deviation
+    even more, so after the first spike the next one looks normal. The median of
+    the logs and the median distance from it (MAD) hardly notice. 1.4826 puts the
+    MAD on the scale of a standard deviation. None when fewer than ten minutes
+    traded.
+    """
+    logs = [math.log(volume) for volume in volumes if volume > 0]
+    if len(logs) < 10:
+        return None
+    usual = median(logs)
+    mad = median(abs(value - usual) for value in logs)
+    return usual, max(1.4826 * mad, MIN_LOG_VOLUME_SPREAD)
+
+
+def _volume_z(volume: float, baseline: tuple[float, float] | None) -> float:
+    """How many spreads a volume is above its usual minute. 0 when unknown."""
+    if baseline is None or volume <= 0:
+        return 0.0
+    usual, spread = baseline
+    return (math.log(volume) - usual) / spread
+
+
 def _detect_whale_alerts(
     price_snapshot: dict[str, dict],
     volume_snapshot: dict[str, dict],
@@ -1043,34 +1074,21 @@ def _detect_whale_alerts(
                     latest_close or latest_open or price or 0
                 )
 
-            baseline_rows = rows[-61:-1]
-            baseline_vols = [
-                (
-                    _to_float_or_none(m.get("quote_vol"))
-                    or ((m.get("vol", 0) or 0) * (m.get("close", 0) or price or 0))
-                )
-                for m in baseline_rows
-                if (m.get("vol", 0) or 0) > 0
+            minute_vols = [
+                _to_float_or_none(m.get("quote_vol"))
+                or ((m.get("vol", 0) or 0) * (m.get("close", 0) or price or 0))
+                for m in rows
             ]
-            if len(baseline_vols) < 10:
-                baseline_vols = [
-                    (
-                        _to_float_or_none(m.get("quote_vol"))
-                        or ((m.get("vol", 0) or 0) * (m.get("close", 0) or price or 0))
-                    )
-                    for m in rows[-61:-1]
-                    if (m.get("vol", 0) or 0) > 0
-                ]
-            n = len(baseline_vols)
-            if n >= 10:
-                mean_vol = sum(baseline_vols) / n
-                variance = sum((v - mean_vol) ** 2 for v in baseline_vols) / n
-                std_vol = variance**0.5 if variance > 0 else 0
-                z_vol = (latest_vol - mean_vol) / std_vol if std_vol > 0 else 0
 
-                sorted_vols = sorted(baseline_vols)
-                median_vol = sorted_vols[n // 2]
-                vol_ratio = (latest_vol / median_vol) if median_vol > 0 else 0
+            def baseline_before(newest: int):
+                """The hour of candles before the newest ones, which are on trial."""
+                return _volume_baseline(minute_vols[-60 - newest : -newest])
+
+            baseline = baseline_before(1)
+            if baseline is not None:
+                z_vol = _volume_z(latest_vol, baseline)
+                median_vol = math.exp(baseline[0])
+                vol_ratio = latest_vol / median_vol
 
                 candle_pct = (
                     ((latest_close - latest_open) / latest_open * 100)
@@ -1079,16 +1097,8 @@ def _detect_whale_alerts(
                 )
 
                 # 3-candle cluster
-                cluster_vol = (
-                    sum(
-                        _to_float_or_none(m.get("quote_vol"))
-                        or ((m.get("vol", 0) or 0) * (m.get("close", 0) or price or 0))
-                        for m in rows[-3:]
-                    )
-                    if len(rows) >= 3
-                    else latest_vol
-                )
-                cluster_z = (cluster_vol / 3 - mean_vol) / std_vol if std_vol > 0 else 0
+                cluster_vol = sum(minute_vols[-3:])
+                cluster_z = _volume_z(cluster_vol / 3, baseline_before(3))
 
                 # WHALE MOVE: z >= 3.0 + price impact
                 if (
@@ -1154,11 +1164,9 @@ def _detect_whale_alerts(
                 ):
                     # Check repeat pattern
                     absorption_count = 0
-                    for m in rows[-6:-1]:
-                        m_vol = _to_float_or_none(m.get("quote_vol")) or (
-                            (m.get("vol", 0) or 0) * (m.get("close", 0) or price or 0)
-                        )
-                        m_z = (m_vol - mean_vol) / std_vol if std_vol > 0 else 0
+                    pulse_baseline = baseline_before(6)
+                    for m, m_vol in zip(rows[-6:-1], minute_vols[-6:-1]):
+                        m_z = _volume_z(m_vol, pulse_baseline)
                         m_pct = (
                             (
                                 (m.get("close", 0) - m.get("open", 1))

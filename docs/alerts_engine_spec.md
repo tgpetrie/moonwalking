@@ -147,6 +147,18 @@ The 1-minute and 3-minute price-move percentages above, and the relative-strengt
 
 Every alert says what its coin was like when it fired: `volatility_before_pct_hour`, `volume_24h_usd` and `volume_floor_met` (true, false, or null when unknown) in `evidence`. The 24-hour volumes come from Coinbase's product list, one request for every coin, shared with the mover alerts and read again when it is more than five minutes old.
 
+### Whale volume
+
+A minute's dollar volume is scored against the coin's usual minute:
+
+`z = (ln(volume) - median) / max(1.4826 x MAD, 0.25)`
+
+The median, and the MAD (the median distance from it), are those of the log volumes of the hour of candles before the ones on trial: the 60 before a single candle, the 60 before all three of a cluster, and the 60 before the last six for the earlier pulses of an absorption.
+
+- Minutes without trades are left out. With fewer than ten traded minutes there is no score and no alert.
+- The 0.25 is for a coin whose minutes are all alike (MAD 0). There, a minute needs about twice the usual volume to score 3.
+- The cutoffs are 3.0 (single), 2.5 (cluster), 2.5 (absorption), 2.0 (its earlier pulses) and 5.0 (critical).
+
 ## Market pressure
 
 `compute_market_pressure` gives one number from 0 (everything falling) to 100 (everything rising). 50 means no side is leading.
@@ -203,6 +215,7 @@ Stream-level dedupe:
 ## Remaining limitations
 
 - The multiples 3 and 7 in the lines per coin were chosen by how many alerts they let through, not by what happened afterwards.
+- The whale cutoffs were set when volume was compared with a mean and a standard deviation. They have not been chosen again for the median.
 - USD notional gates are bootstrap values pending historical calibration by liquidity cohort.
 - The engine now samples return-history and EMA detectors once per wall-clock minute, but full recorded replay remains required to validate their thresholds.
 - Full-universe 1m/3m returns now feed breadth before board selection; stablecoin/wrapped-asset cohort exclusions remain to be formalized.
@@ -225,3 +238,4 @@ When updating thresholds or schema fields, add a short note here with:
 - **Market pressure: direction first.** Before, volume and the size of the imbalance raised the number whichever way coins moved: a market falling on heavy volume read Neutral, or even Risk-On, and a dead-quiet one read Fear. Replayed on one-minute candles from 2026-09-06 to 2026-10-12, the share of broad-fall minutes (average 3-minute move of all coins under -0.35%) that read above Neutral went from 47% to none, and quiet minutes now read Neutral. `coin_fomo` fires less often: 8 times before, none after, in that replay.
 - **One family cannot notify** (`event-evolution-v2-2027-01-02`). Price, momentum, flow, structure and unplaced types all come from the Coinbase tape and count as one source; an event needs two before it can be critical or notify. Of 1,205,229 stored signals from 2026-09-06 to 2027-01-02, 748,495 had the points to notify before. Stored signals do not record their families, but every type the engine raises reads the same trades, so none would notify now.
 - **Lines per coin, and a volume floor for notifying.** Fixed percentages asked the same of every coin, so the jumpiest fifth raised 45 critical alerts per coin a day and the calmest 6. Replayed on four days of one-minute candles spread over 2026-09-06 to 2026-10-12, with a floor of $200,000: all alerts went from 17,154 to 11,026 a day, critical ones from 3,302 to 525, and the jumpiest fifth to 5 critical per coin a day. Turns (fakeout, reversal, divergence, exhaustion) went from 197 to 9 a day: both the run and the turn must now be unusual for the coin. An event about a coin under the floor, or with an unknown volume, still shows but cannot notify. About two thirds of coin-days in that data are under $200,000.
+- **Whale volume against the median.** A minute was compared with the mean and the standard deviation of the hour, so one huge minute hid the ones after it, and two of a cluster's three candles sat in their own baseline. The cutoffs are unchanged, so they now ask for more. On every one-minute candle from 2026-09-06 to 2026-10-12, for the 217 coins the server scans: 320 whale alerts a day before and 165 after, critical ones 115 before and 10 after. The live server reads minute volumes for at most 60 coins at a time, so its numbers are lower.
