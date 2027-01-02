@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CoinOpen } from "../mvp/CoinDetail.jsx";
 import { getBackendBase } from "../config/api.js";
 import { deriveDashboardCadence } from "../config/cadence.js";
 import { readGuestItems } from "../context/WatchlistContext.jsx";
 import { formatPrice } from "../utils/format.js";
+import { glide, wantsLessMotion } from "../utils/glide.js";
 import { tokenIconUrl } from "../utils/tokenIcon.js";
 import { useCoinIconMap } from "../utils/coinIcons.js";
 import RiskLevelsChart from "./RiskLevelsChart.jsx";
@@ -152,14 +153,43 @@ function stopWords(row) {
   return `${name} ${Math.abs(row.distance_to_stop_pct).toFixed(1)}% down`;
 }
 
+// The lanes in portfolio-risk-board.css are built from rows of 2px. A card takes
+// as many as its own height needs, plus the 18px gap under it.
+const fitLane = (card, height) => card.style.setProperty("--prb-rows", Math.ceil((height + 18) / 2));
+
+// A card that takes part in a glide cannot be clicked until the glide is over, so cards that will not move stay out of it.
+function chooseMovers(board, moves) {
+  const cards = [...board.children];
+  const moving = cards.map(moves);
+  cards.forEach((card, index) => card.toggleAttribute("data-still", !moving[index]));
+}
+
 export function RiskLevelCard({ row, source, iconUrl }) {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const cardRef = useRef(null);
-  // Expanding moves the card onto its own full-width row, so bring it back into view.
-  useEffect(() => {
-    if (expanded) cardRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-  }, [expanded]);
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const card = cardRef.current;
+    const sizes = new ResizeObserver(([entry]) => fitLane(card, entry.borderBoxSize[0].blockSize));
+    sizes.observe(card, { box: "border-box" });
+    return () => sizes.disconnect();
+  }, []);
+  const move = (change, chart) => {
+    const card = cardRef.current;
+    const board = card.parentElement;
+    // Details only move the cards below in the same column. A chart spans all columns, so with one open any card can move.
+    const anyCard = chart || board.querySelector(".prb-card--expanded");
+    chooseMovers(board, (other) => anyCard || (other.offsetLeft === card.offsetLeft && other.offsetTop >= card.offsetTop));
+    return glide(change, () => fitLane(card, card.getBoundingClientRect().height));
+  };
+  // The chart takes the card out of its lane onto a full-width row, and back. Either way, keep it in view.
+  const follow = () => cardRef.current?.scrollIntoView?.({ block: "nearest", behavior: wantsLessMotion() ? "auto" : "smooth" });
+  const toggleDetails = () => {
+    const moved = move(() => { setOpen((shown) => !shown); setExpanded(false); });
+    if (expanded) moved.then(follow);
+  };
+  const toggleChart = () => move(() => setExpanded((shown) => !shown), true).then(follow);
   const plan = row.plan || {};
   const entry = row.entry || {};
   const signal = plan.top_signal || {};
@@ -191,8 +221,9 @@ export function RiskLevelCard({ row, source, iconUrl }) {
   const riskWords = RISK_WORDS[plan.available ? row.status : "unavailable"] || RISK_WORDS.unavailable;
   const verdict = cardVerdict(row);
   const detailsId = `risk-details-${row.product_id || row.symbol}`;
+  const glideName = `coin-card-${String(row.product_id || row.symbol).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   return (
-    <article ref={cardRef} className={`mw-panel prb-card prb-card--${row.status}${open ? " prb-card--open" : ""}${expanded ? " prb-card--expanded" : ""}`} aria-label={`${row.symbol} risk levels`}>
+    <article ref={cardRef} style={{ viewTransitionName: glideName }} className={`mw-panel prb-card prb-card--${row.status}${open ? " prb-card--open" : ""}${expanded ? " prb-card--expanded" : ""}`} aria-label={`${row.symbol} risk levels`}>
       <div className="prb-card__body">
       <div className="prb-card__heading">
         <div className="prb-card__title">
@@ -216,7 +247,7 @@ export function RiskLevelCard({ row, source, iconUrl }) {
       <div className="prb-card__line">
         <span>{plan.available || (held && row.stop_price != null) ? stopWords(row) : (plan.reason || "Not enough history yet.")}</span>
         {source === "portfolio" && row.market_value_usd != null && <span>{money(row.market_value_usd)} held</span>}
-        <button type="button" className="prb-more" aria-expanded={open} aria-controls={detailsId} onClick={() => { setOpen(!open); if (open) setExpanded(false); }}>
+        <button type="button" className="prb-more" aria-expanded={open} aria-controls={detailsId} onClick={toggleDetails}>
           {open ? "Less" : "Details"}
         </button>
       </div>
@@ -258,7 +289,7 @@ export function RiskLevelCard({ row, source, iconUrl }) {
             <p className="prb-entry-note">{entrySignal.action}</p>
           </> : <p className="prb-unavailable">{entry.reason || "Not enough history for an entry read yet."}</p>}
         </section>
-        <button type="button" className="mw-button mw-button--ghost mw-button--sm prb-toggle" aria-expanded={expanded} aria-controls={`risk-chart-${row.product_id}`} onClick={() => setExpanded(!expanded)}>
+        <button type="button" className="mw-button mw-button--ghost mw-button--sm prb-toggle" aria-expanded={expanded} aria-controls={`risk-chart-${row.product_id}`} onClick={toggleChart}>
           {expanded ? "Hide chart" : "Explore levels"}
         </button>
       </> : <p className="prb-unavailable">{plan.reason || "Not enough history yet."}</p>}
@@ -275,6 +306,7 @@ export default function PortfolioRiskBoard({ owner = "guest" }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showDust, setShowDust] = useState(false);
+  const gridRef = useRef(null);
   const refresh = useRef(() => {});
   useEffect(() => {
     let disposed = false;
@@ -321,6 +353,12 @@ export default function PortfolioRiskBoard({ owner = "guest" }) {
   const visibleRows = useMemo(() => (showDust ? [...material, ...dust] : material), [showDust, material, dust]);
   const symbols = useMemo(() => visibleRows.map((row) => row.symbol), [visibleRows]);
   const icons = useCoinIconMap(symbols);
+  const toggleDust = () => {
+    // Dust always comes last, so no other card moves for it. Fewer than four cards are the exception:
+    // they share the whole width, and make room for it.
+    chooseMovers(gridRef.current, (_card, index) => index >= material.length || material.length < 4);
+    glide(() => setShowDust((shown) => !shown));
+  };
   const counts = data?.summary?.counts || {};
   const entryCounts = data?.summary?.entry_counts || {};
   const entryTotal = Object.values(entryCounts).reduce((sum, value) => sum + (value || 0), 0);
@@ -363,9 +401,9 @@ export default function PortfolioRiskBoard({ owner = "guest" }) {
           <p>Entry reads describe where price sits against its own measured support, resistance, volume baseline, and live signal state. They are not buy instructions, forecasts, or orders, and no entry outcome has been measured yet.</p>
         </section>}
         {data.rows.length ? <>
-          <div className="prb-grid">{visibleRows.map((row) => <RiskLevelCard key={row.product_id} row={row} source={data.source} iconUrl={icons.get(row.symbol)} />)}</div>
+          <div className="prb-lanes"><div className="prb-grid" ref={gridRef}>{visibleRows.map((row) => <RiskLevelCard key={row.product_id} row={row} source={data.source} iconUrl={icons.get(row.symbol)} />)}</div></div>
           {dust.length > 0 && <button type="button" className="mw-button mw-button--ghost prb-dust" aria-expanded={showDust}
-            onClick={() => setShowDust(!showDust)}>{showDust ? "Hide" : "Show"} dust ({dust.length})</button>}
+            onClick={toggleDust}>{showDust ? "Hide" : "Show"} dust ({dust.length})</button>}
         </>
           : <section className="mw-panel prb-empty"><h2>{data.source === "portfolio" ? "No crypto positions to show" : "No watchlist coins yet"}</h2><p>{data.source === "portfolio" ? "Cash balances do not need crypto risk levels." : "Add coins to your watchlist or connect your Coinbase portfolio."}</p><a href={data.source === "portfolio" ? "/app/portfolio" : "/"} className="mw-button mw-button--ghost">{data.source === "portfolio" ? "Open portfolio" : "Open live board"}</a></section>}
       </>}

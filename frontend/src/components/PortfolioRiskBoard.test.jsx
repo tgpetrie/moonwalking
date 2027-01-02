@@ -193,6 +193,126 @@ describe("Portfolio Risk Board", () => {
   });
 });
 
+describe("the card columns", () => {
+  const rows = ["AAA", "BBB", "CCC", "DDD"].map((symbol) => ({ ...row, product_id: `${symbol}-USD`, symbol }));
+  // Two columns, placed the way a browser would: AAA and CCC on the left, BBB and DDD on the right.
+  const place = (cards) => cards.forEach((card, index) => {
+    Object.defineProperty(card, "offsetLeft", { configurable: true, value: (index % 2) * 400 });
+    Object.defineProperty(card, "offsetTop", { configurable: true, value: Math.floor(index / 2) * 200 });
+  });
+  async function board(shown = rows) {
+    vi.stubGlobal("fetch", vi.fn(() => respond(payload({ rows: shown }))));
+    render(<PortfolioRiskBoard />);
+    await screen.findByRole("article", { name: "AAA risk levels" });
+    place(screen.getAllByRole("article"));
+    return screen.getAllByRole("article");
+  }
+  // A browser that can glide makes the change, then says when everything has arrived.
+  function browserGlides() {
+    let arrive;
+    const finished = new Promise((resolve) => { arrive = resolve; });
+    document.startViewTransition = vi.fn((change) => { change(); return { ready: Promise.resolve(), finished }; });
+    return arrive;
+  }
+  const press = (card, name) => fireEvent.click(within(card).getByRole("button", { name }));
+  const names = (cards) => cards.map((card) => card.getAttribute("aria-label").split(" ")[0]);
+  const taking = (cards) => names(cards.filter((card) => !card.hasAttribute("data-still")));
+  const isOpen = (card) => within(card).getByRole("button", { name: /^(Details|Less)$/ }).getAttribute("aria-expanded") === "true";
+  afterEach(() => { delete document.startViewTransition; delete Element.prototype.scrollIntoView; });
+
+  it("keeps the sort order and lets several cards stay open, also where the browser cannot glide", async () => {
+    const cards = await board();
+    expect(document.startViewTransition).toBeUndefined();
+    openDetails(cards[3]);
+    openDetails(cards[0]);
+    expect(names(screen.getAllByRole("article"))).toEqual(["AAA", "BBB", "CCC", "DDD"]);
+    expect(cards.map(isOpen)).toEqual([true, false, false, true]);
+    press(cards[0], "Less");
+    expect(cards.map(isOpen)).toEqual([false, false, false, true]);
+    expect(within(cards[0]).queryByRole("region", { name: "AAA protection read" })).not.toBeInTheDocument();
+    expect(within(cards[3]).getByRole("region", { name: "DDD protection read" })).toBeInTheDocument();
+  });
+
+  it("glides only the cards that can move, so the others can still be clicked", async () => {
+    browserGlides();
+    const cards = await board();
+    expect(cards.map((card) => card.style.viewTransitionName)).toEqual(["coin-card-aaa-usd", "coin-card-bbb-usd", "coin-card-ccc-usd", "coin-card-ddd-usd"]);
+    openDetails(cards[0]);
+    expect(isOpen(cards[0])).toBe(true);
+    expect(taking(cards)).toEqual(["AAA", "CCC"]);
+    openDetails(cards[3]);
+    expect(taking(cards)).toEqual(["DDD"]);
+    // The chart spans every column, so from here any card can move.
+    press(cards[3], "Explore levels");
+    expect(taking(cards)).toEqual(["AAA", "BBB", "CCC", "DDD"]);
+    openDetails(cards[1]);
+    expect(taking(cards)).toEqual(["AAA", "BBB", "CCC", "DDD"]);
+    expect(document.startViewTransition).toHaveBeenCalledTimes(4);
+  });
+
+  it("glides dust in and out without the cards above it", async () => {
+    browserGlides();
+    const cards = await board([...rows, { ...row, product_id: "EEE-USD", symbol: "EEE", market_value_usd: 0.42 }]);
+    expect(names(cards)).toEqual(["AAA", "BBB", "CCC", "DDD"]);
+    fireEvent.click(screen.getByRole("button", { name: "Show dust (1)" }));
+    expect(taking(screen.getAllByRole("article"))).toEqual(["EEE"]);
+    const dust = screen.getByRole("article", { name: "EEE risk levels" });
+    fireEvent.click(screen.getByRole("button", { name: "Hide dust (1)" }));
+    expect(dust).not.toBeInTheDocument();
+    expect(dust).not.toHaveAttribute("data-still");
+    expect(document.startViewTransition).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets a few cards take part when dust makes them share the width", async () => {
+    browserGlides();
+    await board([rows[0], { ...row, product_id: "EEE-USD", symbol: "EEE", market_value_usd: 0.42 }]);
+    fireEvent.click(screen.getByRole("button", { name: "Show dust (1)" }));
+    expect(taking(screen.getAllByRole("article"))).toEqual(["AAA", "EEE"]);
+  });
+
+  it("changes at once for someone who asked for less motion", async () => {
+    browserGlides();
+    vi.stubGlobal("matchMedia", (query) => ({ matches: query === "(prefers-reduced-motion: reduce)" }));
+    const cards = await board();
+    openDetails(cards[1]);
+    expect(isOpen(cards[1])).toBe(true);
+    expect(document.startViewTransition).not.toHaveBeenCalled();
+  });
+
+  it("brings a card into view after its chart has opened or closed, not while it is still moving", async () => {
+    const arrive = browserGlides();
+    const seen = [];
+    Element.prototype.scrollIntoView = function scrollIntoView() { seen.push(this.getAttribute("aria-label")); };
+    const cards = await board();
+    openDetails(cards[2]);
+    press(cards[2], "Explore levels");
+    await Promise.resolve();
+    expect(seen).toEqual([]);
+    arrive();
+    await waitFor(() => expect(seen).toEqual(["CCC risk levels"]));
+    press(cards[2], "Less");
+    await waitFor(() => expect(seen).toEqual(["CCC risk levels", "CCC risk levels"]));
+    expect(within(cards[2]).queryByRole("region", { name: "CCC protection read" })).not.toBeInTheDocument();
+    // Less puts the chart away too. A shut card must not keep a whole row to itself.
+    openDetails(cards[2]);
+    expect(within(cards[2]).getByRole("button", { name: "Explore levels" })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("gives each card the room its own height needs, plus the gap under it", async () => {
+    const watched = new Map();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(report) { this.report = report; }
+      observe(element) { watched.set(element, this.report); }
+      disconnect() {}
+    });
+    const cards = await board();
+    watched.get(cards[0])([{ borderBoxSize: [{ blockSize: 110 }] }]);
+    watched.get(cards[1])([{ borderBoxSize: [{ blockSize: 745.5 }] }]);
+    // Rows of 2px: 110 + 18 is 64 of them, 745.5 + 18 rounds up to 382.
+    expect(cards.slice(0, 2).map((card) => card.style.getPropertyValue("--prb-rows"))).toEqual(["64", "382"]);
+  });
+});
+
 describe("a stop the price has passed", () => {
   it("asks for a new one", () => {
     expect(cardVerdict({ plan: { available: true }, stop_passed: true, status: "clear" }))
