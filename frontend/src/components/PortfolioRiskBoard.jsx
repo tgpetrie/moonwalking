@@ -354,8 +354,9 @@ export default function PortfolioRiskBoard({ owner = "guest" }) {
   const symbols = useMemo(() => visibleRows.map((row) => row.symbol), [visibleRows]);
   const icons = useCoinIconMap(symbols);
   const toggleDust = () => {
-    // Dust always comes last, so no other card moves for it.
-    chooseMovers(gridRef.current, (_card, index) => index >= material.length);
+    // Dust always comes last, so no other card moves for it. Fewer than four cards are the exception:
+    // they share the whole width, and make room for it.
+    chooseMovers(gridRef.current, (_card, index) => index >= material.length || material.length < 4);
     glide(() => setShowDust((shown) => !shown));
   };
   const counts = data?.summary?.counts || {};

@@ -263,6 +263,13 @@ describe("the card columns", () => {
     expect(document.startViewTransition).toHaveBeenCalledTimes(2);
   });
 
+  it("lets a few cards take part when dust makes them share the width", async () => {
+    browserGlides();
+    await board([rows[0], { ...row, product_id: "EEE-USD", symbol: "EEE", market_value_usd: 0.42 }]);
+    fireEvent.click(screen.getByRole("button", { name: "Show dust (1)" }));
+    expect(taking(screen.getAllByRole("article"))).toEqual(["AAA", "EEE"]);
+  });
+
   it("changes at once for someone who asked for less motion", async () => {
     browserGlides();
     vi.stubGlobal("matchMedia", (query) => ({ matches: query === "(prefers-reduced-motion: reduce)" }));
