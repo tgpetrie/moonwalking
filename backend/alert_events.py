@@ -166,6 +166,31 @@ def independent_sources(families: Iterable[str]) -> int:
     return len(beside) + (1 if counted - beside else 0)
 
 
+def _volume_floor_met(alerts: list[dict[str, Any]]) -> bool | None:
+    """Whether the coin trades enough in 24 hours to be worth a message.
+
+    The engine writes the answer into every alert, and the newest answer speaks
+    for the event. None means nobody knew, which also covers an event whose
+    alerts were all saved before this rule existed.
+    """
+    for alert in reversed(alerts):
+        evidence = alert.get("evidence")
+        if _family(alert) in _NEVER_A_SOURCE or not isinstance(evidence, dict):
+            continue
+        if "volume_floor_met" in evidence:
+            met = evidence["volume_floor_met"]
+            return met if isinstance(met, bool) else None
+    return None
+
+
+def _may_notify(families: Iterable[str], volume_floor_met: Any) -> bool:
+    """The gate in front of every notification bar, whatever the points say."""
+    return (
+        independent_sources(families) >= MIN_SOURCES_TO_NOTIFY
+        and volume_floor_met is True
+    )
+
+
 def _modifiers(alerts: list[dict[str, Any]]) -> list[str]:
     families = {_family(alert) for alert in alerts}
     types = {_type_key(alert) for alert in alerts}
@@ -612,6 +637,7 @@ def _build_event(
     )
     families = sorted({_family(alert) for alert in alerts})
     sources = independent_sources(families)
+    volume_floor_met = _volume_floor_met(alerts)
     detector_types = sorted({_type_key(alert) for alert in alerts})
     direction = _direction(primary_alert)
     if state == "Reversal Risk" and direction == "neutral":
@@ -639,7 +665,7 @@ def _build_event(
         message += f", {_MODIFIER_WORDS[modifier]}"
     message += f" ({len(alerts)} detection{'s' if len(alerts) != 1 else ''}, priority {confidence})"
 
-    notify_eligible = sources >= MIN_SOURCES_TO_NOTIFY and (
+    notify_eligible = _may_notify(families, volume_floor_met) and (
         confidence >= 85 or (state == "Reversal Risk" and confidence >= 80)
     )
     expires_ms = last_ts + (int(retention_seconds) * 1000)
@@ -684,6 +710,7 @@ def _build_event(
             "event_path": path,
             "detector_count": len(alerts),
             "independent_families": sources,
+            "volume_floor_met": volume_floor_met,
             "conflicting_directions": conflicting_directions,
         },
         "trade_url": primary_alert.get("trade_url")
@@ -755,8 +782,9 @@ def notification_candidates(
     Symbols in priority_symbols (user's portfolio holdings and watchlist)
     qualify at the lower Alerts-Center confidence bar instead of the
     standard notify bar, and are tagged so delivery/UI can surface that the
-    event concerns something the user actually holds. The lower bar is about
-    points only: an event still needs a second independent source.
+    event concerns something the user actually holds. Both bars are about
+    points only: an event also needs a second independent source and a coin
+    known to trade enough, or nobody is told.
     """
     priority = {
         str(sym).split("-")[0].upper() for sym in (priority_symbols or []) if sym
@@ -764,6 +792,9 @@ def notification_candidates(
     out: list[dict[str, Any]] = []
     for event in events or []:
         row = dict(event)
+        evidence = row.get("evidence") or {}
+        if not _may_notify(row.get("families"), evidence.get("volume_floor_met")):
+            continue
         base = str(row.get("symbol") or "").split("-")[0].upper()
         is_priority = base in priority
         if is_priority:
@@ -773,7 +804,6 @@ def notification_candidates(
             is_priority
             and not standard
             and int(row.get("confidence") or 0) >= int(priority_min_confidence)
-            and independent_sources(row.get("families")) >= MIN_SOURCES_TO_NOTIFY
         )
         if not (standard or elevated):
             continue

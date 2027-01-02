@@ -225,6 +225,7 @@ from alert_events import (
     notification_candidates,
 )
 from alert_delivery import dispatcher as alert_delivery_dispatcher
+import market_movers
 from paper_loop_watch import PaperLoopWatch
 from signal_context import build_signal_context
 from signal_outcomes import store as signal_outcome_store
@@ -234,9 +235,14 @@ from entry_signal_intelligence import build_entry_read
 from sell_plan_outcomes import store as sell_plan_outcome_store
 
 try:
-    from control_dry_run import dry_run_report, record_dry_run_observation
+    from control_dry_run import (
+        VOLATILITY_MAX_STALENESS_SECONDS,
+        dry_run_report,
+        record_dry_run_observation,
+    )
 except ImportError as e:  # pragma: no cover - optional during partial installs
     logging.warning(f"Control dry-run imports failed: {e}")
+    VOLATILITY_MAX_STALENESS_SECONDS = 120
 
     def record_dry_run_observation(ranking_snapshot, captured_ts, signal_events):
         return 0
@@ -14456,8 +14462,6 @@ def get_holdings_brief():
         for row in store.recent_changes(20)
     ]
     try:
-        import market_movers
-
         movers = market_movers.scanner.store.recent()
     except Exception as exc:
         holdings_watch.feed.warn("market movers read", exc)
@@ -17291,6 +17295,29 @@ def mw_build_price_snapshot(
     return snap
 
 
+def mw_add_coin_facts(price_snapshot, *, volatility, volume_24h_usd):
+    """A copy of the price snapshot that also says what each coin is like.
+
+    ``volatility`` is what realized_volatility_by_product returns and
+    ``volume_24h_usd`` is dollars by coin. What is missing or stale stays None:
+    the engine then uses its stricter line, and the coin cannot notify.
+    """
+    out = {}
+    for sym, row in (price_snapshot or {}).items():
+        base = str(sym).split("-")[0].upper()
+        measured = (volatility or {}).get(base) or {}
+        staleness = measured.get("staleness_seconds")
+        fresh = staleness is not None and staleness <= VOLATILITY_MAX_STALENESS_SECONDS
+        out[sym] = {
+            **row,
+            "volatility_before_pct_hour": (
+                measured.get("volatility_before_pct_hour") if fresh else None
+            ),
+            "volume_24h_usd": (volume_24h_usd or {}).get(base),
+        }
+    return out
+
+
 def mw_build_volume_snapshot(candle_volume_cache=None):
     """Build canonical per-symbol volume snapshot from _CANDLE_VOLUME_CACHE."""
     out = {}
@@ -17750,6 +17777,7 @@ def _compute_snapshots_from_cache():
         # that populate them, so a failure there degrades to "no snapshot".
         _signal_features: dict = {}
         _signal_features_ts: int | None = None
+        _signal_volatility: dict = {}
         _board_features: dict = {}
         _board_features_ts: int | None = None
         try:
@@ -17808,15 +17836,30 @@ def _compute_snapshots_from_cache():
                 os.getenv("MW_MARKET_SIRENS", "0") or "0"
             ).strip().lower() in {"1", "true", "yes", "on"}
 
+            _t.mark("alert_inputs")
+            # What every coin is like, so a move is judged against the coin that
+            # made it. One read of our own price tape and one list already in
+            # memory; nothing here asks Coinbase about a coin.
+            _facts_ts = int(time.time())
+            try:
+                _signal_volatility = realized_volatility_by_product(_facts_ts)
+            except Exception as exc:
+                logging.warning("Volatility snapshot skipped: %s", exc)
+            _t.mark("signal_volatility")
+
             # Run the canonical engine with impulse alerts enabled. The older
             # SWR impulse emitters remain disabled below.
-            _t.mark("alert_inputs")
             engine_alerts, _ALERT_ENGINE_STATE, engine_pressure = compute_alerts(
-                price_snapshot=price_snapshot,
+                price_snapshot=mw_add_coin_facts(
+                    price_snapshot,
+                    volatility=_signal_volatility,
+                    volume_24h_usd=market_movers.volumes.by_symbol(_facts_ts),
+                ),
                 volume_snapshot=volume_snapshot,
                 minute_volumes=minute_volumes,
                 state=_ALERT_ENGINE_STATE,
                 fg_value=fg_val,
+                thresholds={"min_volume_24h_usd": market_movers.min_volume_usd()},
                 include_impulse=True,
                 include_market_mood=include_market_mood,
             )
@@ -17849,19 +17892,12 @@ def _compute_snapshots_from_cache():
             # signal recording or notification delivery.
             try:
                 _signal_features_ts = int(time.time())
-                # Control-matching inputs, gathered universe-wide at the same
-                # instant as the ranking they describe. Failures here degrade
-                # the snapshot rather than the signal path: a missing
-                # volatility map means peers cannot be matched later, not that
-                # the scan stops.
-                try:
-                    _signal_volatility = realized_volatility_by_product(
-                        _signal_features_ts
-                    )
-                except Exception as exc:
-                    _signal_volatility = {}
-                    logging.warning("Volatility snapshot skipped: %s", exc)
-                _t.mark("signal_volatility")
+                # Control-matching inputs, gathered universe-wide in the same
+                # scan as the ranking they describe. The volatility is the one
+                # the engine judged these moves by, read moments ago. Failures
+                # here degrade the snapshot rather than the signal path: a
+                # missing volatility map means peers cannot be matched later,
+                # not that the scan stops.
                 try:
                     _signal_liquidity = latest_quote_volume_by_product(
                         _signal_features_ts
@@ -19040,7 +19076,57 @@ def _fetch_spot_products():
         timeout=10,
     )
     response.raise_for_status()
-    return (response.json() or {}).get("products") or []
+    products = (response.json() or {}).get("products") or []
+    market_movers.volumes.remember(products, time.time())
+    return products
+
+
+def _spot_volume_tick(now=None):
+    """Read the product list, unless someone else just did. Never raises.
+
+    The mover scan reads the same list every few minutes, so this asks only when
+    that scan is off or stuck. Returns True when it read the list.
+    """
+    age = market_movers.volumes.age(float(now if now is not None else time.time()))
+    if age is not None and age < SPOT_VOLUME_REFRESH_SECONDS:
+        return False
+    try:
+        _fetch_spot_products()
+    except Exception as exc:
+        logging.warning("24-hour volume refresh skipped: %s", type(exc).__name__)
+        return False
+    return True
+
+
+def _spot_volume_loop(stop_event):
+    while not stop_event.is_set():
+        _spot_volume_tick()
+        stop_event.wait(60)
+
+
+# 24-hour dollar volumes for the signal engine: a thin coin cannot notify.
+SPOT_VOLUME_REFRESH_SECONDS = 300
+_SPOT_VOLUME_THREAD = None
+_SPOT_VOLUME_LOCK = threading.Lock()
+_SPOT_VOLUME_STOP = threading.Event()
+
+
+def _maybe_start_spot_volume_refresher():
+    global _SPOT_VOLUME_THREAD
+    with _SPOT_VOLUME_LOCK:
+        if _SPOT_VOLUME_THREAD is not None and _SPOT_VOLUME_THREAD.is_alive():
+            return
+        t = threading.Thread(
+            target=_spot_volume_loop,
+            args=(_SPOT_VOLUME_STOP,),
+            name="mw-spot-volume",
+            daemon=True,
+        )
+        t.start()
+        _SPOT_VOLUME_THREAD = t
+
+
+atexit.register(_SPOT_VOLUME_STOP.set)
 
 
 def _owner_watchlist_symbols():
@@ -19122,8 +19208,6 @@ def _market_mover_holdings():
 
 def _market_movers_tick(now=None):
     """One market-wide mover scan. Never raises."""
-    import market_movers
-
     try:
         result = market_movers.scanner.tick(
             fetch=_fetch_spot_products,
@@ -19140,8 +19224,6 @@ def _market_movers_tick(now=None):
 
 
 def _market_movers_loop(stop_event):
-    import market_movers
-
     if stop_event.wait(120):  # let the holdings brief load first
         return
     while not stop_event.is_set():
@@ -19413,6 +19495,7 @@ def _mw_ensure_background_started():
     _maybe_start_moving_stops()
     _maybe_start_news_watch()
     _maybe_start_paper_loop_feed()
+    _maybe_start_spot_volume_refresher()
 
     with _MW_BG_LOCK:
         if _MW_BG_THREAD is not None and _MW_BG_THREAD.is_alive():

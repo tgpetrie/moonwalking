@@ -1,4 +1,5 @@
 import threading
+import time
 
 import pytest
 
@@ -337,6 +338,7 @@ def wired(monkeypatch, tmp_path, store):
     monkeypatch.setattr(holdings_brief, "get_store", lambda: brief)
     monkeypatch.setattr(mm, "scanner", mm.MoverScanner(store))
     monkeypatch.setattr(mm, "mover_sender", Sender())
+    monkeypatch.setattr(mm, "volumes", mm.DollarVolumes())
     monkeypatch.setattr(backend_app, "_owner_watchlist_symbols", lambda: {"WATCH"})
     return brief
 
@@ -373,6 +375,10 @@ def test_app_tick_makes_one_request_and_tags_from_the_brief(wired, monkeypatch):
     assert calls == [
         ("https://api.coinbase.com/api/v3/brokerage/market/products", "SPOT")
     ]
+    # The same answer tells the signal engine how much each coin trades.
+    assert mm.volumes.by_symbol(time.time()) == dict.fromkeys(
+        ("META", "SOL", "WATCH"), 5_000_000
+    )
 
 
 def test_app_tick_never_raises(wired, monkeypatch):
@@ -397,6 +403,100 @@ def test_loop_scans_on_the_configured_interval(monkeypatch):
     monkeypatch.setattr(backend_app, "_market_movers_tick", lambda: ticks.append(1))
     backend_app._market_movers_loop(Stop())
     assert waits == [120, 150, 150]
+
+
+# ------------------------------------- 24-hour volume, for the signal engine
+
+
+def test_the_last_list_says_how_much_each_coin_trades():
+    volumes = mm.DollarVolumes()
+    volumes.remember(
+        [
+            product("AAA-USD", volume=4_000_000),
+            product("BBB-USDC", volume=12_000),  # a thin coin is known to be thin
+            product("CCC-USD", volume=9_000_000, trading_disabled=True),
+        ],
+        NOW,
+    )
+    assert volumes.by_symbol(NOW + 60) == {"AAA": 4_000_000, "BBB": 12_000}
+    assert volumes.age(NOW + 60) == 60
+
+
+def test_a_coins_volume_is_unknown_without_a_recent_list():
+    volumes = mm.DollarVolumes()
+    assert volumes.age(NOW) is None
+    assert volumes.by_symbol(NOW) == {}
+
+    volumes.remember([product("AAA-USD")], NOW)
+    assert volumes.by_symbol(NOW + 3600) == {"AAA": 5_000_000}
+    assert volumes.by_symbol(NOW + 3601) == {}
+
+    # An empty answer says nothing, so it neither clears nor renews the list.
+    volumes.remember([], NOW + 60)
+    assert volumes.by_symbol(NOW + 60) == {"AAA": 5_000_000}
+    assert volumes.age(NOW + 60) == 60
+
+
+@pytest.fixture
+def coinbase(monkeypatch):
+    """Coinbase's product list, counting how often it is asked for."""
+
+    class Coinbase:
+        asked = 0
+        down = False
+
+        def get(self, url, params, timeout):
+            self.asked += 1
+            if self.down:
+                raise OSError("no network")
+            return self
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"products": [product("AAA-USD"), product("BBB-USD")]}
+
+    fake = Coinbase()
+    monkeypatch.setattr(mm, "volumes", mm.DollarVolumes())
+    monkeypatch.setattr(backend_app, "_coinbase_http", lambda: fake)
+    return fake
+
+
+def test_one_request_covers_every_coin_and_only_when_nobody_else_asked(coinbase):
+    now = time.time()
+    assert backend_app._spot_volume_tick(now) is True
+    assert mm.volumes.by_symbol(now) == {"AAA": 5_000_000, "BBB": 5_000_000}
+
+    backend_app._fetch_spot_products()  # the mover scan reads the same list
+    assert backend_app._spot_volume_tick(now + 200) is False
+    assert coinbase.asked == 2
+
+    assert backend_app._spot_volume_tick(now + 400) is True
+    assert coinbase.asked == 3
+
+
+def test_a_failed_read_keeps_the_last_volumes(coinbase):
+    now = time.time()
+    backend_app._spot_volume_tick(now)
+    coinbase.down = True
+    assert backend_app._spot_volume_tick(now + 400) is False
+    assert mm.volumes.by_symbol(now + 400) == {"AAA": 5_000_000, "BBB": 5_000_000}
+
+
+def test_the_volume_loop_reads_at_once_and_then_checks_every_minute(monkeypatch):
+    done = []
+
+    class Stop:
+        def wait(self, seconds):
+            done.append(seconds)
+
+        def is_set(self):
+            return len(done) >= 4
+
+    monkeypatch.setattr(backend_app, "_spot_volume_tick", lambda: done.append("read"))
+    backend_app._spot_volume_loop(Stop())
+    assert done == ["read", 60, "read", 60]
 
 
 @pytest.mark.parametrize("switch, started", [(None, True), ("1", True), ("0", False)])

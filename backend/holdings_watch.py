@@ -63,6 +63,7 @@ import holding_limits as limits
 import holding_alert_context as alert_context
 import context_enrichment as context
 from contextlib import closing
+from move_lines import move_threshold
 
 WINDOWS_SECONDS = (300, 900)
 SAMPLE_TOLERANCE_SECONDS = 45
@@ -190,23 +191,6 @@ class PriceTape:
         if then is None or then[0] < target - 4 * SAMPLE_TOLERANCE_SECONDS:
             return None
         return (latest / then[1] - 1.0) * 100.0
-
-
-def move_threshold(
-    rule: dict[str, float], atr_pct: float | None, window: int, sens: float
-) -> float:
-    """The coin's alert line for a move over ``window`` seconds, in percent.
-
-    Hourly ATR scaled by sqrt(time) gives the coin's normal move over the
-    window; the line is a multiple of that, never below a fixed floor, so a
-    sleepy coin does not alert on ordinary noise.
-    """
-    floor = rule[f"move_floor_{window}"]
-    if atr_pct and atr_pct > 0:
-        line = max(floor, rule["move_atr_k"] * atr_pct * math.sqrt(window / 3600.0))
-    else:
-        line = floor * 1.5
-    return line / sens
 
 
 def position(entry, price, ts, now, total, level_mode=None):

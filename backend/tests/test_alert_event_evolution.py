@@ -29,7 +29,17 @@ except Exception:  # pragma: no cover
 NOW = 1_800_000_000_000
 
 
-def _alert(offset_s: int, typ: str, *, severity: str = "medium", direction: str = "up"):
+def _alert(
+    offset_s: int,
+    typ: str,
+    *,
+    severity: str = "medium",
+    direction: str = "up",
+    floor_met=True,
+):
+    """``floor_met`` is the engine's note on whether the coin trades enough.
+    "missing" leaves it out, as in an alert saved before the engine wrote it."""
+    note = {} if floor_met == "missing" else {"volume_floor_met": floor_met}
     ts_ms = NOW + (offset_s * 1000)
     return {
         "id": f"{typ}-{offset_s}",
@@ -42,7 +52,7 @@ def _alert(offset_s: int, typ: str, *, severity: str = "medium", direction: str 
         "expires_at": datetime.fromtimestamp(
             (ts_ms + 900_000) / 1000, tz=timezone.utc
         ).isoformat(),
-        "evidence": {"pct_1m": 1.2},
+        "evidence": {"pct_1m": 1.2, **note},
     }
 
 
@@ -164,6 +174,64 @@ def test_a_held_coin_still_gets_the_lower_bar_with_a_second_source():
     (sent,) = notification_candidates([event], priority_symbols=["SOL-USD"])
     assert sent["priority"] == "holding"
     assert sent["notify_reason"] == "holding_priority"
+
+
+@pytest.mark.parametrize("floor_met", [False, None, "missing", "yes"])
+def test_a_coin_not_known_to_trade_enough_notifies_nobody(floor_met):
+    thin = [{**alert, "evidence": {"pct_1m": 1.2}} for alert in TAPE_ONLY]
+    event = _event(
+        *thin, _alert(120, "open_interest_surge", severity="high", floor_met=floor_met)
+    )
+
+    # Two sources and all the points: only the volume stands in the way.
+    assert event["evidence"]["independent_families"] == 2
+    assert event["confidence"] >= 90
+    assert event["evidence"]["volume_floor_met"] is (
+        False if floor_met is False else None
+    )
+    assert event["notify_eligible"] is False
+    assert notification_candidates([event]) == []
+    assert notification_candidates([event], priority_symbols=["SOL"]) == []
+    # It is kept from the phone, not from the app.
+    assert event["severity"] == "critical"
+
+
+@pytest.mark.parametrize(
+    "older, newer, met",
+    [
+        (True, False, False),
+        (False, True, True),
+        (True, None, None),
+        (False, "missing", False),
+        (True, "missing", True),
+    ],
+)
+def test_the_newest_answer_about_the_volume_speaks_for_the_event(older, newer, met):
+    event = _event(
+        _alert(0, "breakout", severity="high", floor_met=older),
+        _alert(30, "open_interest_surge", severity="high", floor_met=newer),
+    )
+    assert event["evidence"]["volume_floor_met"] is met
+    told = notification_candidates([event], priority_symbols=["SOL"])
+    assert bool(told) is (met is True)
+
+
+def test_a_social_alert_does_not_speak_for_the_volume():
+    event = _event(
+        _alert(0, "breakout", severity="high", floor_met=False),
+        _alert(30, "open_interest_surge", severity="high", floor_met=False),
+        _alert(60, "social_spike", severity="high", floor_met=True),
+    )
+    assert event["evidence"]["volume_floor_met"] is False
+    assert notification_candidates([event], priority_symbols=["SOL"]) == []
+
+
+@pytest.mark.parametrize("gone", ["families", "evidence"])
+def test_an_event_marked_for_notifying_still_has_to_pass_the_gate(gone):
+    event = _event(*TAPE_ONLY, _alert(120, "open_interest_surge", severity="high"))
+    assert event["notify_eligible"] is True
+    assert len(notification_candidates([event])) == 1
+    assert notification_candidates([{**event, gone: None}]) == []
 
 
 def test_the_points_and_the_stored_label_did_not_move():

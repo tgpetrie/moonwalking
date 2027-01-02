@@ -58,6 +58,8 @@ These defaults come from `DEFAULT_THRESHOLDS` in `backend/alerts_engine.py`.
 | Squeeze break | compressed volatility percentile `<= 0.25`, 1m move `>= 0.8%`, volume ratio `>= 1.6` |
 | Exhaustion | streak `>= 4`, 1m flip `>= 0.6%`, 3m context move `>= 1.0%` |
 
+The price-move percentages in this table are the least a coin must move. A coin that normally moves more needs a bigger move, and a coin that trades little (or that nobody could measure) needs 1.5 times the percentage. See "Lines per coin" in `docs/alerts_engine_spec.md`.
+
 Default caps and freshness:
 
 - max total active alerts: `24`

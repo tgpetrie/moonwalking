@@ -10,7 +10,6 @@ import math
 import os
 import sqlite3
 import threading
-from statistics import stdev
 from typing import List, Tuple, Optional
 
 DB_PATH = os.environ.get(
@@ -18,6 +17,8 @@ DB_PATH = os.environ.get(
     os.path.join(os.path.dirname(__file__), "price_snapshots.db"),
 )
 _INIT_LOCK = threading.Lock()
+# The longest move a signal rule judges is three minutes.
+RECENT_SECONDS = 180
 
 
 def _get_conn():
@@ -84,6 +85,19 @@ def prune_old(ts_cutoff: int) -> None:
         conn.close()
 
 
+def _pct_per_hour(returns: List[float], bucket_seconds: int) -> float:
+    """Sample standard deviation of the returns, scaled to percent per hour.
+
+    Plain floats: statistics.stdev does exact arithmetic, which takes far longer
+    and gives the same number at this rounding.
+    """
+    mean = sum(returns) / len(returns)
+    variance = sum((value - mean) ** 2 for value in returns) / (len(returns) - 1)
+    return round(
+        math.sqrt(variance) * math.sqrt(3600.0 / float(bucket_seconds)) * 100.0, 6
+    )
+
+
 def realized_volatility_by_product(
     now_ts: int,
     *,
@@ -96,6 +110,10 @@ def realized_volatility_by_product(
 
     Returns ``{product_id: {...}}`` with volatility as **percent per hour**:
     the stdev of consecutive 1-minute log returns scaled by sqrt(buckets/hour).
+
+    ``volatility_before_pct_hour`` is the same number without the last
+    ``RECENT_SECONDS``, for rules that judge a move in those minutes. With the
+    move in it, a jump would raise the line it is held to.
 
     Batched deliberately — a per-coin query on each ranking pass would mean
     hundreds of round trips per tick. Entries whose data is too sparse or too
@@ -162,6 +180,7 @@ def realized_volatility_by_product(
             "expected_observations": expected,
             "staleness_seconds": staleness,
             "volatility_pct_hour": None,
+            "volatility_before_pct_hour": None,
             "reason": None,
             "max_gap_buckets": None,
             "consecutive_returns": 0,
@@ -180,6 +199,7 @@ def realized_volatility_by_product(
         # equally volatile.
         widest_gap = 0
         returns = []
+        before = []
         skipped_gaps = 0
         for (prev_bucket, (prev_price, _)), (bucket, (price, _)) in zip(
             ordered, ordered[1:]
@@ -191,6 +211,8 @@ def realized_volatility_by_product(
                 continue
             if prev_price > 0 and price > 0:
                 returns.append(math.log(price / prev_price))
+                if (bucket + 1) * int(bucket_seconds) <= int(now_ts) - RECENT_SECONDS:
+                    before.append(returns[-1])
         base["max_gap_buckets"] = widest_gap
         base["consecutive_returns"] = len(returns)
         base["skipped_gap_pairs"] = skipped_gaps
@@ -205,11 +227,9 @@ def realized_volatility_by_product(
             out[pid] = base
             continue
 
-        per_bucket = stdev(returns)
-        buckets_per_hour = 3600.0 / float(bucket_seconds)
-        base["volatility_pct_hour"] = round(
-            per_bucket * math.sqrt(buckets_per_hour) * 100.0, 6
-        )
+        base["volatility_pct_hour"] = _pct_per_hour(returns, bucket_seconds)
+        if len(before) > 1:
+            base["volatility_before_pct_hour"] = _pct_per_hour(before, bucket_seconds)
         out[pid] = base
     return out
 

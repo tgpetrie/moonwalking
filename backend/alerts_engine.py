@@ -5,7 +5,9 @@ Pure-function design:
     compute_alerts(price_snapshot, volume_snapshot, state) -> (alerts, new_state)
 
 Inputs:
-    price_snapshot:  dict keyed by symbol -> {price, pct_1m, pct_3m, pct_1h, asof_ts}
+    price_snapshot:  dict keyed by symbol -> {price, pct_1m, pct_3m, pct_1h, asof_ts,
+                     volatility_before_pct_hour, volume_24h_usd}; the last two
+                     say what the coin is like and may be None (see _move_line)
     volume_snapshot: dict keyed by symbol -> {volume_1h_now, volume_1h_prev,
                      volume_change_1h_pct, baseline_ready, asof_ts}
     minute_volumes:  dict keyed by product_id -> list of {ts, vol, open, close, high, low}
@@ -50,6 +52,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from statistics import median
 from typing import Any
+
+from move_lines import move_threshold
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +111,14 @@ class AlertSeverity(str, Enum):
 ALERT_RULE_VERSION = "v0.3-honest-signals-2027-01-02"
 
 DEFAULT_THRESHOLDS = {
+    # Every price-move percentage below that is read through _move_line is a
+    # floor. A coin that normally moves more gets a higher line: this many times
+    # its normal move over the same minutes.
+    "move_line_k": 3.0,  # the move counts
+    "strong_move_line_k": 7.0,  # the move is extreme for this coin
+    # A coin trading less than this in 24 hours is thin. app.py passes the floor
+    # the mover alerts use (market_movers.min_volume_usd).
+    "min_volume_24h_usd": 1_000_000,
     # Impulse (MOONSHOT / CRATER / BREAKOUT / DUMP)
     "moonshot_1m_pct": 1.00,  # >= this on 1m -> moonshot/crater
     "moonshot_3m_pct": 2.60,  # >= this on 3m -> moonshot/crater
@@ -709,6 +721,71 @@ def _to_float_or_none(value: Any) -> float | None:
         return None
 
 
+_WINDOW_SECONDS = {"1m": 60, "3m": 180}
+
+
+def _volume_floor_met(row: dict | None, thresholds: dict) -> bool | None:
+    """Whether the coin trades enough in 24 hours. None when that is unknown."""
+    volume = _to_float_or_none((row or {}).get("volume_24h_usd"))
+    if volume is None:
+        return None
+    return volume >= float(thresholds["min_volume_24h_usd"])
+
+
+def _move_line(
+    row: dict | None,
+    floor: float,
+    window: str,
+    thresholds: dict,
+    *,
+    strong: bool = False,
+) -> float:
+    """How far this coin must move over the window ("1m" or "3m"), in percent.
+
+    ``floor`` is the fixed line from the threshold table. The line rises above
+    it for a coin that normally moves more, with the same function the holdings
+    alerts use. "Normally" is the hour before the last three minutes, so a jump
+    does not raise the line that it, or the turn after it, is held to.
+
+    Without a measured volatility the stricter fallback applies. It
+    also applies to a thin coin, and to one whose 24-hour volume is unknown: one
+    small trade can move such a price by a percent, and between trades the coin
+    looks calmer than it is.
+    """
+    seconds = _WINDOW_SECONDS[window]
+    k = thresholds["strong_move_line_k" if strong else "move_line_k"]
+    rule = {"move_atr_k": float(k), f"move_floor_{seconds}": abs(float(floor))}
+    volatility = _to_float_or_none((row or {}).get("volatility_before_pct_hour"))
+    line = move_threshold(rule, volatility, seconds, 1.0)
+    if _volume_floor_met(row, thresholds):
+        return line
+    return max(line, move_threshold(rule, None, seconds, 1.0))
+
+
+def _stamp_coin_facts(
+    alerts: list[dict], price_snapshot: dict[str, dict], thresholds: dict
+) -> None:
+    """Write into each alert what its coin was like when it fired.
+
+    Who may be notified is decided later, from the alerts alone, so the answer
+    travels with them: ``volume_floor_met`` is True, False, or None (unknown).
+    """
+    rows = {
+        str(sym).split("-")[0].upper(): row
+        for sym, row in (price_snapshot or {}).items()
+    }
+    for alert in alerts:
+        row = rows.get(str(alert.get("symbol") or "").split("-")[0].upper())
+        alert["evidence"] = {
+            **(alert.get("evidence") or {}),
+            "volatility_before_pct_hour": _to_float_or_none(
+                (row or {}).get("volatility_before_pct_hour")
+            ),
+            "volume_24h_usd": _to_float_or_none((row or {}).get("volume_24h_usd")),
+            "volume_floor_met": _volume_floor_met(row, thresholds),
+        }
+
+
 def _record_pressure_index(state: AlertEngineState, index_value: float) -> None:
     now = time.time()
     hist = state.market_pressure_index_hist
@@ -837,9 +914,11 @@ def _detect_impulse_alerts(
             if change is None:
                 continue
             mag = abs(change)
-            # Must at least cross breakout threshold to be a candidate
-            break_thresh = t.get(f"breakout_{window}_pct", t["breakout_1m_pct"])
-            if mag >= break_thresh and mag > best_mag:
+            # Must at least cross this coin's breakout line to be a candidate
+            break_line = _move_line(
+                data, t.get(f"breakout_{window}_pct", t["breakout_1m_pct"]), window, t
+            )
+            if mag >= break_line and mag > best_mag:
                 best_window = window
                 best_change = change
                 best_mag = mag
@@ -848,9 +927,15 @@ def _detect_impulse_alerts(
             continue
 
         direction = "up" if best_change >= 0 else "down"
-        moon_thresh = t.get(f"moonshot_{best_window}_pct", t["moonshot_1m_pct"])
+        moon_line = _move_line(
+            data,
+            t.get(f"moonshot_{best_window}_pct", t["moonshot_1m_pct"]),
+            best_window,
+            t,
+            strong=True,
+        )
 
-        if best_mag >= moon_thresh:
+        if best_mag >= moon_line:
             atype = AlertType.MOONSHOT if direction == "up" else AlertType.CRATER
             sev = AlertSeverity.CRITICAL
         else:
@@ -1256,14 +1341,14 @@ def _detect_divergence_alerts(
     """Detect DIVERGENCE: 1m vs 3m timeframe disagreement."""
     alerts: list[dict] = []
     t = thresholds
-    thresh_1m = t["divergence_1m_threshold"]
-    thresh_3m = t["divergence_3m_threshold"]
 
     for sym, data in price_snapshot.items():
         ret_1m = data.get("pct_1m")
         ret_3m = data.get("pct_3m")
         if ret_1m is None or ret_3m is None:
             continue
+        thresh_1m = _move_line(data, t["divergence_1m_threshold"], "1m", t)
+        thresh_3m = _move_line(data, t["divergence_3m_threshold"], "3m", t)
 
         # Opposite directions with magnitude
         if not (
@@ -1317,6 +1402,12 @@ def _detect_divergence_alerts(
     return alerts
 
 
+def _severity_of_flip(row: dict | None, magnitude: float, thresholds: dict):
+    """HIGH when a one-minute turn is extreme for the coin, MEDIUM otherwise."""
+    strong = _move_line(row, 1.5, "1m", thresholds, strong=True)
+    return AlertSeverity.HIGH if magnitude >= strong else AlertSeverity.MEDIUM
+
+
 def _detect_coin_reversal_alerts(
     price_snapshot: dict[str, dict],
     state: AlertEngineState,
@@ -1332,9 +1423,11 @@ def _detect_coin_reversal_alerts(
         pct_3m = _to_float_or_none((data or {}).get("pct_3m"))
         if pct_1m is None or pct_3m is None:
             continue
-        if abs(pct_3m) < float(t.get("reversal_min_prev_pct", 2.0) or 2.0):
+        prev_floor = t.get("reversal_min_prev_pct", 2.0) or 2.0
+        flip_floor = t.get("reversal_min_flip_pct", 0.6) or 0.6
+        if abs(pct_3m) < _move_line(data, prev_floor, "3m", t):
             continue
-        if abs(pct_1m) < float(t.get("reversal_min_flip_pct", 0.6) or 0.6):
+        if abs(pct_1m) < _move_line(data, flip_floor, "1m", t):
             continue
         if pct_3m >= 0 and pct_1m >= 0:
             continue
@@ -1358,7 +1451,7 @@ def _detect_coin_reversal_alerts(
         alert = _make_alert(
             symbol=sym,
             alert_type=atype,
-            severity=AlertSeverity.HIGH if magnitude >= 1.5 else AlertSeverity.MEDIUM,
+            severity=_severity_of_flip(data, magnitude, t),
             title=f"REVERSAL: {sym}",
             message=f"{sym} flipped {pct_1m:+.2f}% in 1m after {pct_3m:+.2f}% over 3m",
             direction=direction,
@@ -1394,9 +1487,11 @@ def _detect_coin_fakeout_alerts(
         pct_3m = _to_float_or_none((data or {}).get("pct_3m"))
         if pct_1m is None or pct_3m is None:
             continue
-        if abs(pct_3m) < float(t.get("fakeout_min_breakout_pct", 2.0) or 2.0):
+        breakout_floor = t.get("fakeout_min_breakout_pct", 2.0) or 2.0
+        reject_floor = t.get("fakeout_min_reject_pct", 0.8) or 0.8
+        if abs(pct_3m) < _move_line(data, breakout_floor, "3m", t):
             continue
-        if abs(pct_1m) < float(t.get("fakeout_min_reject_pct", 0.8) or 0.8):
+        if abs(pct_1m) < _move_line(data, reject_floor, "1m", t):
             continue
         if pct_3m >= 0 and pct_1m >= 0:
             continue
@@ -1415,7 +1510,7 @@ def _detect_coin_fakeout_alerts(
         alert = _make_alert(
             symbol=sym,
             alert_type=AlertType.COIN_FAKEOUT,
-            severity=AlertSeverity.HIGH if magnitude >= 1.5 else AlertSeverity.MEDIUM,
+            severity=_severity_of_flip(data, magnitude, t),
             title=f"FAKEOUT: {sym}",
             message=f"{sym} rejected {pct_1m:+.2f}% in 1m after {pct_3m:+.2f}% over 3m",
             direction=direction,
@@ -1461,12 +1556,13 @@ def _detect_coin_persistence_alerts(
         if pct_3m is None:
             streaks.pop(sym, None)
             continue
-        if pct_3m >= min_pct:
+        line = _move_line(data, min_pct, "3m", t)
+        if pct_3m >= line:
             active_symbols.add(sym)
             gainers.append((sym, pct_3m))
             prev_n, prev_dir = streaks.get(sym, (0, ""))
             streaks[sym] = (prev_n + 1, "up") if prev_dir == "up" else (1, "up")
-        elif pct_3m <= -min_pct:
+        elif pct_3m <= -line:
             active_symbols.add(sym)
             losers.append((sym, pct_3m))
             prev_n, prev_dir = streaks.get(sym, (0, ""))
@@ -1858,7 +1954,7 @@ def _detect_coin_squeeze_break_alerts(
     compress_pctile = _clamp(
         float(t.get("squeeze_compress_percentile", 0.25) or 0.25), 0.01, 0.95
     )
-    break_pct_min = float(t.get("squeeze_break_pct_1m_min", 0.8) or 0.8)
+    break_floor = float(t.get("squeeze_break_pct_1m_min", 0.8) or 0.8)
     vol_jump_min = float(t.get("squeeze_break_vol_ratio_min", 1.6) or 1.6)
 
     for sym, pdata in (price_snapshot or {}).items():
@@ -1894,6 +1990,7 @@ def _detect_coin_squeeze_break_alerts(
         vol_percentile = _percentile_rank(vol_prev, vol_hist)
 
         compression = vol_percentile <= compress_pctile
+        break_pct_min = _move_line(pdata, break_floor, "1m", t)
         break_move = abs(pct_1m) >= break_pct_min
         if not (compression and break_move and vol_jump_ratio >= vol_jump_min):
             continue
@@ -1960,8 +2057,8 @@ def _detect_coin_exhaustion_alerts(
     fakeout_symbols = {str(s or "").upper() for s in (fakeout_symbols or set())}
 
     min_streak = int(t.get("exhaustion_min_streak", 4) or 4)
-    flip_pct_1m = float(t.get("exhaustion_flip_pct_1m", 0.6) or 0.6)
-    context_pct_3m = float(t.get("exhaustion_context_pct_3m", 1.0) or 1.0)
+    flip_floor = float(t.get("exhaustion_flip_pct_1m", 0.6) or 0.6)
+    context_floor = float(t.get("exhaustion_context_pct_3m", 1.0) or 1.0)
     vol_drop_ratio = _clamp(
         float(t.get("exhaustion_vol_drop_ratio", 0.20) or 0.20), 0.01, 0.95
     )
@@ -1983,6 +2080,8 @@ def _detect_coin_exhaustion_alerts(
         if streak_n < min_streak:
             continue
 
+        flip_pct_1m = _move_line(pdata, flip_floor, "1m", t)
+        context_pct_3m = _move_line(pdata, context_floor, "3m", t)
         if streak_dir == "up":
             flipped = pct_1m <= -flip_pct_1m and pct_3m >= context_pct_3m
             atype = AlertType.COIN_EXHAUSTION_TOP
@@ -2121,14 +2220,17 @@ def _detect_coin_mood_alerts(
         if vol_regime < float(t.get("vol_regime_min", 0.20) or 0.20):
             continue
 
+        def line(floor, window="3m", *, strong=False, row=pdata):
+            return _move_line(row, floor, window, t, strong=strong)
+
         # 1) COIN_FOMO: coin acceleration + volume confirmation in hot/accelerating market.
         fomo_rule = (
             pct_1m is not None
             and accel is not None
             and mpi_index >= float(t.get("coin_fomo_mpi_min", 72) or 72)
             and mpi_delta_60s >= float(t.get("coin_fomo_d_mpi_60s", 6.0) or 6.0)
-            and pct_3m >= float(t.get("coin_fomo_pct3m_min", 2.2) or 2.2)
-            and pct_1m >= float(t.get("coin_fomo_pct1m_min", 0.6) or 0.6)
+            and pct_3m >= line(t.get("coin_fomo_pct3m_min", 2.2) or 2.2)
+            and pct_1m >= line(t.get("coin_fomo_pct1m_min", 0.6) or 0.6, "1m")
             and accel >= float(t.get("coin_fomo_accel_min", 0.9) or 0.9)
             and (
                 (
@@ -2144,7 +2246,8 @@ def _detect_coin_mood_alerts(
         if fomo_rule:
             sev = (
                 AlertSeverity.HIGH
-                if pct_3m >= 3.5 or (vol_ratio is not None and vol_ratio >= 3.0)
+                if pct_3m >= line(3.5, strong=True)
+                or (vol_ratio is not None and vol_ratio >= 3.0)
                 else AlertSeverity.MEDIUM
             )
             magnitude = max(0.0, pct_3m) + max(0.0, mpi_delta_60s)
@@ -2189,14 +2292,14 @@ def _detect_coin_mood_alerts(
         # 2) COIN_BREADTH_THRUST: broad strength + coin outperformance.
         thrust_rule = (
             breadth >= float(t.get("coin_thrust_breadth_min", 0.65) or 0.65)
-            and pct_3m >= float(t.get("coin_thrust_pct3m_min", 1.6) or 1.6)
-            and rs3m >= float(t.get("coin_thrust_rs3m_min", 0.8) or 0.8)
+            and pct_3m >= line(t.get("coin_thrust_pct3m_min", 1.6) or 1.6)
+            and rs3m >= line(t.get("coin_thrust_rs3m_min", 0.8) or 0.8)
             and persistence >= float(t.get("coin_thrust_persist_min", 0.35) or 0.35)
         )
         if thrust_rule:
             sev = (
                 AlertSeverity.HIGH
-                if rs3m >= 1.6 or pct_3m >= 2.8
+                if rs3m >= line(1.6, strong=True) or pct_3m >= line(2.8, strong=True)
                 else AlertSeverity.MEDIUM
             )
             magnitude = max(0.0, rs3m) + max(0.0, pct_3m)
@@ -2236,14 +2339,14 @@ def _detect_coin_mood_alerts(
         # 3) COIN_BREADTH_FAILURE: weak breadth + coin weakness or relative failure.
         failure_rule_a = breadth <= float(
             t.get("coin_failure_breadth_max", 0.35) or 0.35
-        ) and pct_3m <= float(t.get("coin_failure_pct3m_max", -1.6) or -1.6)
+        ) and pct_3m <= -line(t.get("coin_failure_pct3m_max", -1.6) or -1.6)
         failure_rule_b = (
-            rs3m <= float(t.get("coin_failure_rs3m_max", -0.9) or -0.9) and pct_3m < 0
+            rs3m <= -line(t.get("coin_failure_rs3m_max", -0.9) or -0.9) and pct_3m < 0
         )
         if failure_rule_a or failure_rule_b:
             sev = (
                 AlertSeverity.HIGH
-                if pct_3m <= -2.8 or rs3m <= -1.6
+                if pct_3m <= -line(2.8, strong=True) or rs3m <= -line(1.6, strong=True)
                 else AlertSeverity.MEDIUM
             )
             magnitude = abs(min(0.0, pct_3m)) + abs(min(0.0, rs3m))
@@ -2785,5 +2888,6 @@ def compute_alerts(
         max_total=int(t.get("alerts_max_total", 24)),
         max_per_symbol=int(t.get("alerts_max_per_symbol", 2)),
     )
+    _stamp_coin_facts(all_alerts, price_snapshot, t)
 
     return all_alerts, state, pressure

@@ -130,6 +130,22 @@ These are current defaults from `DEFAULT_THRESHOLDS`:
 | `squeeze_break_pct_1m_min` | `0.8` |
 | `exhaustion_min_streak` | `4` |
 | `alerts_max_total` / `alerts_max_per_symbol` | `24` / `2` |
+| `move_line_k` / `strong_move_line_k` | `3` / `7` |
+| `min_volume_24h_usd` | `$1,000,000`; `app.py` passes `MW_MOVER_MIN_VOLUME_USD` |
+
+### Lines per coin
+
+The 1-minute and 3-minute price-move percentages above, and the relative-strength ones, are floors. Each coin has its own line:
+
+`max(floor, k x volatility_before_pct_hour x sqrt(window / 1 hour))`
+
+`k` is `move_line_k`, or `strong_move_line_k` where a rule means "extreme": moonshot, crater, and the step from medium to high. `volatility_before_pct_hour` is how much the coin moved over the last hour without its last three minutes, from the server's own price tape. Those minutes hold the move being judged: with them in, a jump would raise the line that it, or the turn after it, is held to, and a fakeout or a reversal could never fire. The function is `move_threshold` in `backend/move_lines.py`, which the holdings alerts use too.
+
+- A coin that moves 0.8% an hour (the median coin) keeps the percentages in the table. One that moves 3% an hour needs 1.16% in a minute for a breakout and 2.71% for a moonshot.
+- The stricter line is 1.5 times the floor, or the coin's own line if that is higher. It applies when the volatility is missing or older than two minutes, and when the coin trades under `min_volume_24h_usd` or its volume is unknown. So 1.05% in a minute on a thin coin is a breakout, not a moonshot.
+- Not scaled: volatility expansion and the volume z-scores already compare a coin with itself. The trend-break gap, the "quiet price" limits (stealth, absorption, liquidity shock) and the impulse counts inside market pressure keep fixed percentages.
+
+Every alert says what its coin was like when it fired: `volatility_before_pct_hour`, `volume_24h_usd` and `volume_floor_met` (true, false, or null when unknown) in `evidence`. The 24-hour volumes come from Coinbase's product list, one request for every coin, shared with the mover alerts and read again when it is more than five minutes old.
 
 ## Market pressure
 
@@ -186,7 +202,7 @@ Stream-level dedupe:
 
 ## Remaining limitations
 
-- Fixed percent thresholds are not adjusted to per-asset volatility or liquidity.
+- The multiples 3 and 7 in the lines per coin were chosen by how many alerts they let through, not by what happened afterwards.
 - USD notional gates are bootstrap values pending historical calibration by liquidity cohort.
 - The engine now samples return-history and EMA detectors once per wall-clock minute, but full recorded replay remains required to validate their thresholds.
 - Full-universe 1m/3m returns now feed breadth before board selection; stablecoin/wrapped-asset cohort exclusions remain to be formalized.
@@ -208,3 +224,4 @@ When updating thresholds or schema fields, add a short note here with:
 
 - **Market pressure: direction first.** Before, volume and the size of the imbalance raised the number whichever way coins moved: a market falling on heavy volume read Neutral, or even Risk-On, and a dead-quiet one read Fear. Replayed on one-minute candles from 2026-09-06 to 2026-10-12, the share of broad-fall minutes (average 3-minute move of all coins under -0.35%) that read above Neutral went from 47% to none, and quiet minutes now read Neutral. `coin_fomo` fires less often: 8 times before, none after, in that replay.
 - **One family cannot notify** (`event-evolution-v2-2027-01-02`). Price, momentum, flow, structure and unplaced types all come from the Coinbase tape and count as one source; an event needs two before it can be critical or notify. Of 1,205,229 stored signals from 2026-09-06 to 2027-01-02, 748,495 had the points to notify before. Stored signals do not record their families, but every type the engine raises reads the same trades, so none would notify now.
+- **Lines per coin, and a volume floor for notifying.** Fixed percentages asked the same of every coin, so the jumpiest fifth raised 45 critical alerts per coin a day and the calmest 6. Replayed on four days of one-minute candles spread over 2026-09-06 to 2026-10-12, with a floor of $200,000: all alerts went from 17,154 to 11,026 a day, critical ones from 3,302 to 525, and the jumpiest fifth to 5 critical per coin a day. Turns (fakeout, reversal, divergence, exhaustion) went from 197 to 9 a day: both the run and the turn must now be unusual for the coin. An event about a coin under the floor, or with an unknown volume, still shows but cannot notify. About two thirds of coin-days in that data are under $200,000.

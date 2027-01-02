@@ -42,7 +42,7 @@ An event may skip states when the first trustworthy observation is already stron
 
 - `pulse`: raw, trustworthy detector output.
 - `signals`: grouped live events with state, modifier, priority (stored as `confidence`), evidence families, and transition history.
-- `notify`: the subset of signals with two independent sources and enough points. See Independent sources.
+- `notify`: the subset of signals with two independent sources, a coin known to trade enough, and enough points. See Independent sources.
 
 The canonical `/api/alerts` response retains `active` and `recent` for compatibility and adds `pulse`, `signals`, and `notify`.
 
@@ -98,6 +98,7 @@ The lower points bar for held and watched coins does not change this. With today
 ## Notification behavior
 
 - Notify only when an event has two independent sources and enough points: 85, or 80 for Reversal Risk, or 65 for a coin someone holds or watches.
+- The coin must also trade at least `MW_MOVER_MIN_VOLUME_USD` in 24 hours. The newest alert in the event says so in `evidence.volume_floor_met`. Unknown counts as no, and so does an event whose alerts were saved before this rule. Such an event still shows in the app.
 - Notify on a newly eligible event transition, not on every detector poll.
 - Browser notification dedupe uses the published signal id.
 - Backend delivery dedupe uses the event id plus transition timestamp.
